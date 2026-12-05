@@ -235,13 +235,18 @@ describe('PrimaryLayout', () => {
     expect(screen.getByTestId('primary-space-attention')).toHaveAttribute('data-severity', 'action')
   })
 
-  it('keeps the module list pane at a usable desktop width', () => {
+  it('keeps the module list pane width free of hardcoded inline styles', () => {
     render(<PrimaryLayout microAppId="chat" />)
 
     const listPanel = screen.getByTestId('micro-app-list-panel')
-    expect(listPanel.style.minWidth).toBe('180px')
-    expect(listPanel.style.width).toBe('100%')
-    expect(listPanel.style.maxWidth).toBe('400px')
+    // The pane must stay exactly as wide as the resizable layout draws it. A
+    // hardcoded inline width here fights the library layout and lets the pane
+    // underlap the separator, covering content near the pane edge.
+    expect(listPanel.style.width).toBe('')
+    expect(listPanel.style.minWidth).toBe('')
+    expect(listPanel.style.maxWidth).toBe('')
+    expect(listPanel.parentElement?.style.width).toBe('')
+    expect(listPanel.parentElement?.style.minWidth).toBe('')
     expect(listPanel.className).toContain('overflow-hidden')
   })
 
@@ -249,14 +254,10 @@ describe('PrimaryLayout', () => {
     render(<PrimaryLayout microAppId="files" />)
 
     const listPanel = await screen.findByTestId('micro-app-list-panel')
-    await waitFor(() => {
-      expect(listPanel.style.minWidth).toBe('232px')
-    })
-    expect(listPanel.style.width).toBe('100%')
-    expect(listPanel.style.maxWidth).toBe('360px')
-    expect(listPanel.parentElement?.style.minWidth).toBe('232px')
-    expect(listPanel.parentElement?.style.width).toBe('240px')
-    expect(listPanel.parentElement?.style.maxWidth).toBe('360px')
+    expect(listPanel.style.width).toBe('')
+    expect(listPanel.style.minWidth).toBe('')
+    expect(listPanel.style.maxWidth).toBe('')
+    expect(listPanel.parentElement?.style.width).toBe('')
   })
 
   it('keeps the list panel when clicking the active rail icon', async () => {

@@ -178,20 +178,10 @@ function MicroAppContentRenderer({
               minSize={listPanelMinWidth}
               maxSize={listPanelMaxWidth}
               className="min-w-0 shrink-0 overflow-hidden"
-              style={{
-                minWidth: listPanelMinWidth,
-                width: listPanelWidth,
-                maxWidth: listPanelMaxWidth,
-              }}
             >
               <section
                 className="flex h-full min-w-0 flex-col overflow-hidden bg-layout-list-item"
                 data-testid="micro-app-list-panel"
-                style={{
-                  minWidth: listPanelMinWidth,
-                  width: '100%',
-                  maxWidth: listPanelMaxWidth,
-                }}
               >
                 <Suspense fallback={<PaneFallback />}>
                   <ListPane theme={theme} />
