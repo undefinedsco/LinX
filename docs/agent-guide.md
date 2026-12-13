@@ -69,6 +69,8 @@ Feature contracts:
 - `docs/dependency-guide.md` — 依赖升级、workspace/npm 版本、`xpod`/`models` 联动与 models 独立发布规则
 - `docs/external-project-watchlist.md` — 外部项目持续跟踪清单，记录观察状态、证据、复查信号和是否需要沉淀到功能文档
 - `docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md` — R6 定稿交互稿（`docs/design/r6-interaction-canvas/`）的落地规格：跨模块规则、AG-UI/A2UI 协议、数据位置与并行分工
+- `docs/superpowers/specs/2026-12-09-xpod-runner-and-linx-runtime-boundary.md` — LinX × Xpod 互通运行时边界（演进基线）：调度/执行分离、`xpod-runner` 最小单元、Swarm 底座支撑与 `chatkit-local`/`pi-adapter`/`pod-mirror` 收口
+- `docs/superpowers/specs/2026-12-10-linx-superagent-interaction-and-mvp-design.md` — LinX SuperAgent 统一交互与三端自举 MVP 设计稿（合并工作稿，未替代 R6 合同；含 8 项拍板决策、POA 唯一连续时间线、轻量文件/对话视图与三档落地节奏，配套可交互原型 `docs/superagent-interaction-review.html`）
 - `docs/desktop-product-strategy.md` — R6 工作/知识/我的 AI 产品策略，以及工作方法、auto 与权限边界
 - `docs/secretary/README.md` — AI Secretary 能力设计入口，包括存储建模、授权判断和用户请示边界
 - `docs/agent-collaboration-model.md` — Secretary 多工作现场、群聊、跨会话投递、auto 模式与 TUI 共用模型
