@@ -173,8 +173,24 @@
   * {
     @apply border-border;
   }
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     @apply bg-background text-foreground;
+  }
+
+  /* Prevent iOS Safari / ArkWeb auto-zoom when focusing inputs on narrow touch viewports. */
+  @media (max-width: 699px) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea,
+    select {
+      font-size: max(16px, 1rem);
+    }
   }
 
   /* 全局焦点环兜底：可见、克制的 accent 环（§188）。
@@ -232,6 +248,19 @@
 
   .hover-bg {
     @apply hover:bg-muted/80;
+  }
+
+  /* Dynamic viewport height synced with visualViewport on mobile keyboards (iOS Safari / HarmonyOS ArkWeb). */
+  .h-app-viewport {
+    height: 100vh;
+    height: 100dvh;
+    height: var(--app-viewport-height, 100dvh);
+  }
+
+  .min-h-app-viewport {
+    min-height: 100vh;
+    min-height: 100dvh;
+    min-height: var(--app-viewport-height, 100dvh);
   }
 }
 

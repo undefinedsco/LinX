@@ -42,9 +42,19 @@ export function SolidSessionProvider({
     const handleSessionRestore = (url: string) => onSessionRestore?.(url)
     session.events.on(EVENTS.SESSION_RESTORED, handleSessionRestore)
 
+    const isOidcCallbackUrl = typeof window !== 'undefined'
+      && window.location.pathname.startsWith('/auth/callback')
+    const preservedPathname = typeof window !== 'undefined' ? window.location.pathname : ''
+    const preservedHref = typeof window !== 'undefined' ? window.location.href : ''
+    const redirectHandleUrl = typeof window === 'undefined'
+      ? ''
+      : isOidcCallbackUrl
+        ? window.location.href
+        : `${window.location.origin}${window.location.pathname}`
+
     void waitForSessionRestore(
       session.handleIncomingRedirect({
-        url: window.location.href,
+        url: redirectHandleUrl,
         restorePreviousSession: restoreSession,
       }),
     )
@@ -52,6 +62,14 @@ export function SolidSessionProvider({
         onError?.(error instanceof Error ? error : new Error(String(error)))
       })
       .finally(() => {
+        if (
+          !isOidcCallbackUrl
+          && typeof window !== 'undefined'
+          && window.location.pathname === preservedPathname
+          && window.location.href !== preservedHref
+        ) {
+          window.history.replaceState(window.history.state, '', preservedHref)
+        }
         if (active) {
           setSessionRequestInProgress(false)
         }

@@ -79,6 +79,8 @@ interface ChatStore {
 
   // List view mode (WeChat-style navigation)
   listViewMode: ListViewMode
+  /** True only when the user explicitly asked to view the full chat list on compact screens. */
+  compactListRequested: boolean
 
   // Dialog state
   isAddDialogOpen: boolean
@@ -123,6 +125,7 @@ export const useChatStore = create<ChatStore>((set) => ({
   activeBranchByParent: {},
   search: '',
   listViewMode: 'chats',
+  compactListRequested: false,
   isAddDialogOpen: false,
   addDialogMode: 'ai',
   // Compact windows show 聊天信息 as a full-screen task view, so a remembered
@@ -135,7 +138,13 @@ export const useChatStore = create<ChatStore>((set) => ({
   selectChat: (id) => set((state) => {
     const selectedThreadId = id ? state.lastThreadByChat[id] ?? null : null
     writeStoredChatSelection({ selectedChatId: id, selectedThreadId, lastThreadByChat: state.lastThreadByChat })
-    return { selectedChatId: id, selectedThreadId, messageAnchorId: null, activeBranchByParent: {} }
+    return {
+      selectedChatId: id,
+      selectedThreadId,
+      compactListRequested: id === null,
+      messageAnchorId: null,
+      activeBranchByParent: {},
+    }
   }),
   selectThread: (id) => set((state) => {
     const lastThreadByChat = id && state.selectedChatId

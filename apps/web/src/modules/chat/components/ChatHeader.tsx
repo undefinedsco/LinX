@@ -47,6 +47,7 @@ import {
   readAgentAiRuntimeLocation,
   type AgentAiRuntimeLocation,
 } from '../agent-runtime-location'
+import { CompactChatSwitcher } from '../features/list/CompactChatSwitcher'
 
 export function buildChatModelOptions(
   configuredProviders: Record<string, AIProvider>,
@@ -361,6 +362,7 @@ export function ChatHeader() {
                   {displayName}
                 </span>
               </button>
+              <CompactChatSwitcher />
 
               {isGroup ? (
                 <span className="ml-1 shrink-0 text-xs text-muted-foreground">{memberCount} 人</span>
