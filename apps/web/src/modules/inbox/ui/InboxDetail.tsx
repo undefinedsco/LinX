@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { SlideToApprove } from '@/components/ui/slide-to-approve'
 import { Textarea } from '@/components/ui/textarea'
 import { formatLoginErrorForUser } from '@/modules/login/error-messages'
 import type { InboxItem } from '../domain/inbox-item'
@@ -60,6 +61,8 @@ export type InboxRequestState =
 
 export interface InboxDetailProps {
   selectedItem: InboxItem
+  /** Mobile narrow layout: irreversible high-risk approvals require Slide to Approve. */
+  compact?: boolean
   /** No network: decisions wait until it is back. */
   offline?: boolean
   requestState?: InboxRequestState | null
@@ -100,6 +103,7 @@ export interface InboxDetailProps {
 
 export function InboxDetail({
   selectedItem,
+  compact = false,
   offline = false,
   requestState = null,
   reason,
@@ -279,14 +283,37 @@ export function InboxDetail({
                   />
                   以后这类交给 LinX 判断（授权）
                 </label>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" onClick={() => void handleResolve('rejected')} disabled={isMutating}>
-                    拒绝
-                  </Button>
-                  <Button onClick={() => void handleResolve('approved')} disabled={isMutating}>
-                    {isMutating ? '处理中...' : '批准这一次'}
-                  </Button>
-                </div>
+                {compact && (Boolean(impactLabel) || selectedItem.approval?.risk === 'high' || selectedItem.approval?.risk === 'critical') ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-medium text-destructive">
+                      不可逆高风险{impactLabel ? `（${impactLabel}）` : ''} · 手机端需右滑防误触
+                    </p>
+                    <SlideToApprove
+                      label={`右滑批准这一次${impactLabel ? `（${impactLabel}）` : ''}`}
+                      confirmedLabel="已批准，正在通知执行…"
+                      disabled={isMutating}
+                      busy={isMutating}
+                      onConfirm={() => void handleResolve('approved')}
+                    />
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => void handleResolve('rejected')}
+                      disabled={isMutating}
+                    >
+                      拒绝
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={() => void handleResolve('rejected')} disabled={isMutating}>
+                      拒绝
+                    </Button>
+                    <Button onClick={() => void handleResolve('approved')} disabled={isMutating}>
+                      {isMutating ? '处理中...' : '批准这一次'}
+                    </Button>
+                  </div>
+                )}
                 {noteOpen || reason ? (
                   <Textarea
                     aria-label="处理备注"

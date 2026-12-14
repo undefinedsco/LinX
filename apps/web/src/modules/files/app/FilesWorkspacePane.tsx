@@ -129,7 +129,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
         )}
         aria-label="文件列表"
       >
-        <FilesListPane theme={theme} />
+        <FilesListPane theme={theme} compact={compact} />
       </section>
       {renderDetailSurface(compactDetailActive ? 'max-md:flex' : 'max-md:hidden')}
       </div>

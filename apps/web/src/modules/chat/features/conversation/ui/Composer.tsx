@@ -122,7 +122,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             >
               <ImagePlus className="h-4 w-4" aria-hidden="true" />{imageGeneration ? '图片' : null}
             </button>
-            <button type="button" aria-label="截图记录" title="截图记录" onClick={() => openDialog('capture')} className={iconButton}>
+            <button type="button" aria-label="截图记录" title="截图记录" onClick={() => openDialog('capture')} className={cn(iconButton, 'max-md:hidden')}>
               <Camera className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
@@ -144,7 +144,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 <Mic className="h-4 w-4" aria-hidden="true" />
               </ComposerPrimitive.Dictate>
             )}
-            <button type="button" aria-label="语音对话" title="语音对话" onClick={() => openDialog('voice')} className={iconButton}>
+            <button type="button" aria-label="语音对话" title="语音对话" onClick={() => openDialog('voice')} className={cn(iconButton, 'max-md:hidden')}>
               <AudioLines className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
@@ -155,7 +155,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             aria-label="消息"
             placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : '消息'}
             disabled={disabled}
-            className="block min-h-16 w-full resize-none bg-transparent px-1.5 py-1 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
+            className="block min-h-10 w-full resize-none bg-transparent px-1.5 py-1 text-base outline-none placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-16 sm:text-sm"
           />
           <div className="flex items-center justify-end">
             {running ? (

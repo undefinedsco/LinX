@@ -23,6 +23,8 @@ export interface InboxListProps {
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
   /** No network (W7b): requests can be read but not decided. */
   offline?: boolean
+  /** Compact mobile utility trigger rendered at the right of the header. */
+  compactNavigation?: ReactNode
 }
 
 const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
@@ -90,6 +92,7 @@ export function InboxList({
   onItemKeyDown,
   registerItemRef,
   offline = false,
+  compactNavigation,
 }: InboxListProps) {
   const isReview = filter === 'review'
   const isActivityLog = filter === 'audit' || isReview
@@ -120,6 +123,7 @@ export function InboxList({
               </SegmentButton>
               <SegmentButton active={filter === 'done'} onClick={() => setFilter('done')}>已处理</SegmentButton>
             </div>
+            {compactNavigation}
           </>
         )}
       </div>

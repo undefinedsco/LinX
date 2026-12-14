@@ -311,13 +311,13 @@ describe('PrimaryLayout', () => {
       render(<PrimaryLayout microAppId="files" />)
       expect(screen.queryByTestId('micro-app-list-panel')).toBeNull()
       expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
-      // Phone width: the side rail becomes a WeChat-style bottom tab bar.
+      // Phone width: the side rail becomes the 3-tab mobile bottom bar (对话 / 文件 / 收件箱).
       expect(screen.queryByTestId('primary-profile-avatar-slot')).toBeNull()
       const tabBar = screen.getByRole('navigation', { name: '主导航' })
       expect(within(tabBar).getByRole('button', { name: '文件' })).toHaveAttribute('aria-current', 'page')
-      expect(within(tabBar).getByRole('button', { name: '我' })).toBeTruthy()
-      fireEvent.click(within(tabBar).getByRole('button', { name: '联系人' }))
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'contacts' } })
+      expect(within(tabBar).getByRole('button', { name: '对话' })).toBeTruthy()
+      fireEvent.click(within(tabBar).getByRole('button', { name: '收件箱，2 项待处理' }))
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
     } finally {
       Object.defineProperty(window, 'matchMedia', {
         writable: true,

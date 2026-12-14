@@ -13,6 +13,7 @@ import { StructuredResourcePreview } from '../structured/StructuredTablePreview'
 import { DocumentEditorModal } from '../editor/DocumentEditorModal'
 import { FileEditorSurface, type FileEditorSurfaceHandle } from '../editor/FileEditorSurface'
 import { SourceLinkedCardPreview } from './FileDetailSourceLinkedCardPreview'
+import { MarkdownDispatchSurface } from './MarkdownDispatchSurface'
 import { MarkdownPreview, ModeCard, RawTextBlock } from '../../ui/FileDetailPreviewPrimitives'
 import { FolderDetailPreview } from '../folder/FolderDetailPreview'
 import { useEditableFilePreviewController } from './useEditableFilePreviewController'
@@ -102,7 +103,7 @@ function EditableFilePreview({
   return (
     <div
       aria-label="可编辑文件预览"
-      className="flex min-h-full items-start justify-center px-6 py-8 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      className="flex min-h-full items-start justify-center px-4 py-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:px-6 sm:py-8"
       tabIndex={0}
       onDoubleClick={startInlineEdit}
       onKeyDown={handlePreviewKeyDown}
@@ -141,9 +142,15 @@ function EditableFilePreview({
           </div>
         </div>
         <div className="mt-4 space-y-3">
-          {editablePreview.renderMarkdown
-            ? <MarkdownPreview text={file.previewText} onOpenLink={openPodLinkAsCard} />
-            : <RawTextBlock text={file.previewText} />}
+          {editablePreview.renderMarkdown ? (
+            <MarkdownDispatchSurface
+              fileUri={file.uri}
+              fileName={editablePreview.title}
+              markdownText={file.previewText}
+            >
+              <MarkdownPreview text={file.previewText} onOpenLink={openPodLinkAsCard} />
+            </MarkdownDispatchSurface>
+          ) : <RawTextBlock text={file.previewText} />}
           {!file.previewText ? (
             <ModeCard title="正文暂不可用" description="可以打开文件详情继续编辑，或稍后重试读取。" />
           ) : null}

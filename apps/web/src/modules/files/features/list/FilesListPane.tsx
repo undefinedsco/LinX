@@ -243,7 +243,7 @@ function ListSearchBar({
 // Main Component
 // ============================================================================
 
-export function FilesListPane(_props: MicroAppPaneProps) {
+export function FilesListPane(props: MicroAppPaneProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const listPane = useFilesListPaneController()
   const explorer = useFilesExplorerDataController({
@@ -251,7 +251,7 @@ export function FilesListPane(_props: MicroAppPaneProps) {
     rootEntries: listPane.files,
     searchText: listPane.searchText,
     groups: listPane.showGroups,
-    treeOnly: listPane.treeOnly,
+    treeOnly: props.compact ? false : listPane.treeOnly,
   })
   const search = useFilesSearchController({
     rows: explorer.rows,

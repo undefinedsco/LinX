@@ -8,6 +8,7 @@ import {
 } from './login-transaction'
 
 const POST_LOGIN_MICRO_APP_KEY = 'linx-post-login-micro-app'
+const POST_LOGIN_PATH_KEY = 'linx-post-login-path'
 const PENDING_LOGIN_ATTEMPT_KEY = 'linx-pending-login-attempt'
 const PENDING_LOGIN_MAX_AGE_MS = 15 * 60 * 1000
 const CALLBACK_ERROR_KEY = 'linx-pending-callback-error'
@@ -76,6 +77,7 @@ export function reconcileLoginClientSchema(): boolean {
   window.localStorage.removeItem(REMEMBERED_ACCOUNT_KEY)
   window.localStorage.removeItem(LOGIN_STORE_KEY)
   clearPendingPostLoginMicroAppId()
+  clearPendingPostLoginPath()
   clearPendingLoginAttempt()
   clearPendingCallbackError()
   markLoginClientSchemaCurrent()
@@ -809,6 +811,7 @@ export const clearStoredSolidSession = (_storageKey?: string) => {
   }
   clearSolidClientRegistrationCache()
   clearPendingPostLoginMicroAppId()
+  clearPendingPostLoginPath()
   clearPendingLoginAttempt()
   clearPendingCallbackError()
 }
@@ -847,6 +850,39 @@ export function consumePendingPostLoginMicroAppId(): MicroAppId {
 export function clearPendingPostLoginMicroAppId() {
   if (typeof window === 'undefined') return
   window.sessionStorage.removeItem(POST_LOGIN_MICRO_APP_KEY)
+}
+
+/** Accepts only same-origin relative paths (never protocol-relative `//` or `/auth/callback`). */
+export function normalizeSafeRelativePath(path: string | null | undefined): string | null {
+  if (!path) return null
+  const trimmed = path.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null
+  if (trimmed.startsWith('/auth/callback')) return null
+  return trimmed
+}
+
+export function setPendingPostLoginPath(path: string): void {
+  if (typeof window === 'undefined') return
+  const normalized = normalizeSafeRelativePath(path)
+  if (!normalized) return
+  window.sessionStorage.setItem(POST_LOGIN_PATH_KEY, normalized)
+}
+
+export function getPendingPostLoginPath(): string | null {
+  if (typeof window === 'undefined') return null
+  return normalizeSafeRelativePath(window.sessionStorage.getItem(POST_LOGIN_PATH_KEY))
+}
+
+export function consumePendingPostLoginPath(): string | null {
+  if (typeof window === 'undefined') return null
+  const value = getPendingPostLoginPath()
+  window.sessionStorage.removeItem(POST_LOGIN_PATH_KEY)
+  return value
+}
+
+export function clearPendingPostLoginPath(): void {
+  if (typeof window === 'undefined') return
+  window.sessionStorage.removeItem(POST_LOGIN_PATH_KEY)
 }
 
 export function getPendingLoginAttempt(): PendingLoginAttempt | null {

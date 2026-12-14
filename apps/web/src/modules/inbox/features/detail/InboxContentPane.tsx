@@ -5,7 +5,7 @@ import { InboxDetail } from '../../ui/InboxDetail'
 import { InboxListPane } from '../list/InboxListPane'
 import { useInboxContentPaneController } from './useInboxContentPaneController'
 
-export function InboxContentPane({ compact = false, theme }: MicroAppPaneProps) {
+export function InboxContentPane({ compact = false, compactNavigation, theme }: MicroAppPaneProps) {
   const controller = useInboxContentPaneController()
 
   if (controller.isLoading) {
@@ -17,7 +17,7 @@ export function InboxContentPane({ compact = false, theme }: MicroAppPaneProps) 
   }
 
   if (compact && !controller.selectedItem) {
-    return <InboxListPane theme={theme} />
+    return <InboxListPane theme={theme} compact={compact} compactNavigation={compactNavigation} />
   }
 
   if (!controller.selectedItem) {
@@ -28,12 +28,12 @@ export function InboxContentPane({ compact = false, theme }: MicroAppPaneProps) 
     )
   }
 
-  const detail = <InboxDetail {...controller} selectedItem={controller.selectedItem} />
+  const detail = <InboxDetail {...controller} selectedItem={controller.selectedItem} compact={compact} />
 
   if (compact) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 items-center border-b border-border/30 px-2 py-1">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/30 px-2">
           <Button
             variant="ghost"
             size="sm"
@@ -44,6 +44,7 @@ export function InboxContentPane({ compact = false, theme }: MicroAppPaneProps) 
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             列表
           </Button>
+          {compactNavigation}
         </div>
         <div className="min-h-0 flex-1">{detail}</div>
       </div>

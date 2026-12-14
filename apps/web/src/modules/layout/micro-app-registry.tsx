@@ -182,6 +182,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     },
     ListPane: InboxListPane,
     ContentPane: InboxContentPane,
+    hideContentHeaderOnCompact: true,
   },
   contacts: {
     id: 'contacts',

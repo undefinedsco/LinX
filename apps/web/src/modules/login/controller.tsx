@@ -17,6 +17,7 @@ import {
   clearStoredSolidSession,
   clearUnrestorableSolidAuthState,
   consumePendingPostLoginMicroAppId,
+  consumePendingPostLoginPath,
   ensurePendingPostLoginMicroAppId,
   getPendingLoginAttempt,
   getPendingLoginTransaction,
@@ -559,6 +560,21 @@ export function useLoginController() {
 
       const path = window.location.pathname
       if (path === '/' || path.startsWith('/auth/callback')) {
+        const pendingPath = consumePendingPostLoginPath()
+        if (pendingPath) {
+          try {
+            const parsed = new URL(pendingPath, 'https://linx.local')
+            const searchObj = Object.fromEntries(parsed.searchParams.entries())
+            navigate({
+              to: parsed.pathname as never,
+              search: searchObj as never,
+              replace: true,
+            })
+            return
+          } catch {
+            // fall through to microAppId navigation
+          }
+        }
         const microAppId = consumePendingPostLoginMicroAppId()
         navigate({ to: '/$microAppId', params: { microAppId }, replace: true })
       }
