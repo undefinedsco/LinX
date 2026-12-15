@@ -78,4 +78,39 @@ describe('InboxDetail mobile high-risk Slide-to-Approve', () => {
     expect(screen.queryByTestId('slide-to-approve')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '批准这一次' })).toBeInTheDocument()
   })
+
+  it('shows decision source badges for auto-approved and human-approved items', () => {
+    const { rerender } = render(
+      <InboxDetail
+        {...makeProps({
+          compact: true,
+          isPendingApproval: false,
+          selectedItem: makeApprovalItem({ status: 'approved' }),
+          autoDetail: {
+            kind: 'approved',
+            confidenceLabel: '高把握',
+            grantTitle: '只读查询',
+            grantDate: '今天',
+            grantRevoked: false,
+            decidedAt: '刚刚',
+            reviewed: false,
+            canRevoke: true,
+          },
+        })}
+      />,
+    )
+    expect(screen.getByTestId('inbox-decision-source-badge')).toHaveTextContent('按你习惯代放行')
+
+    rerender(
+      <InboxDetail
+        {...makeProps({
+          compact: true,
+          isPendingApproval: false,
+          autoDetail: null,
+          selectedItem: makeApprovalItem({ status: 'approved' }),
+        })}
+      />,
+    )
+    expect(screen.getByTestId('inbox-decision-source-badge')).toHaveTextContent('你已批准')
+  })
 })

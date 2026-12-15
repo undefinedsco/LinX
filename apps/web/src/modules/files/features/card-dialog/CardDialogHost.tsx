@@ -396,28 +396,31 @@ function CardDialog({ request }: { request: CardDialogRequest }) {
       <Dialog open onOpenChange={(open) => { if (!open) card.close() }}>
         <DialogContent
           data-card-dialog="true"
-          className="flex max-h-[820px] w-[min(960px,calc(100vw-32px))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0"
+          className="flex max-h-[min(820px,calc(100dvh-2rem))] w-[min(960px,calc(100vw-1.5rem))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[min(960px,calc(100vw-32px))]"
         >
-          <header className="flex items-center gap-2 border-b border-border/40 py-2.5 pl-4 pr-12">
-            <Button size="icon" variant="ghost" aria-label="上一张" disabled={!siblings.previousUri} onClick={() => card.goTo(siblings.previousUri)}>
+          <header className="flex items-center gap-1 border-b border-border/40 py-2 pl-2 pr-10 sm:gap-2 sm:py-2.5 sm:pl-4 sm:pr-12">
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="上一张" disabled={!siblings.previousUri} onClick={() => card.goTo(siblings.previousUri)}>
               <ChevronLeft className="h-4 w-4" />
             </Button>
-            <Button size="icon" variant="ghost" aria-label="下一张" disabled={!siblings.nextUri} onClick={() => card.goTo(siblings.nextUri)}>
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="下一张" disabled={!siblings.nextUri} onClick={() => card.goTo(siblings.nextUri)}>
               <ChevronRight className="h-4 w-4" />
             </Button>
-            {siblings.positionLabel ? <span className="text-xs text-muted-foreground">{siblings.positionLabel}</span> : null}
+            {siblings.positionLabel ? <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{siblings.positionLabel}</span> : null}
             <div className="min-w-0 flex-1">
               <DialogDescription className="truncate text-xs">{card.pathLabel}</DialogDescription>
             </div>
-            {locatorLabel ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">{locatorLabel}</span> : null}
-            <span className="text-xs text-muted-foreground" data-card-save-status={card.saveStatus}>{projectCardSaveLabel(card.saveStatus)}</span>
-            <Button size="icon" variant="ghost" aria-label="展开成整页" title="展开成整页" onClick={card.expand}><Maximize2 className="h-4 w-4" /></Button>
+            {locatorLabel ? <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">{locatorLabel}</span> : null}
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline" data-card-save-status={card.saveStatus}>{projectCardSaveLabel(card.saveStatus)}</span>
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="展开成整页" title="展开成整页" onClick={card.expand}><Maximize2 className="h-4 w-4" /></Button>
             {card.detail ? (
-              <Button size="sm" variant="ghost" onClick={() => card.setAccessOpen(true)}><Share2 className="mr-1 h-3.5 w-3.5" />共享…</Button>
+              <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2" aria-label="共享" onClick={() => card.setAccessOpen(true)}>
+                <Share2 className="h-3.5 w-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">共享…</span>
+              </Button>
             ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="icon" variant="ghost" aria-label="更多"><MoreHorizontal className="h-4 w-4" /></Button>
+                <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="更多"><MoreHorizontal className="h-4 w-4" /></Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => { void card.copyLink() }}><Link2 className="mr-2 h-3.5 w-3.5" />复制链接</DropdownMenuItem>

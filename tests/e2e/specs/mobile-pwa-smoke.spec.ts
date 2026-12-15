@@ -99,9 +99,10 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱'])
     await expectNoHorizontalOverflow(page)
 
-    // 2. Single-window POA chat (auto-lands in POA timeline, not a WeChat list)
+    // 2. Single-window POA chat (auto-lands in POA timeline, not a WeChat list, no stray back-to-list button)
     await expect(page.getByText('LinX 助手').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByRole('button', { name: '切换对话' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '返回聊天列表' })).toHaveCount(0)
     await maybeShot(page, '02-mobile-chat-poa.png')
 
     // Open POA switcher popover — verify single POA entry & no "新建话题"
@@ -144,6 +145,14 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
         '## 1. 移动端 PWA 验收',
         '在 390px 手机视口下验证 3-Tab 底栏、右滑审批与划词派活。',
         '',
+        '| 设备 | 角色 | 状态 | 说明 |',
+        '| --- | --- | --- | --- |',
+        '| iPhone / 鸿蒙 | observer | ready | PWA 独立全屏模式与长表格横向滚动测试 |',
+        '',
+        '```bash',
+        'xpod login --device --endpoint https://id.undefineds.co/device/very-long-command-line-for-mobile-overflow-check',
+        '```',
+        '',
         '## 2. 无头设备配对',
         '支持手机扫码直达 /device 完成核对码批准。',
       ].join('\n')
@@ -177,13 +186,44 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(page.getByTestId('composer-citation')).toBeVisible({ timeout: 15_000 })
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Navigate to /device?code=XK92-M4P1 while logged in and verify approval UI
+    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail), Profile
+    await page.getByRole('button', { name: '更多功能与设备' }).click()
+    await page.getByRole('menuitem', { name: '设置' }).click()
+    await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
+    await expect(page.getByTestId('micro-app-content-head')).toHaveCount(0)
+    await expect(page.getByText('主屏幕与锁屏通知')).toBeVisible({ timeout: 15_000 })
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '10-mobile-settings-general.png')
+
+    await page.getByRole('button', { name: '设置' }).first().click()
+    await page.getByRole('button', { name: /本机服务/ }).click()
+    await expect(page.getByText('无头设备配对')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('button', { name: '扫码批准' })).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '11-mobile-settings-runtime.png')
+
+    await page.getByRole('button', { name: '更多功能与设备' }).click()
+    await page.getByRole('menuitem', { name: '模型连接' }).click()
+    await expect(page).toHaveURL(/\/model-services/, { timeout: 15_000 })
+    await expect(page.getByTestId('model-services-mobile-list')).toBeVisible({ timeout: 15_000 })
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '12-mobile-model-services-list.png')
+
+    await page.getByRole('button', { name: '详情' }).click()
+    await expect(page.getByTestId('model-services-mobile-detail')).toBeVisible({ timeout: 15_000 })
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '13-mobile-model-services-detail.png')
+
+    await page.getByRole('button', { name: '返回模型提供商列表' }).click()
+    await expect(page.getByTestId('model-services-mobile-list')).toBeVisible({ timeout: 10_000 })
+
+    // 7. Navigate to /device?code=XK92-M4P1 while logged in and verify approval UI
     await page.goto('/device?code=XK92-M4P1')
     await expect(page.getByRole('heading', { name: '批准无头设备接入你的 Pod' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByLabel(/核对 8 位配对码/)).toHaveValue('XK92-M4P1')
     await expect(page.getByRole('button', { name: '批准接入' })).toBeEnabled()
     await expectNoHorizontalOverflow(page)
-    await maybeShot(page, '10-mobile-device-approve.png')
+    await maybeShot(page, '14-mobile-device-approve.png')
 
     expect(pageErrors).toEqual([])
   })

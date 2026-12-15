@@ -112,7 +112,8 @@ export function InboxList({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <h2 className="truncate text-sm font-semibold text-foreground">{isReview ? 'LinX 自动通过的' : '活动记录'}</h2>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{isReview ? 'LinX 自动通过的' : '活动记录'}</h2>
+            {compactNavigation}
           </>
         ) : (
           <>

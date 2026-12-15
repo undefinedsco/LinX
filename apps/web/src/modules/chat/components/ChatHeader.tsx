@@ -329,11 +329,13 @@ export function ChatHeader() {
     toast,
   ])
 
+  const isDefaultPoa = isLinxDefaultSecretaryChat(chat)
+
   return (
     <>
-      <div className="flex h-full w-full items-center px-4">
+      <div className="flex h-full w-full items-center px-2.5 sm:px-4">
         <div className="flex-1 flex items-center min-w-0">
-          {chat ? (
+          {chat && !isDefaultPoa ? (
             <Button
               variant="ghost"
               size="icon"
@@ -349,16 +351,16 @@ export function ChatHeader() {
               <button
                 type="button"
                 title={isAssistant ? `编辑助手设置：${displayName}` : displayName}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50 shrink-0"
+                className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-muted/50 sm:px-2"
                 onClick={isAssistant ? handleOpenAgentDialog : undefined}
               >
-                <Avatar className="h-8 w-8 border border-border/50 !rounded-sm">
+                <Avatar className="h-8 w-8 shrink-0 border border-border/50 !rounded-sm">
                   <AvatarImage src={resolvedAgent?.avatarUrl} className="!rounded-sm object-cover" />
                   <AvatarFallback className={isAssistant ? '!rounded-sm bg-primary text-primary-foreground text-xs font-semibold' : '!rounded-sm bg-primary/10 text-primary text-xs'}>
                     {avatarTextFor(isAssistant ? 'assistant' : 'person', displayName) || <Bot className="w-4 h-4" />}
                   </AvatarFallback>
                 </Avatar>
-                <span className="max-w-[180px] truncate text-sm font-medium">
+                <span className="max-w-[148px] truncate text-sm font-medium sm:max-w-[180px]">
                   {displayName}
                 </span>
               </button>

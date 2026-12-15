@@ -168,25 +168,39 @@ export function MarkdownDispatchSurface({
           role="region"
           aria-label="选中内容操作条"
           data-testid="markdown-dispatch-bar"
-          className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-card/95 px-3 py-2 shadow-sm backdrop-blur-sm"
+          className="sticky top-2 z-20 flex flex-col gap-2 rounded-xl border border-primary/30 bg-card/95 px-3 py-2.5 shadow-sm backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-primary">{activeLabel}</p>
-            <p className="truncate text-[11px] text-muted-foreground">{activeQuote}</p>
+          <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-primary">{activeLabel}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{activeQuote}</p>
+            </div>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 shrink-0 text-muted-foreground sm:hidden"
+              aria-label="取消选中"
+              onClick={() => {
+                setSelectedQuote(null)
+                setPickedSection(null)
+              }}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button size="sm" className="h-7 gap-1 px-2.5 text-xs" onClick={() => dispatchToPoa('advance')}>
+            <Button size="sm" className="h-8 flex-1 gap-1 px-2.5 text-xs sm:h-7 sm:flex-none" onClick={() => dispatchToPoa('advance')}>
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               交给 POA 推进这段
             </Button>
-            <Button size="sm" variant="outline" className="h-7 gap-1 px-2.5 text-xs" onClick={() => dispatchToPoa('ask')}>
+            <Button size="sm" variant="outline" className="h-8 flex-1 gap-1 px-2.5 text-xs sm:h-7 sm:flex-none" onClick={() => dispatchToPoa('ask')}>
               <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
               问 POA
             </Button>
             <Button
               size="icon"
               variant="ghost"
-              className="h-7 w-7 text-muted-foreground"
+              className="hidden h-7 w-7 text-muted-foreground sm:inline-flex"
               aria-label="取消选中"
               onClick={() => {
                 setSelectedQuote(null)
