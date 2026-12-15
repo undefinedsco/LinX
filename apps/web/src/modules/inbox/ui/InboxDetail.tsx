@@ -150,6 +150,11 @@ export function InboxDetail({
                 {badgeLabel(selectedItem)}
               </Badge>
               {statusLabel && <Badge variant="outline">{statusLabel}</Badge>}
+              {autoDetail?.kind === 'approved' ? (
+                <Badge variant="secondary" data-testid="inbox-decision-source-badge">按你习惯代放行</Badge>
+              ) : selectedItem.approval && selectedItem.approval.status === 'approved' ? (
+                <Badge variant="outline" data-testid="inbox-decision-source-badge">你已批准</Badge>
+              ) : null}
             </div>
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
@@ -259,11 +264,22 @@ export function InboxDetail({
                   <p className="mt-1 text-foreground">{autoDetail.confidenceLabel}，等了一阵没人管，自动通过</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={handleMarkReviewed} disabled={isMutating || autoDetail.reviewed}>
+                  <Button
+                    size={compact ? 'default' : 'sm'}
+                    className={compact ? 'flex-1' : undefined}
+                    onClick={handleMarkReviewed}
+                    disabled={isMutating || autoDetail.reviewed}
+                  >
                     {autoDetail.reviewed ? '已确认没问题' : '没问题'}
                   </Button>
                   {autoDetail.canRevoke && (
-                    <Button size="sm" variant="outline" onClick={handleRevokeGrant} disabled={isMutating}>
+                    <Button
+                      size={compact ? 'default' : 'sm'}
+                      variant="outline"
+                      className={compact ? 'flex-1' : undefined}
+                      onClick={handleRevokeGrant}
+                      disabled={isMutating}
+                    >
                       以后这类都问我
                     </Button>
                   )}
@@ -306,10 +322,19 @@ export function InboxDetail({
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => void handleResolve('rejected')} disabled={isMutating}>
+                    <Button
+                      variant="outline"
+                      className={compact ? 'h-10 flex-1' : undefined}
+                      onClick={() => void handleResolve('rejected')}
+                      disabled={isMutating}
+                    >
                       拒绝
                     </Button>
-                    <Button onClick={() => void handleResolve('approved')} disabled={isMutating}>
+                    <Button
+                      className={compact ? 'h-10 flex-1' : undefined}
+                      onClick={() => void handleResolve('approved')}
+                      disabled={isMutating}
+                    >
                       {isMutating ? '处理中...' : '批准这一次'}
                     </Button>
                   </div>

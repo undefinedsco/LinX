@@ -318,6 +318,30 @@ describe('ChatHeader', () => {
     expect(mockSelectChat).toHaveBeenCalledWith(null)
   })
 
+  it('hides the back-to-list button on the default single-window POA chat', () => {
+    mockUseChatList.mockReturnValue({
+      data: [
+        {
+          id: 'chat/__secretary__',
+          title: 'AI Secretary',
+          participants: ['https://user.example/profile/card#me'],
+        },
+      ],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: any) => unknown) => selector({
+      selectedChatId: 'chat/__secretary__',
+      selectedThreadId: 'thread-1',
+      selectChat: mockSelectChat,
+      toggleRightSidebar: mockToggleRightSidebar,
+      executionConditionsRequest: 0,
+    }))
+
+    render(<ChatHeader />)
+
+    expect(screen.queryByRole('button', { name: '返回聊天列表' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '切换对话' })).toBeInTheDocument()
+  })
+
   it('does not expose or execute the star action for AI Secretary', () => {
     mockUseChatList.mockReturnValue({
       data: [

@@ -248,6 +248,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     },
     ListPane: SettingsListPane,
     ContentPane: SettingsContentPane,
+    hideContentHeaderOnCompact: true,
   },
   'model-services': {
     id: 'model-services',
@@ -260,6 +261,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     ContentPane: ModelServicesContentPane,
     LayoutConfigBridge: ModelServicesLayoutConfigBridge,
     Provider: ModelServicesProvider,
+    hideContentHeaderOnCompact: true,
   },
 }
 

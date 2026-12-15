@@ -78,7 +78,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const slash = useSlashMenu()
   return (
-    <ComposerPrimitive.Root className="bg-background px-4 pb-3 pt-1">
+    <ComposerPrimitive.Root className="bg-background px-3 pb-2.5 pt-1 sm:px-4 sm:pb-3">
       <div className="mx-auto max-w-3xl">
         <div className="mb-2 flex flex-wrap gap-1.5 empty:hidden">
           {citation ? (
@@ -161,7 +161,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             {running ? (
               <ComposerPrimitive.Cancel
                 aria-label="停止"
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted sm:h-8"
               >
                 <Square className="h-3 w-3" aria-hidden="true" />停止
               </ComposerPrimitive.Cancel>
@@ -169,7 +169,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               <ComposerPrimitive.Send
                 aria-label="发送"
                 disabled={disabled}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50 sm:h-8"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />发送
               </ComposerPrimitive.Send>

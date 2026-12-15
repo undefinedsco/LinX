@@ -117,6 +117,7 @@ jobs:
             specs/files-card-dialog.spec.ts \
             specs/files-table-undo.spec.ts \
             specs/files-whiteboard.spec.ts \
+            specs/mobile-pwa-smoke.spec.ts \
             specs/deployed-signed-in.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -33,7 +33,7 @@ import { useSession } from '@/providers/solid-session-provider'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useAppUpdateStatus } from './use-app-update-status'
 import { useThemeMode } from './use-theme-mode'
-import { OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/settings/app/events'
+import { OPEN_PWA_GUIDE_EVENT, OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/settings/app/events'
 import { SettingsMenu } from './SettingsMenu'
 import { SignOutDialog } from './SignOutDialog'
 import { CompactTabBar } from './CompactTabBar'
@@ -369,10 +369,15 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     const handleOpenServiceManagement = () => {
       setIsServiceMgmtOpen(true)
     }
+    const handleOpenPwaGuide = () => {
+      setIsPwaGuideOpen(true)
+    }
 
     window.addEventListener(OPEN_SERVICE_MANAGEMENT_EVENT, handleOpenServiceManagement)
+    window.addEventListener(OPEN_PWA_GUIDE_EVENT, handleOpenPwaGuide)
     return () => {
       window.removeEventListener(OPEN_SERVICE_MANAGEMENT_EVENT, handleOpenServiceManagement)
+      window.removeEventListener(OPEN_PWA_GUIDE_EVENT, handleOpenPwaGuide)
     }
   }, [])
 
