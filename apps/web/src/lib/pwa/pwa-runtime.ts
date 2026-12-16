@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isCapacitorNative } from './capacitor-bridge'
 
 export type MobilePlatform = 'ios' | 'harmonyos' | 'android' | 'desktop'
 
@@ -33,6 +34,7 @@ export function detectMobilePlatform(userAgent?: string): MobilePlatform {
 
 export function isStandalonePwa(): boolean {
   if (typeof window === 'undefined') return false
+  if (isCapacitorNative()) return true
   const nav = window.navigator as Navigator & { standalone?: boolean }
   if (nav.standalone === true) return true
   if (typeof window.matchMedia === 'function') {
@@ -87,6 +89,7 @@ let swRegistrationStarted = false
 
 export function registerLinxServiceWorker(): void {
   if (swRegistrationStarted || typeof window === 'undefined' || typeof navigator === 'undefined') return
+  if (isCapacitorNative()) return
   if (window.location.protocol === 'file:' || !('serviceWorker' in navigator)) return
   // Skip inside desktop Electron shell
   if (Boolean((window as Window & { xpodDesktop?: unknown }).xpodDesktop)) return

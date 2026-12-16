@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
+import { triggerNativeHaptic } from '@/lib/pwa/capacitor-bridge'
 import { cn } from '@/lib/utils'
 
 export interface SlideToApproveProps {
@@ -45,6 +46,7 @@ export function SlideToApprove({
   const triggerConfirm = useCallback(() => {
     setProgress(1)
     setConfirmed(true)
+    triggerNativeHaptic('success')
     onConfirm()
   }, [onConfirm])
 

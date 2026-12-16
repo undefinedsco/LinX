@@ -1,8 +1,10 @@
+import { useCallback } from 'react'
 import { RouterProvider } from '@tanstack/react-router'
 import { SolidSessionProvider } from './providers/solid-session-provider'
 import { SolidDatabaseProvider } from './providers/solid-database-provider'
 import { PodCollectionsBootstrap } from './providers/pod-collections-bootstrap'
 import { TelemetryProvider } from './lib/telemetry/telemetry-provider'
+import { useCapacitorRuntimeBridge } from './lib/pwa/capacitor-bridge'
 import { useMobileViewportSync } from './lib/pwa/use-mobile-viewport'
 import { useSessionTokenMaintenance } from './modules/login/hooks/use-session-token-maintenance'
 import {
@@ -15,6 +17,19 @@ import { router } from './router'
 function SessionTokenMaintenance() {
   useSessionTokenMaintenance()
   useMobileViewportSync()
+  const handleNativeDeepLink = useCallback((path: string) => {
+    try {
+      const parsed = new URL(path, 'https://linx.local')
+      const searchObj = Object.fromEntries(parsed.searchParams.entries())
+      void router.navigate({
+        to: parsed.pathname as never,
+        search: searchObj as never,
+      })
+    } catch {
+      window.location.assign(path)
+    }
+  }, [])
+  useCapacitorRuntimeBridge(handleNativeDeepLink)
   return null
 }
 
