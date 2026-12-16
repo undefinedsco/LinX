@@ -186,7 +186,7 @@ const deviceApproveRoute = createRoute({
 function AuthCallbackRouteComponent() {
   const navigate = useNavigate()
 
-  const handleSuccess = () => {
+  const handleSuccess = useCallback(() => {
     const pendingPath = consumePendingPostLoginPath()
     if (pendingPath) {
       try {
@@ -203,13 +203,17 @@ function AuthCallbackRouteComponent() {
       }
     }
     void navigate({ to: '/$microAppId', params: { microAppId: consumePendingPostLoginMicroAppId() }, replace: true })
-  }
+  }, [navigate])
+
+  const handleError = useCallback(() => {
+    void navigate({ to: '/$microAppId', params: { microAppId: defaultMicroAppId }, replace: true })
+  }, [navigate])
 
   return (
     <Suspense fallback={<RouteFallback />}>
       <SolidAuthCallback
         onSuccess={handleSuccess}
-        onError={() => navigate({ to: '/$microAppId', params: { microAppId: defaultMicroAppId }, replace: true })}
+        onError={handleError}
       />
     </Suspense>
   )

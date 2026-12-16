@@ -1,15 +1,15 @@
 /* LinX lightweight PWA Service Worker
  *
  * Scope:
- * - Cache immutable hashed static assets (/assets/*) and brand icons.
- * - Network-first for HTML navigations with app-shell offline fallback.
- * - NEVER intercept OIDC callbacks, auth endpoints, API routes, or cross-origin Solid Pods.
+ * - Cache immutable hashed static assets (/assets/*) and brand icons/manifest.
+ * - NEVER intercept HTML document navigations, OIDC callbacks, auth endpoints,
+ *   API routes, or cross-origin Solid Pods so OIDC silent restore and redirects
+ *   always traverse the browser network stack untouched.
  * - Handle W3C Web Push notifications and deep-link clicks back into LinX.
  */
 
-const CACHE_NAME = 'linx-shell-v1'
+const CACHE_NAME = 'linx-shell-v2'
 const SHELL_ASSETS = [
-  '/',
   '/manifest.webmanifest',
   '/apple-touch-icon.png',
   '/icon-192.png',
@@ -20,6 +20,7 @@ const SHELL_ASSETS = [
 
 function shouldBypassRequest(request) {
   if (request.method !== 'GET') return true
+  if (request.mode === 'navigate') return true
   const url = new URL(request.url)
 
   // Never touch cross-origin traffic (Solid Pods, OIDC issuers, external AI APIs).
@@ -88,21 +89,6 @@ self.addEventListener('fetch', (event) => {
   if (shouldBypassRequest(request)) return
 
   const url = new URL(request.url)
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok && url.pathname === '/') {
-            const copy = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put('/', copy)).catch(() => undefined)
-          }
-          return response
-        })
-        .catch(() => caches.match('/').then((cached) => cached || Response.error())),
-    )
-    return
-  }
 
   if (isStaticAssetPath(url.pathname)) {
     event.respondWith(
