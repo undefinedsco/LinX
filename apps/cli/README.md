@@ -166,3 +166,20 @@ LINX_SMOKE_TIMEOUT_MS=300000 yarn workspace @undefineds.co/linx test:live-acp
 ## TODO
 
 - blocked by xpod: cloud-hosted backend runtime
+
+### 多设备原生会话目录（开发分支）
+
+在每台机器分别登录同一个 Pod，为机器选一个稳定且互不相同的名称。先用 `linx sessions scan` 在本地预览，确认目录后再启用同步。
+
+```sh
+linx sessions sync --device macbook
+linx sessions watch --device mini --interval 300
+linx sessions list
+linx sessions list --device mini --include-subagents
+```
+
+`watch` 是前台进程，启动即扫描，之后默认每 300 秒再扫一次。关闭进程会停止同步。网络暂时中断后会重试，身份或 Pod 改变时停止。首次启动需已登录且能打开 Pod。更改设备名会创建独立的目录项。
+
+目前扫描当前用户标准目录中的 Codex、Claude Code 和 Pi 会话。同步原生 ID、设备名、工具、工作目录末级名称、更新时间、归档和子会话标记。工作目录名可能包含项目名称。目录不含对话正文、标题、完整路径、工具输出和登录凭据。默认列表隐藏已识别的子会话。缺失或无法读取的本地记录不会触发 Pod 删除。目录条目不代表设备在线，也不能单凭目录在另一台机器恢复原生执行环境。
+
+开发时需链接包含 `syncSessionInventory` 和 `listSessionInventory` 的 models 分支。正式分发前需先发布 models 并更新 LinX 固定依赖。

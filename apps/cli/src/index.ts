@@ -955,6 +955,19 @@ const cli = yargs(hideBin(process.argv))
   .command(whoamiCommand)
   .command(aiCommand)
   .command(configCommand)
+  .command(
+    'sessions <mode>',
+    'Scan local session metadata or manage the shared Pod directory',
+    command => command
+      .positional('mode', { choices: ['scan', 'sync', 'watch', 'list'] as const, demandOption: true })
+      .option('device', { type: 'string', describe: 'Unique stable device name for sync/watch, optional filter for list' })
+      .option('interval', { type: 'number', default: 300, describe: 'Seconds between watch scans (30–86400)' })
+      .option('include-subagents', { type: 'boolean', default: false, describe: 'Include known child sessions in list output' }),
+    async argv => {
+      const { inventoryCommand } = await import('./lib/session-inventory-command.js')
+      await inventoryCommand({ mode: argv.mode, device: argv.device, interval: argv.interval, includeSubagents: argv.includeSubagents })
+    },
+  )
   .command(retiredSymphonyCommand)
   .command(
     'install [source]',
