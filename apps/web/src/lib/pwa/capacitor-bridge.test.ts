@@ -13,6 +13,7 @@ describe('capacitor-bridge', () => {
 
   it('resolves linx:// and trusted https:// deep links into safe relative paths', () => {
     expect(resolveNativeDeepLinkPath('linx://device?code=XK92-M4P1')).toBe('/device?code=XK92-M4P1')
+    expect(resolveNativeDeepLinkPath('linx:///device?code=XK92-M4P1')).toBe('/device?code=XK92-M4P1')
     expect(resolveNativeDeepLinkPath('https://linx.undefineds.cn/device?code=AB12-CD34')).toBe('/device?code=AB12-CD34')
     expect(resolveNativeDeepLinkPath('https://linx.undefineds.cn/inbox')).toBe('/inbox')
   })
