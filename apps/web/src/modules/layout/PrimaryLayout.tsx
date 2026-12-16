@@ -62,6 +62,40 @@ function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
 }
 
+function CompactMobileTaskStrip({
+  onOpenInbox,
+  onOpenTasks,
+}: {
+  onOpenInbox: () => void
+  onOpenTasks: () => void
+}) {
+  const inboxSummary = useInboxSummary()
+  return (
+    <MobileTaskStatusStrip
+      pendingInboxCount={inboxSummary.pending}
+      onOpenInbox={onOpenInbox}
+      onOpenTasks={onOpenTasks}
+    />
+  )
+}
+
+function CompactTabBarWithInbox({
+  activeId,
+  onNavigate,
+}: {
+  activeId: MicroAppId
+  onNavigate: (id: MicroAppId) => void
+}) {
+  const inboxSummary = useInboxSummary()
+  return (
+    <CompactTabBar
+      activeId={activeId}
+      onNavigate={onNavigate}
+      inboxPendingCount={inboxSummary.pending}
+    />
+  )
+}
+
 /**
  * Width tiers (S5–S5d). Below 700 the window shows one level at a time with a
  * bottom bar; below 1280 the right pane floats over the content; at tablet
@@ -329,7 +363,6 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const [isServiceMgmtOpen, setIsServiceMgmtOpen] = useState(false)
   const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false)
-  const inboxSummary = useInboxSummary()
   const openAgentMethod = useOpenAgentMethod()
   const appUpdate = useAppUpdateStatus()
   const isWorkspaceReady = session.info.isLoggedIn && !sessionRequestInProgress
@@ -501,10 +534,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isCompactViewport={isCompactViewport}
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
-            compactHeadActions={compactMoreMenu}
-            compactTopBanner={microAppId === 'chat' ? (
-              <MobileTaskStatusStrip
-                pendingInboxCount={inboxSummary.pending}
+            compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
+            compactTopBanner={isCompactViewport && microAppId === 'chat' ? (
+              <CompactMobileTaskStrip
                 onOpenInbox={() => handleNavigate('inbox')}
                 onOpenTasks={() => openSettings('runtime')}
               />
@@ -512,10 +544,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
           />
         </div>
         {isCompactViewport ? (
-          <CompactTabBar
+          <CompactTabBarWithInbox
             activeId={microAppId}
             onNavigate={handleNavigate}
-            inboxPendingCount={inboxSummary.pending}
           />
         ) : null}
       </div>
