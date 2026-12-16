@@ -847,7 +847,17 @@ export function consumePendingPostLoginMicroAppId(): MicroAppId {
   return value ?? defaultMicroAppId
 }
 
+export type PostLoginNavigationTarget =
+  | { kind: 'path'; pathname: string; search: Record<string, string> }
+  | { kind: 'microApp'; microAppId: MicroAppId }
+
+let lastCallbackPostLoginTarget: {
+  sessionId: string
+  target: PostLoginNavigationTarget
+} | null = null
+
 export function clearPendingPostLoginMicroAppId() {
+  lastCallbackPostLoginTarget = null
   if (typeof window === 'undefined') return
   window.sessionStorage.removeItem(POST_LOGIN_MICRO_APP_KEY)
 }
@@ -881,8 +891,56 @@ export function consumePendingPostLoginPath(): string | null {
 }
 
 export function clearPendingPostLoginPath(): void {
+  lastCallbackPostLoginTarget = null
   if (typeof window === 'undefined') return
   window.sessionStorage.removeItem(POST_LOGIN_PATH_KEY)
+}
+
+/**
+ * Consumes the pending post-login destination once per OIDC callback session.
+ * Both `AuthCallback` and `useLoginController` can complete login while
+ * `window.location.pathname` is still `/auth/callback` (during async router
+ * navigation); caching the consumed destination by `sessionId` prevents the
+ * second caller from seeing an empty key and clobbering `/contacts` or `/device`
+ * with the default `/chat` route.
+ */
+export function resolveAndConsumePostLoginTarget(sessionId?: string | null): PostLoginNavigationTarget {
+  const isCallbackPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/auth/callback')
+  const normalizedSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null
+
+  const pendingPath = consumePendingPostLoginPath()
+  if (pendingPath) {
+    try {
+      const parsed = new URL(pendingPath, 'https://linx.local')
+      const target: PostLoginNavigationTarget = {
+        kind: 'path',
+        pathname: parsed.pathname,
+        search: Object.fromEntries(parsed.searchParams.entries()),
+      }
+      if (isCallbackPath && normalizedSessionId) {
+        lastCallbackPostLoginTarget = { sessionId: normalizedSessionId, target }
+      }
+      return target
+    } catch {
+      // fall through to microAppId resolution
+    }
+  }
+
+  const rawMicroAppId = getPendingPostLoginMicroAppId()
+  if (rawMicroAppId) {
+    const microAppId = consumePendingPostLoginMicroAppId()
+    const target: PostLoginNavigationTarget = { kind: 'microApp', microAppId }
+    if (isCallbackPath && normalizedSessionId) {
+      lastCallbackPostLoginTarget = { sessionId: normalizedSessionId, target }
+    }
+    return target
+  }
+
+  if (isCallbackPath && normalizedSessionId && lastCallbackPostLoginTarget?.sessionId === normalizedSessionId) {
+    return lastCallbackPostLoginTarget.target
+  }
+
+  return { kind: 'microApp', microAppId: consumePendingPostLoginMicroAppId() }
 }
 
 export function getPendingLoginAttempt(): PendingLoginAttempt | null {
