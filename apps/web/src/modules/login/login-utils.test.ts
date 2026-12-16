@@ -11,6 +11,8 @@ import {
   consumePendingLoginAttempt,
   consumePendingPostLoginMicroAppId,
   ensurePendingPostLoginMicroAppId,
+  resolveAndConsumePostLoginTarget,
+  setPendingPostLoginPath,
   getPendingLoginAttempt,
   getPendingLoginTransaction,
   hasStoredSolidSession,
@@ -87,6 +89,36 @@ describe('login-utils post-login target helpers', () => {
     setPendingPostLoginMicroAppId('files')
 
     expect(consumePendingPostLoginMicroAppId()).toBe('files')
+  })
+
+  it('keeps the same post-login destination when AuthCallback and login controller both resolve on /auth/callback', () => {
+    window.history.replaceState({}, '', '/auth/callback')
+    setPendingPostLoginMicroAppId('contacts')
+
+    expect(resolveAndConsumePostLoginTarget('session-callback-1')).toEqual({
+      kind: 'microApp',
+      microAppId: 'contacts',
+    })
+    expect(resolveAndConsumePostLoginTarget('session-callback-1')).toEqual({
+      kind: 'microApp',
+      microAppId: 'contacts',
+    })
+    expect(resolveAndConsumePostLoginTarget('session-callback-2')).toEqual({
+      kind: 'microApp',
+      microAppId: 'chat',
+    })
+
+    setPendingPostLoginPath('/device?code=XK92-M4P1')
+    expect(resolveAndConsumePostLoginTarget('session-callback-3')).toEqual({
+      kind: 'path',
+      pathname: '/device',
+      search: { code: 'XK92-M4P1' },
+    })
+    expect(resolveAndConsumePostLoginTarget('session-callback-3')).toEqual({
+      kind: 'path',
+      pathname: '/device',
+      search: { code: 'XK92-M4P1' },
+    })
   })
 
   it('stores and consumes the pending login attempt', () => {

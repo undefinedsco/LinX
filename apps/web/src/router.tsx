@@ -12,10 +12,10 @@ import { rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps
 import { SolidLoginOverlay } from './modules/login'
 import { formatLoginErrorForUser } from './modules/login/error-messages'
 import {
-  consumePendingPostLoginMicroAppId,
-  consumePendingPostLoginPath,
+  resolveAndConsumePostLoginTarget,
   setPendingPostLoginMicroAppId,
 } from './modules/login/login-utils'
+import { useSession } from './providers/solid-session-context'
 import {
   validateFilesRouteSearch,
   withStructuredSubjectRouteSearch,
@@ -185,25 +185,20 @@ const deviceApproveRoute = createRoute({
 
 function AuthCallbackRouteComponent() {
   const navigate = useNavigate()
+  const { session } = useSession()
 
   const handleSuccess = useCallback(() => {
-    const pendingPath = consumePendingPostLoginPath()
-    if (pendingPath) {
-      try {
-        const parsed = new URL(pendingPath, 'https://linx.local')
-        const searchObj = Object.fromEntries(parsed.searchParams.entries())
-        void navigate({
-          to: parsed.pathname as never,
-          search: searchObj as never,
-          replace: true,
-        })
-        return
-      } catch {
-        // fall through to microAppId navigation
-      }
+    const target = resolveAndConsumePostLoginTarget(session.info.sessionId)
+    if (target.kind === 'path') {
+      void navigate({
+        to: target.pathname as never,
+        search: target.search as never,
+        replace: true,
+      })
+      return
     }
-    void navigate({ to: '/$microAppId', params: { microAppId: consumePendingPostLoginMicroAppId() }, replace: true })
-  }, [navigate])
+    void navigate({ to: '/$microAppId', params: { microAppId: target.microAppId }, replace: true })
+  }, [navigate, session])
 
   const handleError = useCallback(() => {
     void navigate({ to: '/$microAppId', params: { microAppId: defaultMicroAppId }, replace: true })
