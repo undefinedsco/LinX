@@ -28,7 +28,7 @@ export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: C
   return (
     <nav
       aria-label="主导航"
-      className="flex shrink-0 border-t border-border bg-layout-list-item pb-[env(safe-area-inset-bottom)] [[data-keyboard-open='true']_&]:hidden"
+      className="flex shrink-0 border-t border-border bg-layout-list-item pb-[env(safe-area-inset-bottom)] [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] [[data-keyboard-open='true']_&]:hidden"
     >
       {TABS.map((tab) => {
         const active = activeTab === tab.id

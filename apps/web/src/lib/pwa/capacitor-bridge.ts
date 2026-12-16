@@ -13,6 +13,7 @@ interface CapacitorRuntimeGlobal {
         event: 'appUrlOpen' | 'backButton',
         listener: (payload: { url?: string; canGoBack?: boolean }) => void,
       ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle
+      getLaunchUrl?: () => Promise<{ url?: string } | null | undefined>
       exitApp?: () => Promise<void> | void
     }
     StatusBar?: {
@@ -60,8 +61,12 @@ export function resolveNativeDeepLinkPath(rawUrl: string | null | undefined): st
 
   let pathname = ''
   if (parsed.protocol === 'linx:') {
+    // Chromium/Blink & WebKit parse non-special schemes (`linx://device?code=...`)
+    // with `hostname === ''` and `pathname === '//device'`, whereas Node's URL
+    // parser puts `'device'` in `hostname` and `''` in `pathname`.
+    const normalizedPath = parsed.pathname.replace(/^\/+/, '/')
     const hostPart = parsed.hostname ? `/${parsed.hostname}` : ''
-    const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : ''
+    const pathPart = normalizedPath && normalizedPath !== '/' ? normalizedPath : ''
     pathname = `${hostPart}${pathPart}` || '/'
   } else if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
     const currentHost = typeof window !== 'undefined' ? window.location.hostname : ''
@@ -112,6 +117,10 @@ export function useCapacitorRuntimeBridge(onDeepLinkPath?: (path: string) => voi
 
     const cap = getCapacitorGlobal()
     const plugins = cap?.Plugins
+    const platform = cap?.getPlatform?.()
+    if (platform) {
+      document.documentElement.dataset.nativePlatform = platform
+    }
 
     const applyTheme = () => {
       syncNativeStatusBar(document.documentElement.classList.contains('dark'))
@@ -122,18 +131,22 @@ export function useCapacitorRuntimeBridge(onDeepLinkPath?: (path: string) => voi
     const themeObserver = new MutationObserver(applyTheme)
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
 
+    const dispatchDeepLink = (rawUrl?: string) => {
+      const target = resolveNativeDeepLinkPath(rawUrl)
+      if (!target) return
+      if (onDeepLinkPath) {
+        onDeepLinkPath(target)
+      } else {
+        window.location.assign(target)
+      }
+    }
+
     const handles: Array<Promise<CapacitorPluginHandle> | CapacitorPluginHandle> = []
 
     if (plugins?.App?.addListener) {
       handles.push(
         plugins.App.addListener('appUrlOpen', ({ url }) => {
-          const target = resolveNativeDeepLinkPath(url)
-          if (!target) return
-          if (onDeepLinkPath) {
-            onDeepLinkPath(target)
-          } else {
-            window.location.assign(target)
-          }
+          dispatchDeepLink(url)
         }),
       )
 
@@ -148,8 +161,17 @@ export function useCapacitorRuntimeBridge(onDeepLinkPath?: (path: string) => voi
       )
     }
 
+    if (plugins?.App?.getLaunchUrl) {
+      void Promise.resolve(plugins.App.getLaunchUrl())
+        .then((result) => {
+          if (result?.url) dispatchDeepLink(result.url)
+        })
+        .catch(() => undefined)
+    }
+
     return () => {
       themeObserver.disconnect()
+      delete document.documentElement.dataset.nativePlatform
       for (const handle of handles) {
         void Promise.resolve(handle).then((resolved) => resolved?.remove?.()).catch(() => undefined)
       }
