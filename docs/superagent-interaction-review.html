@@ -1,0 +1,1935 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LinX SuperAgent 交互评审原型 v2（极简降权版）</title>
+  <style>
+    :root {
+      --bg: #F7F4ED;
+      --bg-sunken: #F2EDE2;
+      --bg-raised: #FBFAF7;
+      --fg: #2B2621;
+      --fg-muted: #655D53;
+      --fg-subtle: #8B8276;
+      --accent: #563E84;
+      --accent-hover: #46316D;
+      --accent-soft: rgba(86, 62, 132, 0.10);
+      --accent-border: rgba(86, 62, 132, 0.28);
+      --border: rgba(43, 38, 33, 0.11);
+      --border-strong: rgba(43, 38, 33, 0.20);
+      --ok: #2D6A4F;
+      --ok-soft: rgba(45, 106, 79, 0.11);
+      --warn: #9A5B13;
+      --warn-soft: rgba(154, 91, 19, 0.12);
+      --danger: #A63232;
+      --danger-soft: rgba(166, 50, 50, 0.10);
+      --hl-active: rgba(86, 62, 132, 0.12);
+      --hl-done: rgba(45, 106, 79, 0.11);
+      --hl-wait: rgba(154, 91, 19, 0.13);
+      --shadow-sm: 0 1px 2px rgba(43, 38, 33, 0.06);
+      --shadow-md: 0 8px 28px rgba(43, 38, 33, 0.13);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Inter, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #211D19;
+      --bg-sunken: #1A1714;
+      --bg-raised: #2A2520;
+      --fg: #F7F4ED;
+      --fg-muted: #B6ADA2;
+      --fg-subtle: #8C8378;
+      --accent: #B7ABC3;
+      --accent-hover: #C8BED4;
+      --accent-soft: rgba(183, 171, 195, 0.14);
+      --accent-border: rgba(183, 171, 195, 0.30);
+      --border: rgba(247, 244, 237, 0.11);
+      --border-strong: rgba(247, 244, 237, 0.22);
+      --ok: #68B88E;
+      --ok-soft: rgba(104, 184, 142, 0.15);
+      --warn: #E2A354;
+      --warn-soft: rgba(226, 163, 84, 0.16);
+      --danger: #E07070;
+      --danger-soft: rgba(224, 112, 112, 0.16);
+      --hl-active: rgba(183, 171, 195, 0.18);
+      --hl-done: rgba(104, 184, 142, 0.16);
+      --hl-wait: rgba(226, 163, 84, 0.18);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: var(--font-sans);
+      font-size: 14px; line-height: 1.5;
+      color: var(--fg); background: #E9E4D8;
+      -webkit-font-smoothing: antialiased;
+      overscroll-behavior: none;
+    }
+    [data-theme="dark"] body { background: #141210; }
+    button, input, textarea, select { font-family: inherit; font-size: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    /* Outer Review Chrome */
+    .review-bar {
+      position: sticky; top: 0; z-index: 100;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 16px;
+      background: #2B2621; color: #F7F4ED;
+      border-bottom: 1px solid rgba(255,255,255,0.12);
+      font-size: 12px;
+    }
+    .review-bar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .review-tag {
+      padding: 2px 8px; border-radius: 999px;
+      background: #563E84; color: #F7F4ED; font-weight: 600; font-size: 11px;
+    }
+    .review-note { color: rgba(247,244,237,0.74); }
+    .review-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .review-seg {
+      display: inline-flex; background: rgba(255,255,255,0.08);
+      border-radius: 7px; padding: 2px; gap: 2px;
+    }
+    .review-seg button {
+      border: 0; background: transparent; color: rgba(247,244,237,0.78);
+      padding: 4px 10px; border-radius: 5px; font-size: 12px; font-weight: 500;
+    }
+    .review-seg button.active { background: #F7F4ED; color: #2B2621; }
+    .review-pill {
+      border: 1px solid rgba(247,244,237,0.22); background: transparent;
+      color: #F7F4ED; padding: 4px 10px; border-radius: 6px; font-size: 12px;
+    }
+    .review-pill:hover { background: rgba(255,255,255,0.10); }
+
+    /* Stage */
+    .stage {
+      min-height: calc(100dvh - 46px);
+      display: flex; align-items: center; justify-content: center;
+      padding: 18px;
+    }
+    .app-frame {
+      width: 100%; max-width: 1240px; height: min(820px, calc(100dvh - 82px));
+      background: var(--bg); color: var(--fg);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+      position: relative;
+      transition: width 0.2s ease, border-radius 0.2s ease;
+    }
+    .app-frame.mobile {
+      width: 390px; max-width: 100%;
+      height: min(812px, calc(100dvh - 82px));
+      border-radius: 28px;
+      border: 6px solid #2B2621;
+    }
+
+    /* Shell */
+    .shell { display: flex; flex: 1; min-height: 0; overflow: hidden; position: relative; }
+    .rail {
+      width: 60px; flex-shrink: 0;
+      background: var(--bg-sunken);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; align-items: center;
+      padding: 12px 0; gap: 6px;
+      position: relative; z-index: 10;
+    }
+    .app-frame.mobile .rail { display: none; }
+    .brand-mark {
+      width: 36px; height: 36px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--bg-raised); border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .rail-btn {
+      position: relative;
+      width: 42px; height: 42px; border-radius: 10px;
+      border: 1px solid transparent; background: transparent;
+      color: var(--fg-muted);
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.12s, color 0.12s;
+    }
+    .rail-btn:hover { background: var(--accent-soft); color: var(--fg); }
+    .rail-btn.active {
+      background: var(--bg-raised); color: var(--accent);
+      border-color: var(--accent-border);
+      box-shadow: var(--shadow-sm);
+    }
+    .rail-spacer { flex: 1; }
+    .badge-dot {
+      position: absolute; top: 5px; right: 5px;
+      min-width: 16px; height: 16px; padding: 0 4px;
+      border-radius: 999px; background: var(--accent); color: #F7F4ED;
+      font-size: 10px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    [data-theme="dark"] .badge-dot { color: #211D19; }
+
+    /* System / More Popover (Demoted entry for Devices & Tasks, /device, Settings) */
+    .sys-popover {
+      position: absolute; bottom: 56px; left: 68px; z-index: 50;
+      width: 248px;
+      background: var(--bg-raised); border: 1px solid var(--border-strong);
+      border-radius: 12px; padding: 6px;
+      box-shadow: var(--shadow-md);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .app-frame.mobile .sys-popover { left: auto; right: 12px; bottom: auto; top: 52px; }
+    .menu-item {
+      width: 100%; text-align: left;
+      padding: 8px 10px; border-radius: 8px;
+      border: 0; background: transparent;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 13px; color: var(--fg);
+    }
+    .menu-item:hover { background: var(--bg-sunken); }
+    .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+    .menu-head { padding: 6px 10px 4px; font-size: 11px; color: var(--fg-subtle); font-weight: 600; }
+
+    /* Mobile Bottom Tabbar (ONLY 3 clean entries: 对话 / 文件 / 收件箱) */
+    .mobile-tabs {
+      display: none; flex-shrink: 0;
+      background: var(--bg-sunken);
+      border-top: 1px solid var(--border);
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      justify-content: space-around;
+    }
+    .app-frame.mobile .mobile-tabs { display: flex; }
+    .mobile-tab {
+      border: 0; background: transparent; color: var(--fg-muted);
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      font-size: 11.5px; padding: 4px 16px; border-radius: 8px;
+    }
+    .mobile-tab.active { color: var(--accent); font-weight: 600; }
+
+    /* Workspace & Topbar */
+    .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+    .topbar {
+      height: 48px; flex-shrink: 0;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-raised);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .topbar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .topbar-title h1 {
+      margin: 0; font-size: 14px; font-weight: 600;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pod-chip {
+      font-size: 11px; color: var(--fg-muted);
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--bg-sunken); border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .app-frame.mobile .desktop-only { display: none !important; }
+    .mobile-only { display: none; }
+    .app-frame.mobile .mobile-only { display: inline-flex; }
+
+    /* Chat Switcher Popover (Secondary drawer for human DMs / group chat, keeps POA single-window!) */
+    .chat-switcher-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px 4px 8px; border-radius: 8px;
+      border: 1px solid transparent; background: transparent;
+      font-size: 14px; font-weight: 600; color: var(--fg);
+      max-width: 240px;
+    }
+    .chat-switcher-btn:hover { background: var(--bg-sunken); border-color: var(--border); }
+    .chat-switcher-pop {
+      position: absolute; top: 52px; left: 14px; z-index: 45;
+      width: 290px; max-width: calc(100% - 28px);
+      background: var(--bg-raised); border: 1px solid var(--border-strong);
+      border-radius: 12px; padding: 8px;
+      box-shadow: var(--shadow-md);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .chat-pick {
+      width: 100%; text-align: left;
+      padding: 8px 10px; border-radius: 8px;
+      border: 1px solid transparent; background: transparent;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .chat-pick:hover { background: var(--bg-sunken); }
+    .chat-pick.active { background: var(--accent-soft); border-color: var(--accent-border); }
+    .avatar-sq {
+      width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 600;
+      background: var(--bg-sunken); border: 1px solid var(--border-strong); color: var(--fg);
+    }
+    .avatar-sq.poa { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .avatar-sq.group { background: var(--ok-soft); border-color: rgba(45,106,79,0.28); color: var(--ok); }
+
+    /* Subtle Status Strip (Contextual, only when background work exists) */
+    .status-strip {
+      flex-shrink: 0;
+      padding: 6px 16px;
+      background: var(--bg-sunken);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12px;
+    }
+    .status-strip-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .strip-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: var(--bg-raised);
+      font-size: 12px; font-weight: 500; color: var(--fg);
+    }
+    .strip-btn:hover { border-color: var(--accent-border); color: var(--accent); }
+    .strip-btn.primary { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; flex-shrink: 0; }
+
+    /* Split Panes (for Files and demoted Fleet) */
+    .split { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+    .pane-list {
+      width: 260px; flex-shrink: 0;
+      border-right: 1px solid var(--border);
+      background: var(--bg-sunken);
+      display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .app-frame.mobile .pane-list.hide-on-mobile-detail { display: none; }
+    .app-frame.mobile .pane-list.full-mobile { width: 100%; border-right: 0; }
+    .pane-main {
+      flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+      background: var(--bg);
+    }
+    .app-frame.mobile .pane-main.hide-on-mobile-list { display: none; }
+
+    /* Timeline */
+    .timeline {
+      flex: 1; overflow-y: auto;
+      padding: 18px 16px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .msg-row { display: flex; flex-direction: column; max-width: 740px; width: 100%; margin: 0 auto; }
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.poa { align-items: flex-start; }
+    .msg-meta { font-size: 11px; color: var(--fg-subtle); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+    .bubble {
+      padding: 10px 14px; border-radius: 12px;
+      max-width: 88%; line-height: 1.55;
+      border: 1px solid var(--border);
+    }
+    .msg-row.user .bubble {
+      background: var(--accent); color: #F7F4ED; border-color: transparent;
+      border-bottom-right-radius: 4px;
+    }
+    [data-theme="dark"] .msg-row.user .bubble { color: #211D19; font-weight: 500; }
+    .msg-row.poa .bubble {
+      background: var(--bg-raised); color: var(--fg);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-actions {
+      display: inline-flex; align-items: center; gap: 2px;
+      margin-top: 4px; opacity: 0.42; transition: opacity 0.12s;
+    }
+    .msg-row:hover .msg-actions, .app-frame.mobile .msg-actions { opacity: 1; }
+    .msg-act-btn {
+      border: 0; background: transparent; color: var(--fg-subtle);
+      font-size: 11px; padding: 2px 6px; border-radius: 5px;
+    }
+    .msg-act-btn:hover { background: var(--bg-sunken); color: var(--fg); }
+    .msg-act-btn.done { color: var(--accent); font-weight: 500; }
+
+    /* Timeline Divider */
+    .divider-event {
+      max-width: 740px; width: 100%; margin: 2px auto;
+      display: flex; align-items: center; gap: 10px;
+      color: var(--fg-subtle); font-size: 11px;
+    }
+    .divider-event::before, .divider-event::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+    .divider-pill {
+      padding: 2px 10px; border-radius: 999px;
+      background: var(--bg-sunken); border: 1px solid var(--border);
+      white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Native Cards */
+    .card {
+      width: 100%; max-width: 680px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card.high-risk { border-color: rgba(166, 50, 50, 0.35); }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .card-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 500;
+      background: var(--bg-sunken); color: var(--fg-muted); border: 1px solid var(--border);
+    }
+    .tag.accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+    .tag.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+    .tag.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+    .tag.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+
+    .plan-list { margin: 6px 0 10px; padding-left: 18px; color: var(--fg); font-size: 13px; }
+    .plan-list li { margin: 4px 0; }
+    .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+
+    .btn {
+      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+      border: 1px solid var(--border-strong); background: var(--bg-raised); color: var(--fg);
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .btn:hover { border-color: var(--accent-border); }
+    .btn.primary { background: var(--accent); color: #F7F4ED; border-color: var(--accent); }
+    .btn.primary:hover { background: var(--accent-hover); }
+    [data-theme="dark"] .btn.primary { color: #211D19; }
+    .btn.danger { color: var(--danger); border-color: rgba(166, 50, 50, 0.35); background: var(--danger-soft); }
+    .btn.subtle { background: transparent; border-color: transparent; color: var(--fg-muted); }
+    .btn.subtle:hover { background: var(--bg-sunken); color: var(--fg); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Live Progress Line */
+    .progress-line {
+      width: 100%; max-width: 680px;
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      border-radius: 10px;
+      padding: 8px 12px; font-size: 12.5px;
+    }
+    .progress-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .progress-steps {
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--fg-muted);
+    }
+
+    /* Slide to Approve */
+    .slide-track {
+      position: relative; height: 42px; border-radius: 999px;
+      background: var(--danger-soft);
+      border: 1px solid rgba(166, 50, 50, 0.32);
+      overflow: hidden; user-select: none; touch-action: none;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 8px;
+    }
+    .slide-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(166, 50, 50, 0.18); pointer-events: none; }
+    .slide-label { font-size: 12.5px; font-weight: 600; color: var(--danger); pointer-events: none; z-index: 1; }
+    .slide-thumb {
+      position: absolute; left: 3px; top: 3px; width: 34px; height: 34px; border-radius: 50%;
+      background: var(--danger); color: #F7F4ED;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; z-index: 2; cursor: grab; box-shadow: var(--shadow-sm);
+    }
+    .slide-thumb:active { cursor: grabbing; }
+
+    /* Steering ack */
+    .ack-badge { font-size: 11px; color: var(--fg-subtle); margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; }
+    .ack-badge.received { color: var(--ok); }
+
+    /* Composer */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--border);
+      background: var(--bg-raised);
+    }
+    .composer {
+      max-width: 740px; margin: 0 auto;
+      display: flex; align-items: flex-end; gap: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px; padding: 6px 8px 6px 10px;
+    }
+    .composer:focus-within { border-color: var(--accent); }
+    .composer input { flex: 1; border: 0; background: transparent; outline: none; padding: 6px 0; font-size: 13.5px; min-width: 0; }
+
+    /* Right Info Sidebar */
+    .chat-info-pane {
+      width: 268px; flex-shrink: 0;
+      border-left: 1px solid var(--border);
+      background: var(--bg-sunken);
+      display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .app-frame.mobile .chat-info-pane {
+      position: absolute; top: 48px; right: 0; bottom: 0; z-index: 35;
+      width: 84%; max-width: 310px; box-shadow: var(--shadow-md);
+    }
+    .info-block { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .info-block-title { font-size: 11px; font-weight: 600; color: var(--fg-subtle); margin-bottom: 8px; }
+
+    /* Pod Files & Universal Highlight-to-Dispatch */
+    .tree-group { padding: 10px 10px 4px; }
+    .tree-group-head {
+      font-size: 11px; font-weight: 600; color: var(--fg-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 6px;
+    }
+    .tree-item {
+      width: 100%; text-align: left;
+      padding: 8px 10px; border-radius: 8px;
+      border: 1px solid transparent; background: transparent;
+      display: flex; flex-direction: column; gap: 2px; margin-bottom: 2px;
+    }
+    .tree-item:hover { background: var(--bg-raised); }
+    .tree-item.active { background: var(--bg-raised); border-color: var(--accent-border); box-shadow: var(--shadow-sm); }
+    .tree-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .tree-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tree-sub { font-size: 11.5px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .doc-canvas { max-width: 740px; margin: 0 auto; padding: 20px 22px 84px; width: 100%; }
+    .doc-block {
+      padding: 10px 12px; margin: 8px -12px; border-radius: 10px;
+      border: 1px solid transparent; transition: background 0.12s, border-color 0.12s;
+      cursor: pointer;
+    }
+    .doc-block:hover { border-color: var(--border-strong); background: var(--bg-raised); }
+    .doc-block.state-active { background: var(--hl-active); border-color: var(--accent-border); }
+    .doc-block.state-done { background: var(--hl-done); border-color: rgba(45,106,79,0.28); }
+    .doc-block.state-wait { background: var(--hl-wait); border-color: rgba(154,91,19,0.32); }
+    .doc-block.selected { outline: 2px solid var(--accent); background: var(--accent-soft); }
+    .doc-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .doc-block-title { font-weight: 600; font-size: 14px; }
+    .doc-block-body { font-size: 13px; color: var(--fg-muted); margin: 0; }
+
+    .hl-float-bar {
+      position: sticky; bottom: 14px; z-index: 20;
+      max-width: 560px; margin: 12px auto 0;
+      background: #2B2621; color: #F7F4ED;
+      border-radius: 12px; padding: 10px 14px;
+      box-shadow: var(--shadow-md);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .hl-float-bar button { border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; border: 0; }
+    .hl-go { background: #563E84; color: #F7F4ED; }
+    .hl-ask { background: rgba(255,255,255,0.14); color: #F7F4ED; }
+    .hl-close { background: transparent; color: rgba(247,244,237,0.7); padding: 4px 6px; }
+
+    /* Demoted Fleet / CLI / Swarm */
+    .cli-bar {
+      padding: 8px 14px; background: var(--bg-sunken); border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+    }
+    .switch-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--bg-raised);
+      font-size: 12px; font-weight: 500;
+    }
+    .switch-btn.on { background: var(--accent); color: #F7F4ED; border-color: var(--accent); }
+    [data-theme="dark"] .switch-btn.on { color: #211D19; }
+    .panel-scroll { flex: 1; overflow-y: auto; padding: 16px; }
+    .section-title { font-size: 12px; font-weight: 600; color: var(--fg-muted); margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; }
+    .member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .member-card { background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: 10px; padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; }
+    .member-card:hover { border-color: var(--accent-border); }
+
+    /* /device Approval */
+    .device-page { flex: 1; overflow-y: auto; padding: 24px 16px; display: flex; align-items: center; justify-content: center; }
+    .device-box { width: 100%; max-width: 440px; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: 14px; padding: 22px; box-shadow: var(--shadow-sm); }
+    .pair-code {
+      font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: 3px; text-align: center;
+      padding: 12px; border-radius: 10px; background: var(--bg-sunken); border: 1px dashed var(--accent-border);
+      color: var(--accent); margin: 14px 0;
+    }
+    .role-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+    .role-opt { padding: 10px; border-radius: 10px; text-align: left; border: 1px solid var(--border-strong); background: var(--bg); }
+    .role-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+    /* Modals & Toast */
+    .modal-backdrop {
+      position: absolute; inset: 0; z-index: 60; background: rgba(25, 21, 18, 0.45);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 600px; max-height: 88%;
+      background: var(--bg-raised); border: 1px solid var(--border-strong);
+      border-radius: 14px; box-shadow: var(--shadow-md);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-body { padding: 14px 16px; overflow-y: auto; flex: 1; }
+    .modal-foot { padding: 10px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+    .file-editor {
+      width: 100%; min-height: 210px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55;
+      padding: 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); resize: vertical;
+    }
+    .toast {
+      position: absolute; bottom: 70px; left: 50%; transform: translateX(-50%);
+      background: #2B2621; color: #F7F4ED; padding: 7px 14px; border-radius: 999px; font-size: 12px;
+      box-shadow: var(--shadow-md); z-index: 90; opacity: 0; pointer-events: none; transition: opacity 0.18s;
+      white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Helpers */
+    .muted { color: var(--fg-muted); }
+    .small { font-size: 12px; }
+    .mono { font-family: var(--font-mono); }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .col { display: flex; flex-direction: column; gap: 8px; }
+    .hidden { display: none !important; }
+    select.clean-select { border: 1px solid var(--border-strong); background: var(--bg-raised); border-radius: 7px; padding: 4px 8px; font-size: 12px; }
+    .diff-box { font-family: var(--font-mono); font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 8px; overflow-x: auto; }
+    .diff-del { color: var(--danger); background: var(--danger-soft); display: block; padding: 1px 4px; }
+    .diff-add { color: var(--ok); background: var(--ok-soft); display: block; padding: 1px 4px; }
+  </style>
+</head>
+<body>
+
+  <!-- Outer Review Bar -->
+  <div class="review-bar">
+    <div class="review-bar-left">
+      <span class="review-tag">新版界面预览 · v2 极简降权版</span>
+      <span class="review-note">一级只留「对话 / 文件」+ 底部「收件箱 / 更多」；蓝图归文件、设备与任务降权、对话回归单窗口</span>
+    </div>
+    <div class="review-controls">
+      <div class="review-seg" role="group" aria-label="视口切换">
+        <button id="vp-desktop" class="active" onclick="setViewport('desktop')">桌面端 1240</button>
+        <button id="vp-mobile" onclick="setViewport('mobile')">手机 PWA 390</button>
+      </div>
+      <div class="review-seg" role="group" aria-label="主题切换">
+        <button id="th-light" class="active" onclick="setTheme('light')">暖纸浅色</button>
+        <button id="th-dark" onclick="setTheme('dark')">墨褐深色</button>
+      </div>
+      <button class="review-pill" onclick="switchView('device')">模拟扫码 /device</button>
+    </div>
+  </div>
+
+  <!-- Stage -->
+  <div class="stage">
+    <div id="appFrame" class="app-frame">
+      <div class="shell">
+
+        <!-- Ultra-clean Desktop Rail: ONLY 2 top primary entries (对话 / 文件) + 2 bottom utility entries (收件箱 / 系统更多) -->
+        <aside class="rail" aria-label="主导航">
+          <div class="brand-mark" title="LinX">
+            <svg width="26" height="26" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <g transform="translate(512 512)">
+                <g transform="rotate(-45)">
+                  <rect x="-24" y="-40" width="488" height="80" rx="22" fill="#FBFAF7" stroke="#2B2621" stroke-width="26"/>
+                  <path d="M-220 0L-120 -72C-106 -83 -88 -88 -69 -88H-24C-4 -88 12 -72 12 -52V52C12 72 -4 88 -24 88H-69C-88 88 -106 83 -120 72L-220 0Z" fill="#FBFAF7" stroke="#2B2621" stroke-width="26" stroke-linejoin="round"/>
+                  <circle cx="-112" cy="0" r="16" fill="#FBFAF7" stroke="#2B2621" stroke-width="18"/>
+                </g>
+                <g transform="rotate(45)">
+                  <rect x="-300" y="-48" width="116" height="96" rx="28" fill="#563E84"/>
+                  <rect x="-172" y="-48" width="484" height="96" fill="#563E84"/>
+                  <path d="M312 -48L428 0L312 48V-48Z" fill="#563E84"/>
+                  <rect x="-190" y="-48" width="18" height="96" rx="9" fill="#FBFAF7"/>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <button class="rail-btn active" data-nav="chat" onclick="switchView('chat')" title="对话（POA 唯一主入口）">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </button>
+
+          <button class="rail-btn" data-nav="files" onclick="switchView('files')" title="文件（Pod 资料与蓝图）">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </button>
+
+          <div class="rail-spacer"></div>
+
+          <button class="rail-btn" data-nav="inbox" onclick="switchView('inbox')" title="收件箱（拍板与复查）">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <span id="railInboxBadge" class="badge-dot">1</span>
+          </button>
+
+          <button id="sysMenuBtn" class="rail-btn" onclick="toggleSysMenu(event)" title="设备、运行与设置（降权入口）">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+        </aside>
+
+        <!-- Demoted System Popover: Devices & Tasks lives here (and contextually via top status strip!) -->
+        <div id="sysPopover" class="sys-popover hidden" onclick="event.stopPropagation()">
+          <div class="menu-head">运行与设备（低频 / 展开层）</div>
+          <button class="menu-item" onclick="closePopovers(); switchView('fleet')">
+            <span>设备与后台任务</span>
+            <span class="tag ok">3 在线</span>
+          </button>
+          <button class="menu-item" onclick="closePopovers(); switchView('device')">
+            <span>无头设备扫码批准</span>
+            <span class="small muted mono">/device</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" onclick="closePopovers(); openModal('method')">
+            <span>POA 做事的方法</span>
+            <span class="small muted">→</span>
+          </button>
+          <button class="menu-item" onclick="closePopovers(); openModal('pwaGuide')">
+            <span>通知与推送设置</span>
+            <span class="small muted">→</span>
+          </button>
+        </div>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+
+          <!-- =========================================================
+               VIEW 1: SINGLE-WINDOW MAIN CHAT (POA first; human/group tucked in light switcher)
+          ========================================================= -->
+          <section id="view-chat" class="workspace">
+            <header class="topbar">
+              <div class="topbar-title">
+                <button id="chatSwitcherBtn" class="chat-switcher-btn" onclick="toggleChatSwitcher(event)" title="切换对话（默认唯一 POA 入口；人际/群聊收在这里）">
+                  <span id="activeChatTitle">LinX · 个人代理（POA）</span>
+                  <span class="small muted">▾</span>
+                </button>
+                <span id="activeChatChip" class="pod-chip desktop-only">Pod：linx.undefineds.cn</span>
+              </div>
+              <div class="row">
+                <button id="topDocChip" class="strip-btn" onclick="openPodFileInFiles('blueprint')" title="打开当前关联的 Pod 文档">
+                  📄 product-blueprint.md
+                </button>
+                <button id="chatInfoToggleBtn" class="strip-btn" onclick="toggleChatInfo()">信息</button>
+                <button class="strip-btn mobile-only" onclick="toggleSysMenu(event)" title="设备与设置">⋯</button>
+              </div>
+            </header>
+
+            <!-- Light Chat Switcher Popover (No permanent 270px WeChat list!) -->
+            <div id="chatSwitcherPop" class="chat-switcher-pop hidden" onclick="event.stopPropagation()">
+              <div class="menu-head">唯一主入口</div>
+              <button class="chat-pick active" data-chat-id="poa" onclick="selectChat('poa')">
+                <div class="avatar-sq poa">POA</div>
+                <div style="flex:1;min-width:0;">
+                  <div class="between"><strong class="small">LinX · 个人代理（POA）</strong><span id="poaPopBadge" class="tag danger">1 待批</span></div>
+                  <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">你与 Pod 之上的唯一统筹入口</div>
+                </div>
+              </button>
+              <div class="menu-sep"></div>
+              <div class="menu-head">人际与群聊（按需切换，不占主视野）</div>
+              <button class="chat-pick" data-chat-id="group" onclick="selectChat('group')">
+                <div class="avatar-sq group">群</div>
+                <div style="flex:1;min-width:0;">
+                  <div class="between"><strong class="small">三端自举讨论群 (4)</strong><span id="groupPopBadge" class="tag accent">2</span></div>
+                  <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">陈宇：@POA 帮忙看下鸿蒙登录限制</div>
+                </div>
+              </button>
+              <button class="chat-pick" data-chat-id="dm" onclick="selectChat('dm')">
+                <div class="avatar-sq">陈</div>
+                <div style="flex:1;min-width:0;">
+                  <div class="between"><strong class="small">陈宇 · 产品搭档</strong><span class="small muted">11:08</span></div>
+                  <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">纯人际私聊（不自动创建任务）</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Contextual Status Strip (Demoted entry into Devices & Tasks; hidden when idle or in human DM) -->
+            <div id="topStatusStrip" class="status-strip">
+              <div class="status-strip-left">
+                <span class="pulse-dot"></span>
+                <span id="statusStripText">后台有 <strong>3 个成员并行</strong> · <span style="color:var(--danger);font-weight:600">1 项等你拍板</span></span>
+              </div>
+              <button class="strip-btn" onclick="switchView('fleet')">查看设备与进度 →</button>
+            </div>
+
+            <div class="split">
+              <div class="pane-main">
+                <!-- Timeline 1: POA Main Conversation (Single-window, full breathing room) -->
+                <div id="chatTimeline" class="timeline">
+                  <div class="msg-row user">
+                    <div class="msg-meta">你 · 13:42</div>
+                    <div class="bubble">把总蓝图里「移动端 PWA 适配」和「无头设备批准页」这两块推进一下，先出个简短计划我扫一眼。</div>
+                    <div class="msg-actions">
+                      <button class="msg-act-btn" onclick="msgAction(this,'copy')">复制</button>
+                      <button class="msg-act-btn" onclick="msgAction(this,'remember')">记住</button>
+                      <button class="msg-act-btn" onclick="msgAction(this,'fav')">收藏</button>
+                    </div>
+                  </div>
+
+                  <!-- Card 1: Plan Preview -->
+                  <div class="msg-row poa">
+                    <div class="msg-meta">POA · 13:42</div>
+                    <div class="card">
+                      <div class="card-head">
+                        <span class="card-kicker">简短计划 · 3 步</span>
+                        <span class="tag ok">已按此开跑</span>
+                      </div>
+                      <ol class="plan-list">
+                        <li>在 <strong>Mac mini</strong> 隔离目录里补齐 PWA 清单、暖纸首屏与鸿蒙/iOS 安全区（写手 1）。</li>
+                        <li>在独立工作区搭好 `/device` 扫码批准页骨架，核对 8 位配对码与角色选择（写手 2）。</li>
+                        <li>由未看过实现思路的独立复核者跑通构建、类型检查与视口核验后，汇总到成果卡请你把关。</li>
+                      </ol>
+                      <div class="card-actions">
+                        <button class="btn subtle" onclick="openPodFileInFiles('blueprint')">打开关联文档查看高亮</button>
+                        <button class="btn subtle" onclick="switchView('fleet')">展开设备与成员（3）</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Cross-device divider -->
+                  <div class="divider-event">
+                    <span class="divider-pill">已载入 `product-blueprint.md` 与最近 3 项已验证交付物 · 当前在 家里 Mac mini 推进</span>
+                  </div>
+
+                  <!-- Card 2: Single-line live progress -->
+                  <div class="msg-row poa">
+                    <div class="progress-line">
+                      <div class="progress-row">
+                        <div class="row" style="min-width:0;">
+                          <span class="pulse-dot"></span>
+                          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>第 2/3 步</strong> · 正在独立复核 `/device` 页面与鸿蒙视口适配…</span>
+                        </div>
+                        <button class="btn subtle" style="padding:2px 6px;font-size:11.5px;" onclick="toggleSteps()">
+                          <span id="stepsToggleLabel">展开步骤</span>
+                        </button>
+                      </div>
+                      <div id="liveStepsDetail" class="progress-steps hidden">
+                        <div>✓ 已完成：写手 1 补齐 PWA 清单与 `100dvh` 安全区（机器门禁：类型检查与构建通过）</div>
+                        <div>✓ 已完成：写手 2 产出 `/device` 跨端批准页草案（机器门禁：单测 8/8 通过）</div>
+                        <div>• 进行中：独立复核者核对两端改动并确认未引入任何 Google 外部资源</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Card 3: High-risk Approval Card (Desktop 1-click / Mobile Slide-to-Approve) -->
+                  <div class="msg-row poa">
+                    <div class="msg-meta">在等你拍板 · 高风险动作已暂停</div>
+                    <div class="card high-risk" id="chatApprovalCard">
+                      <div class="card-head">
+                        <span class="card-kicker">需要你拍板：推送分支到远端仓库</span>
+                        <span class="tag danger">高风险 · 对外推送</span>
+                      </div>
+                      <div class="small muted">
+                        写手 1 已完成 PWA 与安全区改动并通过全部本地检查，准备执行 <span class="mono">git push origin feat/pwa-mvp</span>（影响公开分支，默认需你亲手确认）。
+                      </div>
+                      <div class="diff-box">
+                        <span class="diff-del">- &lt;meta name="viewport" content="width=device-width, initial-scale=1.0" /&gt;</span>
+                        <span class="diff-add">+ &lt;meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" /&gt;</span>
+                        <span class="diff-add">+ &lt;link rel="manifest" href="%BASE_URL%manifest.webmanifest" /&gt;</span>
+                      </div>
+                      <div id="desktopApproveControls" class="card-actions">
+                        <button class="btn primary" onclick="resolveHighRiskApproval('approved')">批准这一次</button>
+                        <button class="btn danger" onclick="resolveHighRiskApproval('rejected')">拒绝</button>
+                        <span class="small muted" style="margin-left:auto;">高风险动作永远等你确认，不自动放行</span>
+                      </div>
+                      <div id="mobileApproveControls" class="hidden">
+                        <div class="slide-track" id="slideTrack">
+                          <div class="slide-fill" id="slideFill"></div>
+                          <div class="slide-thumb" id="slideThumb">→</div>
+                          <span class="slide-label" id="slideLabel">右滑确认 · 批准这一次推送</span>
+                        </div>
+                        <div class="card-actions" style="justify-content:space-between;">
+                          <button class="btn danger" onclick="resolveHighRiskApproval('rejected')">拒绝</button>
+                          <span class="small muted">不可逆操作防误触保护</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Card 4: Role-isolated Deliverable & Verification Card -->
+                  <div class="msg-row poa">
+                    <div class="msg-meta">成果验收 · 角色隔离核验</div>
+                    <div class="card">
+                      <div class="card-head">
+                        <span class="card-kicker">交付物已就绪：移动端 PWA 与鸿蒙视口适配</span>
+                        <span id="delivStatusTag" class="tag accent">待你看看</span>
+                      </div>
+                      <div class="row" style="flex-wrap:wrap; margin-bottom:8px;">
+                        <span class="tag ok">✓ 机器门禁通过（构建 · 类型 · 单测）</span>
+                        <span class="tag">写手：Mac mini · Pi</span>
+                        <span class="tag accent">独立复核通过（未看写手思路）</span>
+                      </div>
+                      <div class="small muted">
+                        已补齐清单、暖纸首屏、`100dvh` 软键盘保护及零 Google 外部资源检查。你可以直接打开 Pod 里的真实文件查看或微调：
+                      </div>
+                      <div class="card-actions">
+                        <button class="btn" onclick="openPodFileInFiles('report')">打开真实 Pod 文件</button>
+                        <button class="btn primary" id="delivAcceptBtn" onclick="acceptDeliverable()">没问题，通过</button>
+                        <button class="btn subtle" onclick="rejectDeliverable()">打回重改</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Timeline 2: Group Chat -->
+                <div id="chatTimelineGroup" class="timeline hidden">
+                  <div class="divider-event">
+                    <span class="divider-pill">群聊隐私边界：POA 仅读本群消息；要引用你的私人 Pod 文件会先私下问你</span>
+                  </div>
+                  <div class="msg-row poa">
+                    <div class="msg-meta">陈宇 · 13:18</div>
+                    <div class="bubble">无头 Mac mini 那个扫码批准很顺，不用折腾 VNC 了。</div>
+                  </div>
+                  <div class="msg-row poa">
+                    <div class="msg-meta">陈宇 · 13:20</div>
+                    <div class="bubble">@POA 顺便确认下纯血鸿蒙的浏览器限制，登录会不会被拦截？</div>
+                  </div>
+                  <div class="msg-row poa">
+                    <div class="msg-meta">POA（群内助手） · 13:20</div>
+                    <div class="bubble" style="background:var(--accent-soft);border-color:var(--accent-border);">
+                      纯血鸿蒙和 Safari PWA 下必须走<strong>同页 Redirect 登录</strong>（不弹窗回传），且全站零 Google 字体和 FCM 依赖。如要对照你私人 Pod 里的配置，我会先私聊向你申请查看。
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Timeline 3: Pure Human DM -->
+                <div id="chatTimelineDm" class="timeline hidden">
+                  <div class="divider-event">
+                    <span class="divider-pill">普通人际私聊 · 不自动创建任务</span>
+                  </div>
+                  <div class="msg-row poa">
+                    <div class="msg-meta">陈宇 · 11:05</div>
+                    <div class="bubble">把设备与任务降权、蓝图放回文件后，整个主界面干净太多了。</div>
+                  </div>
+                  <div class="msg-row user">
+                    <div class="msg-meta">你 · 11:07</div>
+                    <div class="bubble">对，现在一级入口只有「对话」和「文件」，心里负担小很多。</div>
+                  </div>
+                </div>
+
+                <!-- Composer -->
+                <div class="composer-wrap">
+                  <div class="composer">
+                    <button class="btn subtle" style="padding:4px 7px;" onclick="insertQuickRef()" title="引用 Pod 文件或 @POA">+</button>
+                    <input id="chatInput" type="text" placeholder="直接跟 POA 说目标、问进度，或中途插一句调整方向…" onkeydown="if(event.key==='Enter') sendChatMsg()" />
+                    <button class="btn primary" onclick="sendChatMsg()">发送</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Optional Right Info Sidebar (Collapsed by default) -->
+              <aside id="chatInfoPane" class="chat-info-pane hidden">
+                <div class="topbar" style="background:var(--bg-sunken);">
+                  <strong style="font-size:13px;">聊天信息</strong>
+                  <button class="btn subtle" style="padding:2px 6px;" onclick="toggleChatInfo()">✕</button>
+                </div>
+                <div id="chatInfoBody"></div>
+              </aside>
+            </div>
+          </section>
+
+          <!-- =========================================================
+               VIEW 2: POD FILES (Blueprint lives here as a normal Markdown file!
+               Universal highlight-to-dispatch works on ANY Pod Markdown doc!)
+          ========================================================= -->
+          <section id="view-files" class="workspace hidden">
+            <header class="topbar">
+              <div class="topbar-title">
+                <button id="filesBackBtn" class="btn subtle hidden" style="padding:4px 6px;" onclick="filesMobileBack()">← 文件</button>
+                <h1 id="filesTopTitle">文件 · <span class="mono" style="font-weight:500;">docs/product-blueprint.md</span></h1>
+              </div>
+              <div class="row">
+                <button class="strip-btn" onclick="openCurrentFileEditor()">编辑原文</button>
+                <button class="strip-btn primary" onclick="switchView('chat')">回对话</button>
+              </div>
+            </header>
+
+            <div class="split">
+              <!-- Left Pod Folder Tree -->
+              <div id="filesTreePane" class="pane-list full-mobile">
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>我的 Pod · docs/</span>
+                    <span class="small muted">Markdown</span>
+                  </div>
+                  <button class="tree-item active" data-file-id="blueprint" onclick="selectPodFile('blueprint')">
+                    <div class="tree-row">
+                      <span class="tree-name">📄 product-blueprint.md</span>
+                      <span class="tag accent">推进中</span>
+                    </div>
+                    <div class="tree-sub">跨项目总蓝图（xpod + linx + models）</div>
+                  </button>
+                  <button class="tree-item" data-file-id="report" onclick="selectPodFile('report')">
+                    <div class="tree-row">
+                      <span class="tree-name">📄 pwa-delivery-report.md</span>
+                      <span class="tag ok">已复核</span>
+                    </div>
+                    <div class="tree-sub">移动端 PWA 与鸿蒙视口交付报告</div>
+                  </button>
+                </div>
+
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>我的 Pod · notes/</span>
+                  </div>
+                  <button class="tree-item" data-file-id="notes" onclick="selectPodFile('notes')">
+                    <div class="tree-row">
+                      <span class="tree-name">📄 review-notes-1213.md</span>
+                    </div>
+                    <div class="tree-sub">普通个人笔记（同样支持划重点交给 POA）</div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Right Document Reader with Universal Highlight-to-Dispatch -->
+              <div id="filesMainPane" class="pane-main hide-on-mobile-list">
+                <div class="status-strip">
+                  <div class="status-strip-left">
+                    <span class="muted"><strong>Pod 任意文档通用能力：</strong>点击任意段落高亮，可直接交给 POA 推进或提问。</span>
+                  </div>
+                  <div class="row small desktop-only">
+                    <span class="tag ok">已通过</span>
+                    <span class="tag accent">推进中</span>
+                    <span class="tag warn">待确认</span>
+                  </div>
+                </div>
+
+                <div class="panel-scroll">
+                  <article class="doc-canvas" id="fileDocCanvas"></article>
+                  <div id="hlFloatBar" class="hl-float-bar hidden">
+                    <div class="small" style="min-width:0;">已高亮：<strong id="hlSelectedName"></strong></div>
+                    <div class="row">
+                      <button class="hl-go" onclick="dispatchHighlight('run')">交给 POA 推进这段</button>
+                      <button class="hl-ask" onclick="dispatchHighlight('ask')">问 POA</button>
+                      <button class="hl-close" onclick="clearHighlight()">✕</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- =========================================================
+               VIEW 3 (DEMOTED): DEVICES, CLI FLEET & 2-BLOCK SWARM
+               Reached via top status strip or bottom "⋯ 更多 → 设备与后台任务"
+          ========================================================= -->
+          <section id="view-fleet" class="workspace hidden">
+            <header class="topbar">
+              <div class="topbar-title">
+                <button class="btn subtle" style="padding:4px 8px;" onclick="fleetBackAction()" id="fleetBackBtn">← 返回对话</button>
+                <h1 id="fleetTopTitle">设备与后台任务</h1>
+                <span class="pod-chip desktop-only">展开层 · 日常可忽略</span>
+              </div>
+              <div class="row">
+                <button class="strip-btn primary" onclick="openModal('newCli')">+ 远程新建 CLI</button>
+              </div>
+            </header>
+
+            <div class="split">
+              <div id="fleetTreePane" class="pane-list full-mobile">
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>并行协作组（Swarm）</span>
+                    <span class="tag accent">3 成员</span>
+                  </div>
+                  <button class="tree-item active" data-fleet-id="swarm-overview" onclick="selectFleetNode('swarm-overview')">
+                    <div class="tree-row">
+                      <span class="tree-name">三端自举 MVP 协作组</span>
+                      <span class="pulse-dot"></span>
+                    </div>
+                    <div class="tree-sub">成员分工 + 总成果验收（无群聊刷屏）</div>
+                  </button>
+                </div>
+
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>🖥️ 家里 Mac mini · 工作站</span>
+                    <span class="tag ok">在线</span>
+                  </div>
+                  <button class="tree-item" data-fleet-id="cli-builder-1" onclick="selectFleetNode('cli-builder-1')">
+                    <div class="tree-row"><span class="tree-name">linx / apps/web</span><span class="tag accent">Pi</span></div>
+                    <div class="tree-sub">写手 1 · POA 代管中 · 等你拍板推送</div>
+                  </button>
+                  <button class="tree-item" data-fleet-id="cli-builder-2" onclick="selectFleetNode('cli-builder-2')">
+                    <div class="tree-row"><span class="tree-name">linx / device-page</span><span class="tag">Codex</span></div>
+                    <div class="tree-sub">写手 2 · POA 代管中 · 单测 8/8 通过</div>
+                  </button>
+                </div>
+
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>💻 我的 MacBook Pro</span>
+                    <span class="tag ok">在线</span>
+                  </div>
+                  <button class="tree-item" data-fleet-id="cli-manual" onclick="selectFleetNode('cli-manual')">
+                    <div class="tree-row"><span class="tree-name">xpod / packages/cli</span><span class="tag">Claude</span></div>
+                    <div class="tree-sub">手动直连 · 自己盯着 · 可一键交 POA</div>
+                  </button>
+                </div>
+
+                <div class="tree-group">
+                  <div class="tree-group-head">
+                    <span>☁️ Xpod 云端</span>
+                    <span class="tag ok">在线</span>
+                  </div>
+                  <button class="tree-item" data-fleet-id="cli-verifier" onclick="selectFleetNode('cli-verifier')">
+                    <div class="tree-row"><span class="tree-name">独立复核 · 只读沙盒</span><span class="tag ok">Pi</span></div>
+                    <div class="tree-sub">复核者 · 未看写手思路 · 核验通过</div>
+                  </button>
+                </div>
+              </div>
+
+              <div id="fleetMainPane" class="pane-main hide-on-mobile-list">
+                <!-- Swarm 2-Block View -->
+                <div id="fleetSwarmView" class="panel-scroll">
+                  <div class="between" style="flex-wrap:wrap; margin-bottom:14px;">
+                    <div>
+                      <h2 style="margin:0;font-size:16px;">三端自举 MVP 协作组</h2>
+                      <div class="small muted">日常进展直接问主脑 POA 即可；此处仅在需要查看多机分工或下钻排错时展开。</div>
+                    </div>
+                    <div class="row">
+                      <button id="swarmAutoBtn" class="switch-btn on" onclick="toggleSwarmAuto()">POA 代管中（点击接管）</button>
+                      <button class="btn" onclick="switchView('chat')">回主对话问 POA</button>
+                    </div>
+                  </div>
+
+                  <div class="section-title">
+                    <span>1. 成员状态与写权分工（单写者隔离）</span>
+                    <span class="small muted">点任意成员下钻直连 CLI</span>
+                  </div>
+                  <div class="member-grid">
+                    <div class="member-card">
+                      <div class="between"><strong>写手 1（builder）</strong><span class="tag warn">等你拍板</span></div>
+                      <div class="small muted">🖥️ Mac mini · <span class="mono">Pi</span> · <span class="mono">apps/web/pwa</span></div>
+                      <div class="small">已完成 PWA 清单与安全区，等你确认推送。</div>
+                      <div class="between" style="margin-top:4px;">
+                        <span class="tag ok">✓ 机器门禁通过</span>
+                        <button class="btn subtle" style="padding:3px 8px;" onclick="selectFleetNode('cli-builder-1')">下钻直连 →</button>
+                      </div>
+                    </div>
+                    <div class="member-card">
+                      <div class="between"><strong>写手 2（builder）</strong><span class="tag ok">已完成</span></div>
+                      <div class="small muted">🖥️ Mac mini · <span class="mono">Codex</span> · <span class="mono">apps/web/device</span></div>
+                      <div class="small">已产出 `/device` 扫码批准页并跑通 8 项单测。</div>
+                      <div class="between" style="margin-top:4px;">
+                        <span class="tag ok">✓ 机器门禁通过</span>
+                        <button class="btn subtle" style="padding:3px 8px;" onclick="selectFleetNode('cli-builder-2')">下钻直连 →</button>
+                      </div>
+                    </div>
+                    <div class="member-card">
+                      <div class="between"><strong>独立复核（verifier）</strong><span class="tag accent">复核通过</span></div>
+                      <div class="small muted">☁️ Xpod 云端 · <span class="mono">Pi（只读）</span> · 未看写手思路</div>
+                      <div class="small">独立核对产物与文档条款，确认零 Google 资源。</div>
+                      <div class="between" style="margin-top:4px;">
+                        <span class="tag ok">✓ 报告已写入 Pod</span>
+                        <button class="btn subtle" style="padding:3px 8px;" onclick="selectFleetNode('cli-verifier')">查看报告 →</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="section-title">
+                    <span>2. 总成果验收</span>
+                    <button class="btn subtle" style="padding:2px 6px;" onclick="openPodFileInFiles('blueprint')">跳回蓝图文件</button>
+                  </div>
+                  <div class="card" style="max-width:100%;">
+                    <div class="between" style="flex-wrap:wrap; margin-bottom:8px;">
+                      <span class="card-kicker">汇总 2 份代码产物 · 1 份独立复核报告</span>
+                      <span class="tag ok">✓ 宿主确定性门禁全绿</span>
+                    </div>
+                    <div class="card-actions">
+                      <button class="btn" onclick="openPodFileInFiles('report')">在「文件」中查看报告</button>
+                      <button class="btn primary" onclick="showToast('已确认总成果通过，文档对应段落已标绿')">全部通过</button>
+                      <button class="btn subtle" onclick="showToast('已退回写手 1 重改并通知主脑')">打回指定成员</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Direct CLI Session -->
+                <div id="fleetCliView" class="workspace hidden">
+                  <div class="cli-bar">
+                    <div class="row" style="flex-wrap:wrap;">
+                      <strong id="cliEnvLabel">🖥️ Mac mini · linx/apps/web</strong>
+                      <label class="row small muted">
+                        执行工具：
+                        <select id="cliHarnessSelect" class="clean-select" onchange="switchCliHarness(this.value)">
+                          <option value="Pi">Pi（内置）</option>
+                          <option value="Claude Code">Claude Code</option>
+                          <option value="Codex">Codex</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="row">
+                      <button id="cliAutoSwitch" class="switch-btn on" onclick="toggleCliAuto()">POA 代管中（auto）</button>
+                      <button class="btn danger" style="padding:4px 9px;" onclick="stopCliSession()">停止</button>
+                    </div>
+                  </div>
+                  <div id="cliTimeline" class="timeline">
+                    <div class="divider-event"><span class="divider-pill">设备已认领 · 在隔离工作区运行（未提交改动仅留本机）</span></div>
+                    <div class="msg-row poa">
+                      <div class="msg-meta"><span id="cliPeerMeta">Mac mini · Pi</span> · 13:45</div>
+                      <div class="bubble">已完成 PWA 清单、暖纸首屏和 `100dvh` 安全区适配，本地类型检查与构建全部通过。</div>
+                    </div>
+                    <div class="msg-row poa">
+                      <div class="msg-meta">POA 代行（auto 模式） · 13:46</div>
+                      <div class="bubble" style="background:var(--accent-soft);border-color:var(--accent-border);">
+                        已替你补发检查要求：确认全仓没有引入 Google 外部资源；完成后直接提交机器门禁证据。
+                      </div>
+                    </div>
+                  </div>
+                  <div class="composer-wrap">
+                    <div class="composer">
+                      <input id="cliInput" type="text" placeholder="亲自给这个 CLI 发指令（发消息会自动切回「自己盯着」）…" onkeydown="if(event.key==='Enter') sendCliMsg()" />
+                      <button class="btn primary" onclick="sendCliMsg()">发送</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- =========================================================
+               VIEW 4: INBOX (Waiting for You + Delegated Review / Phase 2 Jev Slot)
+          ========================================================= -->
+          <section id="view-inbox" class="workspace hidden">
+            <header class="topbar">
+              <div class="topbar-title"><h1>收件箱 · 拍板与复查</h1></div>
+              <div class="row">
+                <button class="strip-btn" id="inboxTabWait" onclick="setInboxTab('wait')">待你拍板 (<span id="inboxWaitCount">1</span>)</button>
+                <button class="strip-btn" id="inboxTabAuto" onclick="setInboxTab('auto')">已代你放行 (2)</button>
+              </div>
+            </header>
+
+            <div class="panel-scroll">
+              <div id="inboxWaitList" class="col" style="max-width:700px;margin:0 auto;">
+                <div class="card high-risk" id="inboxApprovalCard">
+                  <div class="card-head">
+                    <span class="card-kicker">推送分支到远端仓库 · Mac mini 写手 1</span>
+                    <span class="tag danger">第 1 层硬拦截 · 高风险</span>
+                  </div>
+                  <div class="small muted">动作：<span class="mono">git push origin feat/pwa-mvp</span>。涉及外部仓库变更，无论是否开启 POA 代管，永远等你亲手拍板。</div>
+                  <div class="card-actions">
+                    <button class="btn primary" onclick="resolveHighRiskApproval('approved')">批准这一次</button>
+                    <button class="btn danger" onclick="resolveHighRiskApproval('rejected')">拒绝</button>
+                    <button class="btn subtle" onclick="switchView('chat')">回对话查看</button>
+                  </div>
+                </div>
+                <div id="inboxEmptyState" class="card hidden" style="text-align:center;padding:28px;">
+                  <div style="font-weight:600;margin-bottom:4px;">目前没有需要你拍板的事项</div>
+                  <div class="small muted">高风险或拿不准的操作会第一时间置顶出现在这里，并在任一入口处理后全端同步消隐。</div>
+                </div>
+              </div>
+
+              <div id="inboxAutoList" class="col hidden" style="max-width:700px;margin:0 auto;">
+                <div class="small muted" style="margin-bottom:4px;">
+                  所有在「POA 代管」下自动放行的低风险动作都在这里透明可查；点击<strong>「以后这类问我」</strong>可一键收紧边界并沉淀为强负样本。
+                </div>
+                <div class="card" id="autoItem1">
+                  <div class="card-head">
+                    <span class="card-kicker">在 `apps/web/` 运行单元测试与类型检查</span>
+                    <span class="tag ok">规则通过（显式授权）</span>
+                  </div>
+                  <div class="small muted">Mac mini · 写手 1 · 13:44 · 依据：你曾勾选「允许在本仓库运行测试」</div>
+                  <div class="card-actions">
+                    <button class="btn" onclick="reviewAutoItem('autoItem1','ok')">没问题</button>
+                    <button class="btn danger" onclick="reviewAutoItem('autoItem1','revoke')">以后这类问我</button>
+                  </div>
+                </div>
+                <div class="card" id="autoItem2">
+                  <div class="card-head">
+                    <span class="card-kicker">更新 `docs/product-blueprint.md` 进度勾选状态</span>
+                    <span class="tag accent">Phase 2 槽位预览 · 按你习惯代放行</span>
+                  </div>
+                  <div class="small muted">主脑 POA · 13:45 · 置信度高且低风险（依据你过去 6 次对 `docs/` 轻修改均批准、0 次拒绝）</div>
+                  <div class="card-actions">
+                    <button class="btn" onclick="reviewAutoItem('autoItem2','ok')">没问题（强化习惯）</button>
+                    <button class="btn danger" onclick="reviewAutoItem('autoItem2','revoke')">以后这类问我（一键收回）</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- =========================================================
+               VIEW 5 (DEMOTED): HEADLESS DEVICE APPROVAL (/device)
+          ========================================================= -->
+          <section id="view-device" class="workspace hidden">
+            <header class="topbar">
+              <div class="topbar-title"><h1>批准新设备接入 · <span class="mono small muted">/device</span></h1></div>
+              <button class="strip-btn" onclick="switchView('chat')">返回对话</button>
+            </header>
+            <div class="device-page">
+              <div class="device-box" id="deviceFormBox">
+                <div class="row" style="margin-bottom:6px;">
+                  <span class="tag accent">已复用当前 .cn 账号登录态</span>
+                  <span class="small muted">无头设备码配对</span>
+                </div>
+                <h2 style="margin:6px 0 4px;font-size:17px;">确认批准这台设备接入你的 Pod？</h2>
+                <p class="small muted" style="margin:0;">
+                  你正在用当前手机/笔记本，为下面这台无显示器设备批准接入。请核对终端显示的 8 位配对码一致：
+                </p>
+                <div class="pair-code">K7M9-Q4X2</div>
+                <div style="padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-bottom:12px;">
+                  <div class="between small"><span class="muted">设备名称</span><strong>Mac-mini.local（macOS arm64）</strong></div>
+                  <div class="between small" style="margin-top:4px;"><span class="muted">发起位置</span><span>局域网 · 192.168.1.28</span></div>
+                </div>
+                <div class="small" style="font-weight:600;margin-bottom:4px;">选择这台设备的角色</div>
+                <div class="role-grid">
+                  <button class="role-opt selected" id="roleWorkstation" onclick="pickDeviceRole('workstation')">
+                    <div style="font-weight:600;font-size:13px;">执行工作站</div>
+                    <div class="small muted">跑并发编码、沙盒与本地 CLI</div>
+                  </button>
+                  <button class="role-opt" id="roleController" onclick="pickDeviceRole('controller')">
+                    <div style="font-weight:600;font-size:13px;">移动控制端</div>
+                    <div class="small muted">随身续聊、看进度与轻任务</div>
+                  </button>
+                </div>
+                <div class="small" style="font-weight:600;margin:10px 0 4px;">拟授权目录白名单</div>
+                <div class="col small" style="gap:4px;margin-bottom:14px;">
+                  <label class="row"><input type="checkbox" checked /> <span class="mono">~/develop/linx</span></label>
+                  <label class="row"><input type="checkbox" checked /> <span class="mono">~/develop/xpod</span></label>
+                </div>
+                <div class="row" style="justify-content:flex-end;">
+                  <button class="btn danger" onclick="handleDeviceDecision(false)">拒绝</button>
+                  <button class="btn primary" onclick="handleDeviceDecision(true)">批准接入</button>
+                </div>
+              </div>
+
+              <div class="device-box hidden" id="deviceDoneBox" style="text-align:center;">
+                <div style="font-size:28px;margin-bottom:6px;color:var(--ok);">✓</div>
+                <h2 style="margin:0 0 6px;font-size:17px;">Mac-mini.local 已批准接入</h2>
+                <p class="small muted" style="margin:0 0 14px;">
+                  台式机终端会在几秒内自动上线，平时无需手动操心；需要时可在「⋯ → 设备与后台任务」中查看。
+                </p>
+                <div style="text-align:left;padding:10px 12px;border-radius:10px;background:var(--bg-sunken);border:1px solid var(--border);margin-bottom:14px;" class="small">
+                  <strong>提示（手机 PWA）：</strong>点 Safari「分享 → 添加到主屏幕」，即可锁屏接收审批提醒。
+                </div>
+                <div class="row" style="justify-content:center;">
+                  <button class="btn primary" onclick="switchView('chat')">回主对话</button>
+                  <button class="btn" onclick="switchView('fleet')">查看设备</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+        </main>
+      </div>
+
+      <!-- Mobile Bottom Tabbar: ONLY 3 clean tabs (对话 / 文件 / 收件箱) -->
+      <nav class="mobile-tabs" aria-label="移动端主导航">
+        <button class="mobile-tab active" data-mnav="chat" onclick="switchView('chat')"><span>对话</span></button>
+        <button class="mobile-tab" data-mnav="files" onclick="switchView('files')"><span>文件</span></button>
+        <button class="mobile-tab" data-mnav="inbox" onclick="switchView('inbox')">
+          <span>收件箱 <span id="mobileInboxCount" style="color:var(--accent);">(1)</span></span>
+        </button>
+      </nav>
+
+      <!-- Modal -->
+      <div id="modalBackdrop" class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+        <div class="modal">
+          <div class="modal-head">
+            <strong id="modalTitle">编辑</strong>
+            <button class="btn subtle" onclick="closeModal()">✕</button>
+          </div>
+          <div id="modalBody" class="modal-body"></div>
+          <div id="modalFoot" class="modal-foot"></div>
+        </div>
+      </div>
+
+      <!-- Toast -->
+      <div id="toast" class="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    const podFiles = {
+      blueprint: {
+        path: 'docs/product-blueprint.md',
+        title: '2026 Q4 个人代理三端自举总蓝图',
+        subtitle: 'Pod 普通 Markdown 文件 · 可同时放多个项目（xpod / linx / models）',
+        sections: [
+          { id: 'bp-1', title: '1. [xpod] 跨执行器中立控制面与本机收件箱', state: 'done', tag: '✓ 已通过 · 4 项机器门禁', body: '把主脑交接代次和运行中问答收件箱下沉到 device.sqlite，支持同设备保留未提交改动无缝切换 Pi / Claude Code / Codex。' },
+          { id: 'bp-2', title: '2. [linx] 移动端 PWA 与纯血鸿蒙零 Google 依赖适配', state: 'active', tag: '● 推进中 · Mac mini 写手 1', body: '补齐 manifest.webmanifest、暖纸首屏、轻量 Service Worker 与 100dvh 软键盘保护；登录坚持同页 Redirect OIDC。' },
+          { id: 'bp-3', title: '3. [xpod + linx] 无头工作站跨端设备码批准（/device）', state: 'wait', tag: '待确认 · 需联动两仓', body: '无头 Mac mini 执行 xpod login --device 吐出二维码与 8 位核对码；手机/笔记本扫码直开 /device 核对批准。' },
+          { id: 'bp-4', title: '4. [xpod + linx] 权限判例沉淀与低风险自动放手（Phase 2）', state: '', tag: '未启动 · 点此高亮交给 POA', body: '沉淀用户在 MVP 阶段亲手点的批准、拒绝与「以后这类问我」；Phase 2 在第 2 层接入快速决策模型，仅对低风险高置信度代放行。' },
+        ],
+      },
+      report: {
+        path: 'docs/pwa-delivery-report.md',
+        title: '移动端 PWA 与鸿蒙视口适配 · 交付报告',
+        subtitle: 'Pod 普通 Markdown 文件 · 由写手产出并经独立复核通过',
+        sections: [
+          { id: 'rp-1', title: '一、PWA 清单与暖纸首屏', state: 'done', tag: '✓ 已复核', body: '新增 manifest.webmanifest（#F7F4ED / #1D1B19）、viewport-fit=cover 与 apple-touch-icon，独立模式首屏无白闪。' },
+          { id: 'rp-2', title: '二、纯血鸿蒙与国内 WebView 检查', state: 'done', tag: '✓ 零 Google 依赖', body: '全仓扫描确认无 Google Fonts 与 FCM 依赖；同页 Redirect OIDC + PKCE 在华为浏览器与 Safari PWA 均正常恢复会话。' },
+          { id: 'rp-3', title: '三、待跟进小项：锁屏推送引导文案', state: 'wait', tag: '可点此高亮让 POA 优化', body: 'iOS 未安装到主屏幕时展示 2 步图文引导；鸿蒙端同步提供重要待审批邮件提醒开关。' },
+        ],
+      },
+      notes: {
+        path: 'notes/review-notes-1213.md',
+        title: '12/13 交互评审随手记',
+        subtitle: '普通个人笔记 · 同样支持任意划选高亮交给 POA（非蓝图特权）',
+        sections: [
+          { id: 'nt-1', title: '把「设备和任务」从一级导航降权', state: 'done', tag: '✓ 已采纳', body: '一级主导航只留「对话」和「文件」加底部「收件箱 / 更多」，设备与后台任务改由顶部态势条和系统菜单按需进入。' },
+          { id: 'nt-2', title: '下周想调研一下家庭 NAS 跑本地模型的可行性', state: '', tag: '点此高亮交给 POA 调研', body: '对比 32G 内存 Mac mini 与家用 Linux 主机跑轻量决策模型和本地索引的功耗、延迟与成本。' },
+        ],
+      },
+    };
+
+    const state = {
+      viewport: 'desktop',
+      theme: 'light',
+      view: 'chat',
+      activeChat: 'poa',
+      chatInfoOpen: false,
+      stepsOpen: false,
+      approvalResolved: false,
+      activeFileId: 'blueprint',
+      filesMobileInDetail: false,
+      selectedHighlight: null,
+      swarmAuto: true,
+      activeFleetNode: 'swarm-overview',
+      fleetMobileInDetail: false,
+      deviceRole: 'workstation',
+      cliSessions: {
+        'cli-builder-1': { env: '🖥️ Mac mini · linx/apps/web', harness: 'Pi', auto: true },
+        'cli-builder-2': { env: '🖥️ Mac mini · linx/device-page', harness: 'Codex', auto: true },
+        'cli-manual': { env: '💻 MacBook Pro · xpod/packages/cli', harness: 'Claude Code', auto: false },
+        'cli-verifier': { env: '☁️ Xpod 云端 · 只读复核沙盒', harness: 'Pi', auto: true },
+      },
+    };
+
+    const chatMeta = {
+      poa: { title: 'LinX · 个人代理（POA）', chip: 'Pod：linx.undefineds.cn', placeholder: '直接跟 POA 说目标、问进度，或中途插一句调整方向…', timelineId: 'chatTimeline' },
+      group: { title: '三端自举讨论群 (4)', chip: '含 POA · 群内隐私隔离', placeholder: '发群消息，或输入 @POA 请助手接话…', timelineId: 'chatTimelineGroup' },
+      dm: { title: '陈宇 · 产品搭档', chip: 'chenyu@undefineds.cn', placeholder: '发消息给陈宇（纯人际聊天，不建任务）…', timelineId: 'chatTimelineDm' },
+    };
+
+    document.addEventListener('click', closePopovers);
+
+    function closePopovers() {
+      document.getElementById('sysPopover').classList.add('hidden');
+      document.getElementById('chatSwitcherPop').classList.add('hidden');
+    }
+    function toggleSysMenu(e) {
+      e.stopPropagation();
+      document.getElementById('chatSwitcherPop').classList.add('hidden');
+      document.getElementById('sysPopover').classList.toggle('hidden');
+    }
+    function toggleChatSwitcher(e) {
+      e.stopPropagation();
+      document.getElementById('sysPopover').classList.add('hidden');
+      document.getElementById('chatSwitcherPop').classList.toggle('hidden');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    function setViewport(vp) {
+      state.viewport = vp;
+      const frame = document.getElementById('appFrame');
+      frame.classList.toggle('mobile', vp === 'mobile');
+      document.getElementById('vp-desktop').classList.toggle('active', vp === 'desktop');
+      document.getElementById('vp-mobile').classList.toggle('active', vp === 'mobile');
+      syncApprovalControlMode();
+      syncFilesMobileLayout();
+      syncFleetMobileLayout();
+    }
+
+    function setTheme(th) {
+      state.theme = th;
+      document.documentElement.setAttribute('data-theme', th);
+      document.getElementById('th-light').classList.toggle('active', th === 'light');
+      document.getElementById('th-dark').classList.toggle('active', th === 'dark');
+    }
+
+    function switchView(view) {
+      closePopovers();
+      state.view = view;
+      ['chat', 'files', 'fleet', 'inbox', 'device'].forEach((id) => {
+        document.getElementById('view-' + id).classList.toggle('hidden', id !== view);
+      });
+      document.querySelectorAll('.rail-btn[data-nav]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.nav === view);
+      });
+      document.getElementById('sysMenuBtn').classList.toggle('active', view === 'fleet' || view === 'device');
+      document.querySelectorAll('.mobile-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mnav === view);
+      });
+      if (view === 'files') { renderCurrentFile(); syncFilesMobileLayout(); }
+      if (view === 'inbox') setInboxTab('wait');
+      if (view === 'fleet') syncFleetMobileLayout();
+    }
+
+    function selectChat(chatId) {
+      closePopovers();
+      state.activeChat = chatId;
+      document.querySelectorAll('.chat-pick').forEach((el) => el.classList.toggle('active', el.dataset.chatId === chatId));
+      const meta = chatMeta[chatId];
+      document.getElementById('activeChatTitle').textContent = meta.title;
+      document.getElementById('activeChatChip').textContent = meta.chip;
+      document.getElementById('chatInput').placeholder = meta.placeholder;
+      ['chatTimeline', 'chatTimelineGroup', 'chatTimelineDm'].forEach((id) => {
+        document.getElementById(id).classList.toggle('hidden', id !== meta.timelineId);
+      });
+      document.getElementById('topStatusStrip').classList.toggle('hidden', chatId !== 'poa');
+      document.getElementById('topDocChip').classList.toggle('hidden', chatId === 'dm');
+      if (chatId === 'group') document.getElementById('groupPopBadge').classList.add('hidden');
+      if (state.chatInfoOpen) renderChatInfo();
+    }
+
+    function toggleChatInfo() {
+      state.chatInfoOpen = !state.chatInfoOpen;
+      document.getElementById('chatInfoPane').classList.toggle('hidden', !state.chatInfoOpen);
+      document.getElementById('chatInfoToggleBtn').classList.toggle('primary', state.chatInfoOpen);
+      if (state.chatInfoOpen) renderChatInfo();
+    }
+
+    function renderChatInfo() {
+      const id = state.activeChat;
+      const body = document.getElementById('chatInfoBody');
+      if (id === 'poa') {
+        body.innerHTML = `
+          <div class="info-block">
+            <div class="info-block-title">个人代理（POA）</div>
+            <div class="small">唯一主脑入口，站在你的 Pod 与已授权设备之上统筹任务。</div>
+            <div class="card-actions" style="margin-top:8px;">
+              <button class="btn" onclick="openModal('method')">做事的方法</button>
+              <button class="btn subtle" onclick="switchView('fleet')">设备与任务</button>
+            </div>
+          </div>
+          <div class="info-block">
+            <div class="info-block-title">最近关联的 Pod 文档</div>
+            <div class="col small">
+              <button class="btn" style="justify-content:flex-start;" onclick="openPodFileInFiles('blueprint')">📄 product-blueprint.md</button>
+              <button class="btn" style="justify-content:flex-start;" onclick="openPodFileInFiles('report')">📄 pwa-delivery-report.md</button>
+            </div>
+          </div>
+          <div class="info-block col small">
+            <label class="between"><span>消息免打扰</span><input type="checkbox" onchange="showToast('已更新提醒设置')" /></label>
+          </div>
+        `;
+      } else if (id === 'group') {
+        body.innerHTML = `
+          <div class="info-block">
+            <div class="info-block-title">群成员（4）</div>
+            <div class="row" style="flex-wrap:wrap;"><span class="tag accent">POA 助手</span><span class="tag">你</span><span class="tag">陈宇</span><span class="tag">林夕</span></div>
+          </div>
+          <div class="info-block">
+            <div class="info-block-title">隐私边界</div>
+            <div class="small muted">POA 在群内只读取本群消息；如需读取你的私人 Pod 文件，必须先私下征得你同意。</div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="info-block">
+            <div class="info-block-title">联系人</div>
+            <div style="font-weight:600;">陈宇</div>
+            <div class="small mono muted">chenyu@undefineds.cn</div>
+          </div>
+          <div class="info-block">
+            <div class="info-block-title">共享给 TA 的 Pod 文件</div>
+            <div class="small muted">docs/product-blueprint.md（只读）</div>
+          </div>
+        `;
+      }
+    }
+
+    /* Files & Universal Highlight-to-Dispatch */
+    function openPodFileInFiles(fileId) {
+      state.activeFileId = fileId;
+      state.filesMobileInDetail = true;
+      switchView('files');
+      selectPodFile(fileId);
+    }
+    function selectPodFile(fileId) {
+      state.activeFileId = fileId;
+      clearHighlight();
+      document.querySelectorAll('#filesTreePane .tree-item').forEach((el) => {
+        el.classList.toggle('active', el.dataset.fileId === fileId);
+      });
+      renderCurrentFile();
+      if (state.viewport === 'mobile') {
+        state.filesMobileInDetail = true;
+        syncFilesMobileLayout();
+      }
+    }
+    function renderCurrentFile() {
+      const f = podFiles[state.activeFileId];
+      document.getElementById('filesTopTitle').innerHTML = `文件 · <span class="mono" style="font-weight:500;">${escapeHtml(f.path)}</span>`;
+      const canvas = document.getElementById('fileDocCanvas');
+      canvas.innerHTML = `
+        <h2 style="margin:0 0 4px;font-size:18px;">${escapeHtml(f.title)}</h2>
+        <p class="small muted" style="margin:0 0 16px;">${escapeHtml(f.subtitle)}</p>
+        ${f.sections.map((s) => `
+          <div class="doc-block ${s.state ? 'state-' + s.state : ''}" data-sec-id="${s.id}" onclick="selectDocBlock('${s.id}')">
+            <div class="doc-block-head">
+              <span class="doc-block-title">${escapeHtml(s.title)}</span>
+              <span class="tag ${s.state === 'done' ? 'ok' : s.state === 'active' ? 'accent' : s.state === 'wait' ? 'warn' : ''}">${escapeHtml(s.tag)}</span>
+            </div>
+            <p class="doc-block-body">${escapeHtml(s.body)}</p>
+          </div>
+        `).join('')}
+      `;
+    }
+    function syncFilesMobileLayout() {
+      const isMobile = state.viewport === 'mobile';
+      const tree = document.getElementById('filesTreePane');
+      const main = document.getElementById('filesMainPane');
+      const back = document.getElementById('filesBackBtn');
+      if (!isMobile) {
+        tree.classList.remove('hide-on-mobile-detail');
+        main.classList.remove('hide-on-mobile-list');
+        back.classList.add('hidden');
+        return;
+      }
+      tree.classList.toggle('hide-on-mobile-detail', state.filesMobileInDetail);
+      main.classList.toggle('hide-on-mobile-list', !state.filesMobileInDetail);
+      back.classList.toggle('hidden', !state.filesMobileInDetail);
+    }
+    function filesMobileBack() {
+      state.filesMobileInDetail = false;
+      syncFilesMobileLayout();
+    }
+    function selectDocBlock(secId) {
+      const f = podFiles[state.activeFileId];
+      const sec = f.sections.find((s) => s.id === secId);
+      if (!sec) return;
+      document.querySelectorAll('.doc-block').forEach((el) => el.classList.toggle('selected', el.dataset.secId === secId));
+      state.selectedHighlight = { file: f, sec };
+      document.getElementById('hlSelectedName').textContent = sec.title;
+      document.getElementById('hlFloatBar').classList.remove('hidden');
+    }
+    function clearHighlight() {
+      document.querySelectorAll('.doc-block').forEach((el) => el.classList.remove('selected'));
+      state.selectedHighlight = null;
+      document.getElementById('hlFloatBar').classList.add('hidden');
+    }
+    function dispatchHighlight(mode) {
+      if (!state.selectedHighlight) return;
+      const { file, sec } = state.selectedHighlight;
+      if (mode === 'run') {
+        sec.state = 'active';
+        sec.tag = '● 推进中 · POA 已接手';
+        renderCurrentFile();
+      }
+      const timeline = document.getElementById('chatTimeline');
+      const u = document.createElement('div');
+      u.className = 'msg-row user';
+      u.innerHTML = `<div class="msg-meta">你 · 高亮自 ${escapeHtml(file.path)}</div><div class="bubble">${mode === 'run' ? '推进这段：' : '聊聊这段：'}「${escapeHtml(sec.title)}」</div>`;
+      timeline.appendChild(u);
+      const p = document.createElement('div');
+      p.className = 'msg-row poa';
+      p.innerHTML = `<div class="msg-meta">POA · 刚刚</div><div class="bubble">${mode === 'run'
+        ? `已锚定 ${escapeHtml(file.path)} 中的「${escapeHtml(sec.title)}」，正在后台调度对应设备推进；有需拍板或成果就绪我会叫你。`
+        : `已读取 ${escapeHtml(file.path)} 的高亮段落，你想先按这份思路拆成几步，还是补充下边界条件？`
+      }</div>`;
+      timeline.appendChild(p);
+      clearHighlight();
+      selectChat('poa');
+      switchView('chat');
+      timeline.scrollTop = timeline.scrollHeight;
+      showToast(mode === 'run' ? '已将该文档高亮段交给 POA 推进' : '已带高亮段落回到主对话');
+    }
+    function openCurrentFileEditor() {
+      const f = podFiles[state.activeFileId];
+      const text = `# ${f.title}\n\n` + f.sections.map((s) => `## ${s.title}\n${s.body}`).join('\n\n');
+      document.getElementById('modalTitle').textContent = `编辑 Pod 原文件 · ${f.path}`;
+      document.getElementById('modalBody').innerHTML = `
+        <div class="small muted" style="margin-bottom:8px;">普通 Markdown 文件，支持原地轻改并保存回 Pod：</div>
+        <textarea id="rawFileArea" class="file-editor">${escapeHtml(text)}</textarea>
+      `;
+      document.getElementById('modalFoot').innerHTML = `
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="closeModal(); showToast('已保存到 Pod 原文件')">保存到 Pod</button>
+      `;
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+
+    /* Approval, Deliverable, Chat send */
+    function syncApprovalControlMode() {
+      if (state.approvalResolved) return;
+      const isMobile = state.viewport === 'mobile';
+      document.getElementById('desktopApproveControls').classList.toggle('hidden', isMobile);
+      document.getElementById('mobileApproveControls').classList.toggle('hidden', !isMobile);
+    }
+    function toggleSteps() {
+      state.stepsOpen = !state.stepsOpen;
+      document.getElementById('liveStepsDetail').classList.toggle('hidden', !state.stepsOpen);
+      document.getElementById('stepsToggleLabel').textContent = state.stepsOpen ? '收起步骤' : '展开步骤';
+    }
+    function resolveHighRiskApproval(decision) {
+      if (state.approvalResolved) return;
+      state.approvalResolved = true;
+      const ok = decision === 'approved';
+      const card = document.getElementById('chatApprovalCard');
+      card.classList.remove('high-risk');
+      card.innerHTML = `
+        <div class="card-head">
+          <span class="card-kicker">推送分支到远端仓库</span>
+          <span class="tag ${ok ? 'ok' : 'danger'}">${ok ? '✓ 你已批准这一次' : '✕ 你已拒绝'}</span>
+        </div>
+        <div class="small muted">${ok ? '已通知 Mac mini 执行一次性推送，收件箱已同步消隐。' : '已中止本次推送并保留本地改动，收件箱已同步消隐。'}</div>
+      `;
+      document.getElementById('inboxApprovalCard').classList.add('hidden');
+      document.getElementById('inboxEmptyState').classList.remove('hidden');
+      document.getElementById('railInboxBadge').classList.add('hidden');
+      document.getElementById('poaPopBadge').classList.add('hidden');
+      document.getElementById('inboxWaitCount').textContent = '0';
+      document.getElementById('mobileInboxCount').textContent = '';
+      document.getElementById('statusStripText').innerHTML = '后台 <strong>3 个成员均已就绪</strong> · 等待你验收成果';
+      showToast(ok ? '已批准这一次推送，全端已同步消隐' : '已拒绝该高风险操作');
+    }
+    function acceptDeliverable() {
+      const tag = document.getElementById('delivStatusTag');
+      tag.textContent = '✓ 已通过'; tag.className = 'tag ok';
+      document.getElementById('delivAcceptBtn').disabled = true;
+      showToast('成果已通过，对应 Pod 文档段落已同步标绿');
+    }
+    function rejectDeliverable() {
+      const tag = document.getElementById('delivStatusTag');
+      tag.textContent = '已打回重改'; tag.className = 'tag warn';
+      showToast('已退回写手重改，主脑会同步更新计划');
+    }
+    function msgAction(btn, kind) {
+      if (kind === 'copy') showToast('已复制消息文本');
+      else if (kind === 'remember') { btn.classList.add('done'); btn.textContent = '✓ 已记住'; showToast('已写入 POA 的 Pod 记忆（可随时查看与删改）'); }
+      else if (kind === 'fav') { btn.classList.add('done'); btn.textContent = '★ 已收藏'; showToast('已加入收藏索引'); }
+    }
+    function insertQuickRef() {
+      const input = document.getElementById('chatInput');
+      input.value = (input.value ? input.value + ' ' : '') + (state.activeChat === 'group' ? '@POA ' : '参考《product-blueprint.md》：');
+      input.focus();
+    }
+    function sendChatMsg() {
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      const active = state.activeChat;
+      const timeline = document.getElementById(chatMeta[active].timelineId);
+      const id = 'ack-' + Date.now();
+      const row = document.createElement('div');
+      row.className = 'msg-row user';
+      row.innerHTML = `
+        <div class="msg-meta">你 · 刚刚</div>
+        <div class="bubble">${escapeHtml(text)}</div>
+        ${active === 'poa' ? `<div id="${id}" class="ack-badge">已发送 · 正在传达给主脑…</div>` : ''}
+      `;
+      timeline.appendChild(row);
+      timeline.scrollTop = timeline.scrollHeight;
+      if (active === 'poa') {
+        setTimeout(() => {
+          const b = document.getElementById(id);
+          if (b) { b.className = 'ack-badge received'; b.textContent = '✓ 主脑已收到，正在按你的意思调整'; }
+          const r = document.createElement('div');
+          r.className = 'msg-row poa';
+          r.innerHTML = `<div class="msg-meta">POA · 刚刚</div><div class="bubble">收到，已同步调整后台推进方向；不用去盯设备面板，有结果或需拍板我再叫你。</div>`;
+          timeline.appendChild(r);
+          timeline.scrollTop = timeline.scrollHeight;
+        }, 700);
+      } else if (active === 'group' && /@poa|助手|帮/i.test(text)) {
+        setTimeout(() => {
+          const r = document.createElement('div');
+          r.className = 'msg-row poa';
+          r.innerHTML = `<div class="msg-meta">POA（群内助手） · 刚刚</div><div class="bubble" style="background:var(--accent-soft);border-color:var(--accent-border);">收到 @，已基于本群上下文回复；涉及私人 Pod 文件会先私聊征求授权。</div>`;
+          timeline.appendChild(r);
+          timeline.scrollTop = timeline.scrollHeight;
+        }, 600);
+      } else if (active === 'dm') {
+        setTimeout(() => {
+          const r = document.createElement('div');
+          r.className = 'msg-row poa';
+          r.innerHTML = `<div class="msg-meta">陈宇 · 刚刚</div><div class="bubble">收到，这样普通聊天和 POA 主入口完全不互相打扰。</div>`;
+          timeline.appendChild(r);
+          timeline.scrollTop = timeline.scrollHeight;
+        }, 600);
+      }
+    }
+
+    /* Demoted Fleet / Swarm / CLI */
+    function syncFleetMobileLayout() {
+      const isMobile = state.viewport === 'mobile';
+      const tree = document.getElementById('fleetTreePane');
+      const main = document.getElementById('fleetMainPane');
+      const back = document.getElementById('fleetBackBtn');
+      if (!isMobile) {
+        tree.classList.remove('hide-on-mobile-detail');
+        main.classList.remove('hide-on-mobile-list');
+        back.textContent = '← 返回对话';
+        return;
+      }
+      tree.classList.toggle('hide-on-mobile-detail', state.fleetMobileInDetail);
+      main.classList.toggle('hide-on-mobile-list', !state.fleetMobileInDetail);
+      back.textContent = state.fleetMobileInDetail ? '← 设备列表' : '← 返回对话';
+    }
+    function fleetBackAction() {
+      if (state.viewport === 'mobile' && state.fleetMobileInDetail) {
+        state.fleetMobileInDetail = false;
+        document.getElementById('fleetTopTitle').textContent = '设备与后台任务';
+        syncFleetMobileLayout();
+      } else {
+        switchView('chat');
+      }
+    }
+    function selectFleetNode(id) {
+      state.activeFleetNode = id;
+      document.querySelectorAll('#fleetTreePane .tree-item').forEach((t) => t.classList.toggle('active', t.dataset.fleetId === id));
+      const isSwarm = id === 'swarm-overview';
+      document.getElementById('fleetSwarmView').classList.toggle('hidden', !isSwarm);
+      document.getElementById('fleetCliView').classList.toggle('hidden', isSwarm);
+      if (!isSwarm) {
+        const s = state.cliSessions[id];
+        document.getElementById('cliEnvLabel').textContent = s.env;
+        document.getElementById('cliHarnessSelect').value = s.harness;
+        document.getElementById('cliPeerMeta').textContent = `${s.env.split('·')[0].trim()} · ${s.harness}`;
+        syncCliAutoBtn(s.auto);
+        document.getElementById('fleetTopTitle').textContent = s.env;
+      } else {
+        document.getElementById('fleetTopTitle').textContent = '三端自举 MVP 协作组';
+      }
+      if (state.viewport === 'mobile') { state.fleetMobileInDetail = true; syncFleetMobileLayout(); }
+    }
+    function syncCliAutoBtn(on) {
+      const btn = document.getElementById('cliAutoSwitch');
+      btn.classList.toggle('on', on);
+      btn.textContent = on ? 'POA 代管中（auto）' : '自己盯着（点此交 POA）';
+    }
+    function toggleCliAuto() {
+      const s = state.cliSessions[state.activeFleetNode];
+      if (!s) return;
+      s.auto = !s.auto;
+      syncCliAutoBtn(s.auto);
+      appendCliDivider(s.auto ? '已切为「交给 POA 代管（auto）」· 高风险仍问你' : '已切回「自己盯着」');
+    }
+    function toggleSwarmAuto() {
+      state.swarmAuto = !state.swarmAuto;
+      const btn = document.getElementById('swarmAutoBtn');
+      btn.classList.toggle('on', state.swarmAuto);
+      btn.textContent = state.swarmAuto ? 'POA 代管中（点击接管）' : '人类接管中（点击交回 POA）';
+      showToast(state.swarmAuto ? '协作组已交回 POA 统筹' : '你已接管协作组');
+    }
+    function switchCliHarness(next) {
+      const s = state.cliSessions[state.activeFleetNode];
+      if (!s) return;
+      const prev = s.harness; s.harness = next;
+      appendCliDivider(`同环境切换执行工具：${prev} → ${next}（保留当前未提交改动与收件箱）`);
+      showToast(`已切换为 ${next}`);
+    }
+    function stopCliSession() {
+      appendCliDivider('已发送停止请求 → 已确认停止（保留当前目录改动）');
+      showToast('已确认停止该 CLI 会话');
+    }
+    function sendCliMsg() {
+      const input = document.getElementById('cliInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      const s = state.cliSessions[state.activeFleetNode];
+      if (s && s.auto) { s.auto = false; syncCliAutoBtn(false); appendCliDivider('你亲自发话，已自动切回「自己盯着」'); }
+      const tl = document.getElementById('cliTimeline');
+      const u = document.createElement('div'); u.className = 'msg-row user';
+      u.innerHTML = `<div class="msg-meta">你 · 刚刚</div><div class="bubble">${escapeHtml(text)}</div>`;
+      tl.appendChild(u);
+      setTimeout(() => {
+        const r = document.createElement('div'); r.className = 'msg-row poa';
+        r.innerHTML = `<div class="msg-meta">${s.harness} · 刚刚</div><div class="bubble">收到，正在同一工作区内继续执行；随时可再点顶部按钮交回 POA 代管。</div>`;
+        tl.appendChild(r); tl.scrollTop = tl.scrollHeight;
+      }, 500);
+      tl.scrollTop = tl.scrollHeight;
+    }
+    function appendCliDivider(label) {
+      const tl = document.getElementById('cliTimeline');
+      const d = document.createElement('div'); d.className = 'divider-event';
+      d.innerHTML = `<span class="divider-pill">${escapeHtml(label)}</span>`;
+      tl.appendChild(d); tl.scrollTop = tl.scrollHeight;
+    }
+
+    /* Inbox & Device */
+    function setInboxTab(tab) {
+      document.getElementById('inboxWaitList').classList.toggle('hidden', tab !== 'wait');
+      document.getElementById('inboxAutoList').classList.toggle('hidden', tab !== 'auto');
+      document.getElementById('inboxTabWait').classList.toggle('primary', tab === 'wait');
+      document.getElementById('inboxTabAuto').classList.toggle('primary', tab === 'auto');
+    }
+    function reviewAutoItem(id, action) {
+      const tag = document.getElementById(id).querySelector('.tag');
+      if (action === 'ok') { tag.className = 'tag ok'; tag.textContent = '✓ 已复查确认'; showToast('已记为正样本'); }
+      else { tag.className = 'tag danger'; tag.textContent = '已收紧 · 以后这类问我'; showToast('已收回此类自动放行并记为强负样本'); }
+    }
+    function pickDeviceRole(role) {
+      state.deviceRole = role;
+      document.getElementById('roleWorkstation').classList.toggle('selected', role === 'workstation');
+      document.getElementById('roleController').classList.toggle('selected', role === 'controller');
+    }
+    function handleDeviceDecision(approve) {
+      if (!approve) { showToast('已拒绝该设备接入'); switchView('chat'); return; }
+      document.getElementById('deviceFormBox').classList.add('hidden');
+      document.getElementById('deviceDoneBox').classList.remove('hidden');
+      showToast('已批准 Mac-mini.local 接入你的 Pod');
+    }
+
+    /* Modals */
+    function openModal(kind) {
+      if (kind === 'newCli') {
+        document.getElementById('modalTitle').textContent = '远程新建 CLI 会话';
+        document.getElementById('modalBody').innerHTML = `
+          <div class="col">
+            <label class="col small"><strong>目标设备（已在线）</strong>
+              <select class="clean-select"><option>🖥️ 家里 Mac mini（执行工作站）</option><option>💻 我的 MacBook Pro（控制端）</option><option>☁️ Xpod 云端</option></select>
+            </label>
+            <label class="col small"><strong>授权目录</strong>
+              <select class="clean-select"><option>~/develop/linx</option><option>~/develop/xpod</option></select>
+            </label>
+            <label class="col small"><strong>执行工具与模型档位（仅展开层可选）</strong>
+              <select class="clean-select"><option>Pi · 主力编码（DeepSeek）</option><option>Pi · 并发复核（Hydrogen）</option><option>Claude Code · 原生订阅</option><option>Codex · 原生订阅</option></select>
+            </label>
+          </div>
+        `;
+        document.getElementById('modalFoot').innerHTML = `
+          <button class="btn" onclick="closeModal()">取消</button>
+          <button class="btn primary" onclick="closeModal(); selectFleetNode('cli-manual'); showToast('已下发到设备，等待认领…')">远程启动</button>
+        `;
+      } else if (kind === 'pwaGuide') {
+        document.getElementById('modalTitle').textContent = '通知与推送设置（纯自有，不绑第三方 IM）';
+        document.getElementById('modalBody').innerHTML = `
+          <div class="col small">
+            <div style="padding:10px 12px;border-radius:10px;background:var(--bg-sunken);border:1px solid var(--border);">
+              <strong>iOS / macOS 锁屏提醒（W3C Web Push）</strong>
+              <div class="muted" style="margin-top:4px;">iPhone 请先点 Safari「分享 → 添加到主屏幕」，从主屏幕打开后即可开启锁屏审批推送。</div>
+            </div>
+            <label class="between" style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+              <div><strong>重要待审批 / 完工同步发邮件</strong><div class="muted">纯血鸿蒙系统邮箱走华为推送可锁屏触达</div></div>
+              <input type="checkbox" checked onchange="showToast(this.checked?'已开启邮件提醒':'已关闭邮件提醒')" />
+            </label>
+          </div>
+        `;
+        document.getElementById('modalFoot').innerHTML = `<button class="btn primary" onclick="closeModal()">完成</button>`;
+      } else if (kind === 'method') {
+        document.getElementById('modalTitle').textContent = 'POA 做事的方法（不扩大工具/外发权限）';
+        document.getElementById('modalBody').innerHTML = `
+          <div class="col small">
+            <div class="muted">定义你的判断标准与协作习惯；修改方法绝不自动扩大删除、推送或外部发送权限。</div>
+            <textarea class="file-editor" style="min-height:140px;">- 多步改动前先给 3–5 步人话提纲\n- 代码改动必须经过未看写手思路的独立复核\n- 回复简洁直接，先给结论和真实文件链接</textarea>
+          </div>
+        `;
+        document.getElementById('modalFoot').innerHTML = `
+          <button class="btn" onclick="closeModal()">取消</button>
+          <button class="btn primary" onclick="closeModal(); showToast('已保存做事的方法到 Pod')">保存</button>
+        `;
+      }
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+    function closeModal() { document.getElementById('modalBackdrop').classList.remove('open'); }
+
+    /* Slide-to-Approve */
+    (function initSlider() {
+      const track = document.getElementById('slideTrack');
+      const thumb = document.getElementById('slideThumb');
+      const fill = document.getElementById('slideFill');
+      let dragging = false, startX = 0, maxX = 0;
+      thumb.addEventListener('pointerdown', (e) => {
+        if (state.approvalResolved) return;
+        dragging = true; startX = e.clientX; maxX = track.clientWidth - thumb.clientWidth - 6;
+        thumb.setPointerCapture(e.pointerId);
+      });
+      thumb.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = Math.max(0, Math.min(maxX, e.clientX - startX));
+        thumb.style.transform = `translateX(${dx}px)`;
+        fill.style.width = `${dx + 20}px`;
+      });
+      const finish = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        const dx = Math.max(0, Math.min(maxX, e.clientX - startX));
+        if (maxX > 0 && dx / maxX >= 0.82) resolveHighRiskApproval('approved');
+        else { thumb.style.transform = 'translateX(0px)'; fill.style.width = '0px'; }
+      };
+      thumb.addEventListener('pointerup', finish);
+      thumb.addEventListener('pointercancel', finish);
+    })();
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    renderCurrentFile();
+  </script>
+</body>
+</html>

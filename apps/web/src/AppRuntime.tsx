@@ -1,17 +1,35 @@
+import { useCallback } from 'react'
 import { RouterProvider } from '@tanstack/react-router'
 import { SolidSessionProvider } from './providers/solid-session-provider'
 import { SolidDatabaseProvider } from './providers/solid-database-provider'
 import { PodCollectionsBootstrap } from './providers/pod-collections-bootstrap'
 import { TelemetryProvider } from './lib/telemetry/telemetry-provider'
+import { useCapacitorRuntimeBridge } from './lib/pwa/capacitor-bridge'
+import { useMobileViewportSync } from './lib/pwa/use-mobile-viewport'
 import { useSessionTokenMaintenance } from './modules/login/hooks/use-session-token-maintenance'
 import {
   cleanupExpiredLoginTransaction,
   reconcileLoginClientSchema,
+  setPendingPostLoginPath,
 } from './modules/login/login-utils'
 import { router } from './router'
 
 function SessionTokenMaintenance() {
   useSessionTokenMaintenance()
+  useMobileViewportSync()
+  const handleNativeDeepLink = useCallback((path: string) => {
+    try {
+      const parsed = new URL(path, 'https://linx.local')
+      const searchObj = Object.fromEntries(parsed.searchParams.entries())
+      void router.navigate({
+        to: parsed.pathname as never,
+        search: searchObj as never,
+      })
+    } catch {
+      window.location.assign(path)
+    }
+  }, [])
+  useCapacitorRuntimeBridge(handleNativeDeepLink)
   return null
 }
 
@@ -25,6 +43,17 @@ export function AppRuntime() {
   if (!isAuthCallback) {
     reconcileLoginClientSchema()
     cleanupExpiredLoginTransaction()
+    // Capture headless `/device?code=...` synchronously before Inrupt's session restore
+    // can touch browser history or trigger OIDC redirect.
+    if (typeof window !== 'undefined' && window.location.pathname === '/device') {
+      const params = new URLSearchParams(window.location.search)
+      const rawCode = (params.get('code') ?? params.get('user_code') ?? '').trim()
+      if (rawCode) {
+        const cleaned = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+        const formatted = cleaned.length > 4 ? `${cleaned.slice(0, 4)}-${cleaned.slice(4)}` : cleaned
+        setPendingPostLoginPath(formatted ? `/device?code=${encodeURIComponent(formatted)}` : '/device')
+      }
+    }
   }
 
   const shouldRestoreInProvider =

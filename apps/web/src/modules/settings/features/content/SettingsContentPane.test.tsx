@@ -95,13 +95,33 @@ vi.mock('@/modules/layout/use-app-update-status', () => ({
   }),
 }))
 
+const mockRuntimeShell = vi.hoisted(() => ({
+  id: 'desktop' as 'desktop' | 'web',
+  label: 'Desktop',
+  authLabel: 'Solid Pod 登录',
+  description: 'Electron shell + shared web app',
+}))
+
 vi.mock('@/lib/runtime-shell', () => ({
-  getRuntimeShellInfo: () => ({
-    id: 'desktop',
-    label: 'Desktop',
-    authLabel: 'Solid Pod 登录',
-    description: 'Electron shell + shared web app',
+  getRuntimeShellInfo: () => mockRuntimeShell,
+}))
+
+vi.mock('@/lib/pwa/pwa-runtime', () => ({
+  usePwaEnvironment: () => ({
+    env: {
+      isStandalone: false,
+      platform: 'ios',
+      supportsWebPush: false,
+      notificationPermission: 'default',
+    },
+    canInstall: false,
+    promptInstall: vi.fn(),
+    requestNotifications: vi.fn(),
   }),
+}))
+
+vi.mock('@/modules/layout/use-running-task-count', () => ({
+  useRunningTaskCount: () => 2,
 }))
 
 vi.mock('@/components/ShellStatusBadge', () => ({
@@ -115,12 +135,14 @@ vi.mock('@/modules/login/hooks/use-local-onboarding', () => ({
 import { SettingsContentPane } from './SettingsContentPane'
 import { useNotificationPrefs } from '../../app/notification-prefs'
 import { useSettingsStore } from '../../app/store'
-import { OPEN_SERVICE_MANAGEMENT_EVENT } from '../../app/events'
+import { OPEN_PWA_GUIDE_EVENT, OPEN_SERVICE_MANAGEMENT_EVENT } from '../../app/events'
 
 describe('SettingsContentPane', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    useSettingsStore.setState({ selectedSection: 'general' })
+    mockRuntimeShell.id = 'desktop'
+    mockRuntimeShell.label = 'Desktop'
+    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'section' })
     localOnboardingState.loading = false
     localOnboardingState.acting = false
     localOnboardingState.isDesktop = true
@@ -235,5 +257,29 @@ describe('SettingsContentPane', () => {
     fireEvent.click(screen.getByText('再检查'))
 
     expect(mockTestConnectivity).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows PWA notification config and runtime device-pairing entries on web/mobile', () => {
+    mockRuntimeShell.id = 'web'
+    mockRuntimeShell.label = 'Web'
+
+    const pwaListener = vi.fn()
+    window.addEventListener(OPEN_PWA_GUIDE_EVENT, pwaListener)
+
+    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'section' })
+    const { rerender } = render(<SettingsContentPane theme="light" compact />)
+    fireEvent.click(screen.getByRole('button', { name: '配置' }))
+    expect(pwaListener).toHaveBeenCalledTimes(1)
+
+    useSettingsStore.setState({ selectedSection: 'runtime', compactLevel: 'section' })
+    rerender(<SettingsContentPane theme="light" compact />)
+    expect(screen.getByText('2 个进行中')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '扫码批准' }))
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/device' })
+
+    fireEvent.click(screen.getByRole('button', { name: '查看引导' }))
+    expect(pwaListener).toHaveBeenCalledTimes(2)
+    window.removeEventListener(OPEN_PWA_GUIDE_EVENT, pwaListener)
   })
 })

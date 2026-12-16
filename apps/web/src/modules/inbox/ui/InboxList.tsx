@@ -23,6 +23,8 @@ export interface InboxListProps {
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
   /** No network (W7b): requests can be read but not decided. */
   offline?: boolean
+  /** Compact mobile utility trigger rendered at the right of the header. */
+  compactNavigation?: ReactNode
 }
 
 const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
@@ -90,6 +92,7 @@ export function InboxList({
   onItemKeyDown,
   registerItemRef,
   offline = false,
+  compactNavigation,
 }: InboxListProps) {
   const isReview = filter === 'review'
   const isActivityLog = filter === 'audit' || isReview
@@ -109,7 +112,8 @@ export function InboxList({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <h2 className="truncate text-sm font-semibold text-foreground">{isReview ? 'LinX 自动通过的' : '活动记录'}</h2>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{isReview ? 'LinX 自动通过的' : '活动记录'}</h2>
+            {compactNavigation}
           </>
         ) : (
           <>
@@ -120,6 +124,7 @@ export function InboxList({
               </SegmentButton>
               <SegmentButton active={filter === 'done'} onClick={() => setFilter('done')}>已处理</SegmentButton>
             </div>
+            {compactNavigation}
           </>
         )}
       </div>

@@ -16,7 +16,6 @@ import {
   clearSolidSessionForAccount,
   clearStoredSolidSession,
   clearUnrestorableSolidAuthState,
-  consumePendingPostLoginMicroAppId,
   ensurePendingPostLoginMicroAppId,
   getPendingLoginAttempt,
   getPendingLoginTransaction,
@@ -25,6 +24,7 @@ import {
   isInvalidClientError,
   isInvalidClientErrorCode,
   markLoginClientSchemaCurrent,
+  resolveAndConsumePostLoginTarget,
   resolvePostLoginMicroAppId,
   SIGN_OUT_EVENT,
   SWITCH_ACCOUNT_EVENT,
@@ -559,8 +559,16 @@ export function useLoginController() {
 
       const path = window.location.pathname
       if (path === '/' || path.startsWith('/auth/callback')) {
-        const microAppId = consumePendingPostLoginMicroAppId()
-        navigate({ to: '/$microAppId', params: { microAppId }, replace: true })
+        const target = resolveAndConsumePostLoginTarget(session.info.sessionId)
+        if (target.kind === 'path') {
+          navigate({
+            to: target.pathname as never,
+            search: target.search as never,
+            replace: true,
+          })
+          return
+        }
+        navigate({ to: '/$microAppId', params: { microAppId: target.microAppId }, replace: true })
       }
     }
 

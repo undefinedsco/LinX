@@ -20,6 +20,35 @@ import { structuredSubjectRouteFromBrowser, structuredSubjectRouteFromSearchObje
 import { useFilesRouteBridge } from './FilesRouteContext'
 import { FilesPrivateCloudBenchmark } from './FilesPrivateCloudBenchmark'
 
+function readableUriSegment(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const withoutPrefix = raw.startsWith('container:') ? raw.slice('container:'.length) : raw
+  if (!withoutPrefix.includes('/')) return null
+  const trimmed = withoutPrefix.replace(/#.*$/, '').replace(/\/+$/, '')
+  const segment = trimmed.split('/').filter(Boolean).pop()
+  if (!segment) return null
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+function compactFilesHeaderLabel(
+  selectedFileId: string | null,
+  selectedTreeNodeId: string | null,
+  entryScope: string,
+): string {
+  if (selectedFileId) {
+    if (isGrantsViewUri(selectedFileId)) return '授权与共享'
+    return readableUriSegment(selectedFileId) ?? '文件详情'
+  }
+  if (entryScope === 'chat-files') return '聊天文件'
+  if (selectedTreeNodeId === 'recent') return '最近文件'
+  if (selectedTreeNodeId === 'all' || !selectedTreeNodeId) return '文件'
+  return readableUriSegment(selectedTreeNodeId) ?? '文件'
+}
+
 function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   const { compact = false, compactNavigation, theme } = props
   const entryScope = useFilesStore((state) => state.entryScope)
@@ -118,7 +147,9 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
         >
           <FolderTree className="h-4 w-4" aria-hidden="true" />
         </Button>
-        <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">文件</span>
+        <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
+          {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
+        </span>
         {compactNavigation}
       </div>
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1">
@@ -129,7 +160,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
         )}
         aria-label="文件列表"
       >
-        <FilesListPane theme={theme} />
+        <FilesListPane theme={theme} compact={compact} />
       </section>
       {renderDetailSurface(compactDetailActive ? 'max-md:flex' : 'max-md:hidden')}
       </div>

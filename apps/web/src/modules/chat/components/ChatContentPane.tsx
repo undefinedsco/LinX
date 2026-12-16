@@ -80,6 +80,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   } = useSolidDatabase()
   const { isReady } = useChatInit()
   const selectChat = useChatStore((state) => state.selectChat)
+  const compactListRequested = useChatStore((state) => Boolean(state.compactListRequested))
   // 问 LinX from elsewhere: open the LinX 助手 chat; its composer takes the prompt.
   const hasPendingAsk = useAskLinx((state) => state.pending !== null)
   useEffect(() => {
@@ -113,6 +114,13 @@ export function ChatContentPane(props: ChatContentPaneProps) {
     retryThreadCreation,
     completeDraftHandoff: completeSecretaryDraftHandoff,
   } = secretary
+  // Single-window POA default on mobile: land directly in the lifelong POA timeline
+  // instead of a WeChat multi-chat list unless the user explicitly opened the list.
+  useEffect(() => {
+    if (compact && !selectedChatId && !compactListRequested) {
+      selectChat(LINX_DEFAULT_SECRETARY.chatId)
+    }
+  }, [compact, compactListRequested, selectChat, selectedChatId])
   // A shared room has no local Thread row: its selection is the owner's
   // canonical thread IRI from the verified binding, so the surface can mount
   // without fabricating a local thread.

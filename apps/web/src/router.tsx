@@ -11,7 +11,11 @@ import {
 import { rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
 import { SolidLoginOverlay } from './modules/login'
 import { formatLoginErrorForUser } from './modules/login/error-messages'
-import { consumePendingPostLoginMicroAppId, setPendingPostLoginMicroAppId } from './modules/login/login-utils'
+import {
+  resolveAndConsumePostLoginTarget,
+  setPendingPostLoginMicroAppId,
+} from './modules/login/login-utils'
+import { useSession } from './providers/solid-session-context'
 import {
   validateFilesRouteSearch,
   withStructuredSubjectRouteSearch,
@@ -35,15 +39,18 @@ const SolidUiReactTest = lazy(() => import('./app/test/solid-ui-react'))
 const SetupView = lazy(() =>
   import('./modules/settings').then((mod) => ({ default: mod.SetupView })),
 )
+const DeviceApprovePage = lazy(() =>
+  import('./modules/device/DeviceApprovePage').then((mod) => ({ default: mod.DeviceApprovePage })),
+)
 
 function RouteFallback() {
-  return <div className="min-h-screen bg-background" />
+  return <div className="min-h-app-viewport bg-background" />
 }
 
 // Root route component
 const RootComponent = () => {
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-app-viewport bg-background text-foreground">
       <Outlet />
       <SolidLoginOverlay />
     </div>
@@ -54,7 +61,7 @@ function RouteErrorComponent({ error }: { error: unknown }) {
   const message = formatLoginErrorForUser(error, '页面加载失败。请刷新页面，或重新进入 LinX。')
 
   return (
-    <div className="min-h-screen bg-background p-4 text-sm text-destructive">
+    <div className="min-h-app-viewport bg-background p-4 text-sm text-destructive">
       <div className="mx-auto mt-16 max-w-sm rounded-2xl border border-destructive/20 bg-destructive/5 p-4">
         <p className="font-medium">页面暂时无法打开</p>
         <p className="mt-2 leading-relaxed text-muted-foreground">{message}</p>
@@ -66,7 +73,7 @@ function RouteErrorComponent({ error }: { error: unknown }) {
 // Not Found component
 const NotFoundComponent = () => {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background text-foreground">
+    <div className="min-h-app-viewport flex items-center justify-center bg-background text-foreground">
       <div className="text-center">
         <h1 className="text-4xl font-bold mb-4">404</h1>
         <p className="text-muted-foreground mb-4">页面未找到</p>
@@ -154,14 +161,54 @@ const setupRoute = createRoute({
   ),
 })
 
+// Headless device pairing / QR code approval route (/device?code=XXXX-YYYY)
+const deviceApproveRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/device',
+  validateSearch: (search: Record<string, unknown>): { code?: string } => {
+    const raw = typeof search.code === 'string'
+      ? search.code
+      : typeof search.user_code === 'string'
+        ? search.user_code
+        : ''
+    return { code: raw.trim() ? raw.trim() : undefined }
+  },
+  component: function DeviceApproveRouteComponent() {
+    const { code } = useSearch({ from: deviceApproveRoute.id })
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <DeviceApprovePage initialCode={code} />
+      </Suspense>
+    )
+  },
+})
+
 function AuthCallbackRouteComponent() {
   const navigate = useNavigate()
+  const { session } = useSession()
+
+  const handleSuccess = useCallback(() => {
+    const target = resolveAndConsumePostLoginTarget(session.info.sessionId)
+    if (target.kind === 'path') {
+      void navigate({
+        to: target.pathname as never,
+        search: target.search as never,
+        replace: true,
+      })
+      return
+    }
+    void navigate({ to: '/$microAppId', params: { microAppId: target.microAppId }, replace: true })
+  }, [navigate, session])
+
+  const handleError = useCallback(() => {
+    void navigate({ to: '/$microAppId', params: { microAppId: defaultMicroAppId }, replace: true })
+  }, [navigate])
 
   return (
     <Suspense fallback={<RouteFallback />}>
       <SolidAuthCallback
-        onSuccess={() => navigate({ to: '/$microAppId', params: { microAppId: consumePendingPostLoginMicroAppId() }, replace: true })}
-        onError={() => navigate({ to: '/$microAppId', params: { microAppId: defaultMicroAppId }, replace: true })}
+        onSuccess={handleSuccess}
+        onError={handleError}
       />
     </Suspense>
   )
@@ -271,6 +318,7 @@ const appDemoRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   ...devOnlyRoutes,
   setupRoute,
+  deviceApproveRoute,
   callbackRoute,
   homeRedirectRoute,
   microAppRoute,

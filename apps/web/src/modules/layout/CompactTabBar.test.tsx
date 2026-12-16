@@ -3,27 +3,36 @@ import { describe, expect, it, vi } from 'vitest'
 import { CompactTabBar, compactTabFor } from './CompactTabBar'
 
 describe('CompactTabBar', () => {
-  it('is 聊天 / 联系人 / 文件 / 我, with no 收藏, 设置 or 我的 AI', () => {
+  it('shows the unified 3-tab mobile navigation: 对话 / 文件 / 收件箱', () => {
     render(<CompactTabBar activeId="chat" onNavigate={vi.fn()} />)
 
     const names = screen.getAllByRole('button').map((button) => button.textContent)
-    expect(names).toEqual(['聊天', '联系人', '文件', '我'])
+    expect(names).toEqual(['对话', '文件', '收件箱'])
   })
 
-  it('keeps 我 selected on pages reached from it', () => {
-    for (const id of ['me', 'profile', 'favorites', 'settings', 'model-services'] as const) {
-      expect(compactTabFor(id)).toBe('me')
-    }
-    expect(compactTabFor('inbox')).toBeNull()
+  it('maps primary mobile tabs and leaves secondary routes unselected', () => {
+    expect(compactTabFor('chat')).toBe('chat')
     expect(compactTabFor('files')).toBe('files')
+    expect(compactTabFor('inbox')).toBe('inbox')
+    for (const id of ['contacts', 'me', 'profile', 'favorites', 'settings', 'model-services'] as const) {
+      expect(compactTabFor(id)).toBeNull()
+    }
   })
 
-  it('navigates when a tab is pressed', () => {
+  it('displays the pending inbox badge and navigates on press', () => {
     const onNavigate = vi.fn()
-    render(<CompactTabBar activeId="settings" onNavigate={onNavigate} />)
+    render(<CompactTabBar activeId="chat" onNavigate={onNavigate} inboxPendingCount={3} />)
 
-    expect(screen.getByRole('button', { name: '我' })).toHaveAttribute('aria-current', 'page')
-    fireEvent.click(screen.getByRole('button', { name: '文件' }))
-    expect(onNavigate).toHaveBeenCalledWith('files')
+    expect(screen.getByTestId('compact-inbox-badge')).toHaveTextContent('3')
+    const inboxButton = screen.getByRole('button', { name: '收件箱，3 项待处理' })
+    fireEvent.click(inboxButton)
+    expect(onNavigate).toHaveBeenCalledWith('inbox')
+  })
+
+  it('caps large inbox badge counts at 99+', () => {
+    render(<CompactTabBar activeId="inbox" onNavigate={vi.fn()} inboxPendingCount={128} />)
+
+    expect(screen.getByTestId('compact-inbox-badge')).toHaveTextContent('99+')
+    expect(screen.getByRole('button', { name: '收件箱，128 项待处理' })).toHaveAttribute('aria-current', 'page')
   })
 })

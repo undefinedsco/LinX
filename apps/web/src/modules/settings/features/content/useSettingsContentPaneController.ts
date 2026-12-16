@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
 import { getRuntimeShellInfo } from '@/lib/runtime-shell'
 import { useAppUpdateStatus } from '@/modules/layout/use-app-update-status'
+import { useRunningTaskCount } from '@/modules/layout/use-running-task-count'
 import { useThemePreference, type ThemePreference } from '@/modules/layout/use-theme-mode'
-import { requestOpenServiceManagement } from '../../data/platform-actions'
+import { requestOpenPwaGuide, requestOpenServiceManagement } from '../../data/platform-actions'
 import { useAutoLaunch, useStartupView } from '../../app/startup-prefs'
 import { useNotificationPrefs } from '../../app/notification-prefs'
 import { useSettingsStore } from '../../app/store'
@@ -22,6 +24,8 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
   const autoLaunch = useAutoLaunch()
   const [startupView, setStartupView] = useStartupView()
   const appUpdate = useAppUpdateStatus()
+  const { env: pwaEnv } = usePwaEnvironment()
+  const runningTaskCount = useRunningTaskCount()
   const {
     status: updateStatus,
     isChecking: updateChecking,
@@ -43,9 +47,19 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
     void navigate({ to: '/$microAppId', params: { microAppId: 'model-services' } })
   }, [navigate])
 
+  const openDeviceApprove = useCallback(() => {
+    void navigate({ to: '/device' as never })
+  }, [navigate])
+
   const selectTheme = useCallback((value: ThemePreference) => {
     setThemePreference(value)
   }, [setThemePreference])
+
+  const pwaStatusLabel = pwaEnv.isStandalone
+    ? (pwaEnv.notificationPermission === 'granted' ? '主屏幕 · 已开通知' : '已装到主屏幕')
+    : pwaEnv.notificationPermission === 'granted'
+      ? '已开浏览器通知'
+      : '未添加到主屏幕'
 
   return {
     selectedSection,
@@ -63,6 +77,8 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
     startupView,
     setStartupView,
     isDesktop: shell.id === 'desktop',
+    pwaStatusLabel,
+    runningTaskCount,
     updateStatus,
     updateChecking,
     releaseAvailable: Boolean(updateStatus.releaseUrl),
@@ -78,6 +94,8 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
     checkForUpdates,
     openReleasePage,
     openModelServices,
+    openDeviceApprove,
+    openPwaGuide: requestOpenPwaGuide,
     openServiceManagement: requestOpenServiceManagement,
   }
 }

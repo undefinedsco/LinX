@@ -5,11 +5,13 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Toaster } from './Toaster'
 import { installBrowserNodeGlobals } from './lib/browser-node-globals'
 import { installWebCryptoCompat } from './lib/webcrypto-compat'
+import { registerLinxServiceWorker } from './lib/pwa/pwa-runtime'
 import './index.css'
 
 const AppRuntime = lazy(() => import('./AppRuntime'))
 
 installBrowserNodeGlobals()
+registerLinxServiceWorker()
 
 void installWebCryptoCompat().finally(() => {
   createRoot(document.getElementById('root')!).render(

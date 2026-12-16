@@ -1,0 +1,104 @@
+import {
+  Bot,
+  Compass,
+  LogOut,
+  MoreHorizontal,
+  QrCode,
+  Settings,
+  Smartphone,
+  Star,
+  UserRound,
+  Users,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import type { MicroAppId } from './micro-app-registry'
+
+export interface CompactMoreMenuProps {
+  onNavigate: (id: MicroAppId) => void
+  onOpenDeviceApprove: () => void
+  onOpenPwaGuide: () => void
+  onOpenAgentMethod: () => void
+  onOpenSettings: () => void
+  onSignOut: () => void
+}
+
+/**
+ * Narrow-viewport utility menu (⋯): holds secondary and demoted entries so the
+ * mobile bottom bar stays strictly focused on 对话 / 文件 / 收件箱.
+ */
+export function CompactMoreMenu({
+  onNavigate,
+  onOpenDeviceApprove,
+  onOpenPwaGuide,
+  onOpenAgentMethod,
+  onOpenSettings,
+  onSignOut,
+}: CompactMoreMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-9 w-9 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          aria-label="更多功能与设备"
+          title="更多"
+        >
+          <MoreHorizontal className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-52" align="end" sideOffset={8}>
+        <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+          设备与移动端
+        </DropdownMenuLabel>
+        <DropdownMenuItem onSelect={onOpenDeviceApprove} className="cursor-pointer">
+          <QrCode className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>无头设备扫码批准</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onOpenPwaGuide} className="cursor-pointer">
+          <Smartphone className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>添加到主屏幕与通知</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onOpenAgentMethod} className="cursor-pointer">
+          <Compass className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>POA 做事的方法</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">
+          <Users className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>联系人</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onNavigate('favorites')} className="cursor-pointer">
+          <Star className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>收藏</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onNavigate('model-services')} className="cursor-pointer">
+          <Bot className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>模型连接</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => onNavigate('profile')} className="cursor-pointer">
+          <UserRound className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>个人资料</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onOpenSettings} className="cursor-pointer">
+          <Settings className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>设置</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onSignOut} className="cursor-pointer">
+          <LogOut className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>退出登录</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}

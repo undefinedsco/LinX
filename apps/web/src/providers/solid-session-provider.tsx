@@ -17,6 +17,27 @@ interface SolidSessionProviderProps {
   onSessionRestore?: (url: string) => void
 }
 
+/**
+ * Resolves the URL passed to Inrupt's `handleIncomingRedirect`.
+ * Only `/device?code=XXXX-YYYY` (without an OIDC `state` param) carries a
+ * non-OIDC `code` query param that must not be consumed or stripped.
+ * All OIDC callbacks — including silent session restores returning
+ * `?code=...&state=...` to `/chat` or `/` — receive the full href.
+ */
+export function resolveIncomingRedirectHandling(loc: {
+  origin: string
+  pathname: string
+  search: string
+  href: string
+}): { isDevicePairingUrl: boolean; redirectHandleUrl: string } {
+  const isDevicePairingUrl = loc.pathname === '/device'
+    && !new URLSearchParams(loc.search).has('state')
+  return {
+    isDevicePairingUrl,
+    redirectHandleUrl: isDevicePairingUrl ? `${loc.origin}${loc.pathname}` : loc.href,
+  }
+}
+
 export function SolidSessionProvider({
   children,
   sessionId,
@@ -42,9 +63,15 @@ export function SolidSessionProvider({
     const handleSessionRestore = (url: string) => onSessionRestore?.(url)
     session.events.on(EVENTS.SESSION_RESTORED, handleSessionRestore)
 
+    const { isDevicePairingUrl, redirectHandleUrl } = typeof window === 'undefined'
+      ? { isDevicePairingUrl: false, redirectHandleUrl: '' }
+      : resolveIncomingRedirectHandling(window.location)
+    const preservedPathname = typeof window !== 'undefined' ? window.location.pathname : ''
+    const preservedHref = typeof window !== 'undefined' ? window.location.href : ''
+
     void waitForSessionRestore(
       session.handleIncomingRedirect({
-        url: window.location.href,
+        url: redirectHandleUrl,
         restorePreviousSession: restoreSession,
       }),
     )
@@ -52,6 +79,14 @@ export function SolidSessionProvider({
         onError?.(error instanceof Error ? error : new Error(String(error)))
       })
       .finally(() => {
+        if (
+          isDevicePairingUrl
+          && typeof window !== 'undefined'
+          && window.location.pathname === preservedPathname
+          && window.location.href !== preservedHref
+        ) {
+          window.history.replaceState(window.history.state, '', preservedHref)
+        }
         if (active) {
           setSessionRequestInProgress(false)
         }

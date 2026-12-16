@@ -34,6 +34,7 @@ export interface SettingsContentViewProps {
   spaceContent?: ReactNode
   /** Narrow windows show one level at a time: the section list, then one section. */
   compact: boolean
+  compactNavigation?: ReactNode
   showSectionList: boolean
   navigationHints: Partial<Record<SettingsSectionId, string>>
   onSelectSection: (section: SettingsSectionId) => void
@@ -45,6 +46,10 @@ export interface SettingsContentViewProps {
   checkForUpdates: () => Promise<void>
   openReleasePage: () => Promise<void>
   openModelServices: () => void
+  openDeviceApprove?: () => void
+  openPwaGuide?: () => void
+  pwaStatusLabel?: string
+  runningTaskCount?: number
   openServiceManagement: () => void
 }
 
@@ -52,6 +57,10 @@ export function SettingsContentView(props: SettingsContentViewProps) {
   if (props.compact && props.showSectionList) {
     return (
       <div className="flex h-full flex-col bg-layout-list-item">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-layout-list-header px-4">
+          <h2 className="text-sm font-semibold text-foreground">设置</h2>
+          {props.compactNavigation}
+        </header>
         <SettingsNavigation
           items={SETTINGS_SECTIONS}
           selectedId={props.selectedSection}
@@ -97,7 +106,9 @@ export function SettingsContentView(props: SettingsContentViewProps) {
           <span className="flex-1 truncate text-center text-sm font-medium">
             {settingsSectionTitle(props.selectedSection)}
           </span>
-          <span className="w-16" aria-hidden="true" />
+          <div className="flex min-w-10 shrink-0 justify-end">
+            {props.compactNavigation}
+          </div>
         </div>
       ) : null}
       <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
@@ -124,9 +135,9 @@ export function SettingsGroup({ title, note, children }: { title?: string; note?
 
 export function SettingsRow({ label, children }: { label: string; children?: ReactNode }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2">
-      <span className="text-sm text-foreground">{label}</span>
-      <span className="flex items-center gap-2 text-sm text-muted-foreground">{children}</span>
+    <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2">
+      <span className="shrink-0 text-sm text-foreground">{label}</span>
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-right text-sm text-muted-foreground">{children}</span>
     </div>
   )
 }
@@ -144,7 +155,19 @@ const NOTIFICATION_ROWS: Array<{ key: NotificationPrefKey; label: string }> = [
   { key: 'showContent', label: '通知里显示内容' },
 ]
 
-function GeneralSection({ themePreference, selectTheme, notificationPrefs, setNotificationPref, autoLaunch, startupView, setStartupView }: SettingsContentViewProps) {
+function GeneralSection({
+  compact,
+  themePreference,
+  selectTheme,
+  notificationPrefs,
+  setNotificationPref,
+  autoLaunch,
+  startupView,
+  setStartupView,
+  isDesktop,
+  pwaStatusLabel,
+  openPwaGuide,
+}: SettingsContentViewProps) {
   return (
     <>
       <SettingsGroup title="外观" note="桌面版和网页版用同一个外观设置。">
@@ -205,6 +228,14 @@ function GeneralSection({ themePreference, selectTheme, notificationPrefs, setNo
             />
           </SettingsRow>
         ))}
+        {(compact || !isDesktop) && openPwaGuide ? (
+          <SettingsRow label="主屏幕与锁屏通知">
+            <span className="text-xs text-muted-foreground">{pwaStatusLabel ?? '网页模式'}</span>
+            <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openPwaGuide}>
+              配置
+            </Button>
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup title="发送">
@@ -226,22 +257,52 @@ function ModelsSection({ openModelServices }: SettingsContentViewProps) {
 }
 
 function RuntimeSection({
+  compact,
   isDesktop,
   shell,
+  runningTaskCount = 0,
+  pwaStatusLabel,
+  openDeviceApprove,
+  openPwaGuide,
   openServiceManagement,
   runtimeAdvancedOpen,
   setRuntimeAdvancedOpen,
 }: SettingsContentViewProps) {
   return (
     <>
-      <SettingsGroup note={isDesktop ? '停止后，存在这台电脑上的聊天和文件暂时打不开。云端空间不受影响。' : '本机服务只在桌面版里管理。'}>
-        <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <span className="text-sm">{isDesktop ? '查看、重启或停止本机服务' : '当前是网页版'}</span>
-          {isDesktop ? (
+      {isDesktop ? (
+        <SettingsGroup note="停止后，存在这台电脑上的聊天和文件暂时打不开。云端空间不受影响。">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="text-sm">查看、重启或停止本机服务</span>
             <Button variant="outline" size="sm" onClick={openServiceManagement}>管理本机服务</Button>
+          </div>
+        </SettingsGroup>
+      ) : null}
+      {compact || !isDesktop ? (
+        <SettingsGroup
+          title="后台运行与设备"
+          note="手机与浏览器通过 Pod 实时同步后台任务与审批；无头工作站可用扫码配对接入。"
+        >
+          <SettingsRow label="后台任务">
+            <span>{runningTaskCount > 0 ? `${runningTaskCount} 个进行中` : '当前空闲'}</span>
+          </SettingsRow>
+          {openDeviceApprove ? (
+            <SettingsRow label="无头设备配对">
+              <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openDeviceApprove}>
+                扫码批准
+              </Button>
+            </SettingsRow>
           ) : null}
-        </div>
-      </SettingsGroup>
+          {openPwaGuide ? (
+            <SettingsRow label="主屏幕与锁屏通知">
+              <span className="text-xs text-muted-foreground">{pwaStatusLabel ?? '网页模式'}</span>
+              <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openPwaGuide}>
+                查看引导
+              </Button>
+            </SettingsRow>
+          ) : null}
+        </SettingsGroup>
+      ) : null}
       <AdvancedDisclosure open={runtimeAdvancedOpen} onOpenChange={setRuntimeAdvancedOpen} label="高级">
         <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3">
           <ShellStatusBadge />

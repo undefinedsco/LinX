@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { agentResource } from '@undefineds.co/models'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { ArrowLeft, PanelRightClose, PanelRightOpen } from 'lucide-react'
@@ -23,17 +24,22 @@ import { SelfAvatar } from '@/modules/profile/SelfAvatar'
 import { useSpaceStatus } from '@/modules/profile/useSpaceStatus'
 import { useSettingsStore, type SettingsSectionId } from '@/modules/settings/store'
 import { InboxRailButton } from '@/modules/inbox/components/InboxRailButton'
+import { useInboxSummary } from '@/modules/inbox/collections'
 import { ServiceManagementDialog } from '@/modules/settings/features/service/ServiceManagementDialog'
 import { AgentMethodDialogHost } from '@/modules/my-ai/features/AgentMethodDialog'
+import { useOpenAgentMethod } from '@/modules/my-ai/app/open-method'
 import { requestSignOut, requestSwitchAccount } from '@/modules/login/login-utils'
 import { useSession } from '@/providers/solid-session-provider'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useAppUpdateStatus } from './use-app-update-status'
 import { useThemeMode } from './use-theme-mode'
-import { OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/settings/app/events'
+import { OPEN_PWA_GUIDE_EVENT, OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/settings/app/events'
 import { SettingsMenu } from './SettingsMenu'
 import { SignOutDialog } from './SignOutDialog'
 import { CompactTabBar } from './CompactTabBar'
+import { CompactMoreMenu } from './CompactMoreMenu'
+import { MobileTaskStatusStrip } from './MobileTaskStatusStrip'
+import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
 
@@ -54,6 +60,40 @@ const primaryNavIds: MicroAppId[] = ['chat', 'contacts', 'files', 'favorites']
 
 function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
+}
+
+function CompactMobileTaskStrip({
+  onOpenInbox,
+  onOpenTasks,
+}: {
+  onOpenInbox: () => void
+  onOpenTasks: () => void
+}) {
+  const inboxSummary = useInboxSummary()
+  return (
+    <MobileTaskStatusStrip
+      pendingInboxCount={inboxSummary.pending}
+      onOpenInbox={onOpenInbox}
+      onOpenTasks={onOpenTasks}
+    />
+  )
+}
+
+function CompactTabBarWithInbox({
+  activeId,
+  onNavigate,
+}: {
+  activeId: MicroAppId
+  onNavigate: (id: MicroAppId) => void
+}) {
+  const inboxSummary = useInboxSummary()
+  return (
+    <CompactTabBar
+      activeId={activeId}
+      onNavigate={onNavigate}
+      inboxPendingCount={inboxSummary.pending}
+    />
+  )
 }
 
 /**
@@ -99,6 +139,7 @@ function MicroAppContentRenderer({
   isNarrowList,
   isWideViewport,
   compactHeadActions,
+  compactTopBanner,
 }: {
   microAppId: MicroAppId
   theme: ThemeMode
@@ -106,6 +147,7 @@ function MicroAppContentRenderer({
   isNarrowList: boolean
   isWideViewport: boolean
   compactHeadActions?: ReactNode
+  compactTopBanner?: ReactNode
 }) {
   const activeMicroApp = microAppRegistry[microAppId]
   const ListPane = activeMicroApp.ListPane
@@ -240,9 +282,14 @@ function MicroAppContentRenderer({
                   </div>
                 </div>
               )}
+              {isCompactViewport ? compactTopBanner : null}
               <div className="flex-1 min-h-0 min-w-0 flex flex-col">
                 <Suspense fallback={<PaneFallback />}>
-                  <ContentPane theme={theme} compact={isCompactViewport} />
+                  <ContentPane
+                    theme={theme}
+                    compact={isCompactViewport}
+                    compactNavigation={isCompactViewport ? compactHeadActions : undefined}
+                  />
                 </Suspense>
               </div>
             </div>
@@ -315,6 +362,8 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const [isServiceMgmtOpen, setIsServiceMgmtOpen] = useState(false)
+  const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false)
+  const openAgentMethod = useOpenAgentMethod()
   const appUpdate = useAppUpdateStatus()
   const isWorkspaceReady = session.info.isLoggedIn && !sessionRequestInProgress
 
@@ -353,15 +402,20 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     const handleOpenServiceManagement = () => {
       setIsServiceMgmtOpen(true)
     }
+    const handleOpenPwaGuide = () => {
+      setIsPwaGuideOpen(true)
+    }
 
     window.addEventListener(OPEN_SERVICE_MANAGEMENT_EVENT, handleOpenServiceManagement)
+    window.addEventListener(OPEN_PWA_GUIDE_EVENT, handleOpenPwaGuide)
     return () => {
       window.removeEventListener(OPEN_SERVICE_MANAGEMENT_EVENT, handleOpenServiceManagement)
+      window.removeEventListener(OPEN_PWA_GUIDE_EVENT, handleOpenPwaGuide)
     }
   }, [])
 
   if (!isWorkspaceReady) {
-    return <div className="h-screen w-screen bg-background" />
+    return <div className="h-app-viewport w-screen bg-background" />
   }
 
   const closeCardThen = (action: () => void) => () => {
@@ -369,8 +423,26 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     action()
   }
 
+  const compactMoreMenu = (
+    <CompactMoreMenu
+      onNavigate={handleNavigate}
+      onOpenDeviceApprove={() => {
+        void navigate({ to: '/device' as never })
+      }}
+      onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
+      onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
+      onOpenSettings={() => openSettings('general')}
+      onSignOut={handleSignOut}
+    />
+  )
+
   return (
-    <div className="h-screen w-screen bg-background text-foreground overflow-hidden" data-micro-app-id={microAppId}>
+    <div
+      className={isCompactViewport
+        ? 'h-app-viewport w-screen overflow-hidden bg-background pt-[env(safe-area-inset-top)] text-foreground'
+        : 'h-app-viewport w-screen overflow-hidden bg-background text-foreground'}
+      data-micro-app-id={microAppId}
+    >
       <div className={isCompactViewport ? 'flex h-full w-full flex-col' : 'flex h-full w-full'}>
         {/* Leftmost Fixed Application Navigation Sidebar */}
         {!isCompactViewport ? (
@@ -462,23 +534,30 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isCompactViewport={isCompactViewport}
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
-            compactHeadActions={(
-              <InboxRailButton
-                active={microAppId === 'inbox'}
-                onOpen={() => handleNavigate('inbox')}
-                className={railNavButtonClassName(microAppId === 'inbox')}
+            compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
+            compactTopBanner={isCompactViewport && microAppId === 'chat' ? (
+              <CompactMobileTaskStrip
+                onOpenInbox={() => handleNavigate('inbox')}
+                onOpenTasks={() => openSettings('runtime')}
               />
-            )}
+            ) : null}
           />
         </div>
         {isCompactViewport ? (
-          <CompactTabBar activeId={microAppId} onNavigate={handleNavigate} />
+          <CompactTabBarWithInbox
+            activeId={microAppId}
+            onNavigate={handleNavigate}
+          />
         ) : null}
       </div>
 
       <ServiceManagementDialog
         open={isServiceMgmtOpen}
         onOpenChange={setIsServiceMgmtOpen}
+      />
+      <PwaGuideDialog
+        open={isPwaGuideOpen}
+        onOpenChange={setIsPwaGuideOpen}
       />
       <SignOutDialog
         open={isSignOutOpen}
