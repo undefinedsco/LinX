@@ -10,6 +10,7 @@ import {
 } from './modules/layout/micro-app-registry'
 import { rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
 import { SolidLoginOverlay } from './modules/login'
+import { AppUpdateBanner } from './components/AppUpdateBanner'
 import { formatLoginErrorForUser } from './modules/login/error-messages'
 import {
   resolveAndConsumePostLoginTarget,
@@ -53,6 +54,7 @@ const RootComponent = () => {
     <div className="min-h-app-viewport bg-background text-foreground">
       <Outlet />
       <SolidLoginOverlay />
+      <AppUpdateBanner />
     </div>
   )
 }
