@@ -44,6 +44,10 @@ export function hasNewDeployedVersion(
   return buildVersionKey(baseline) !== buildVersionKey(latest)
 }
 
+function normalizeVersion(version: string): string {
+  return version.trim().replace(/^[vV]/, '')
+}
+
 export function isAuthCallbackPath(pathname?: string): boolean {
   const path = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '')
   return path.startsWith('/auth/callback')
@@ -87,6 +91,8 @@ export interface UseVersionUpdateCheckOptions {
   intervalMs?: number
   fetchVersion?: () => Promise<DeployedVersionInfo | null>
   reloadPage?: () => void
+  /** The page's own build version; defaults to the build-time app version. */
+  currentVersion?: string
 }
 
 export interface VersionUpdateCheckState {
@@ -119,12 +125,21 @@ function defaultReloadPage(): void {
  * (plus when returning from background after >= 5 minutes) so Android, iOS,
  * HarmonyOS, and PWA clients detect newly deployed Web releases cleanly
  * without force-reloading over active user input.
+ *
+ * When the page's own build version is known, every check (including the first
+ * one) compares the deployed `version` against it. When the page version is
+ * unknown, the first successfully fetched release becomes the baseline and
+ * subsequent checks compare against that baseline.
  */
 export function useVersionUpdateCheck(
   options: UseVersionUpdateCheckOptions = {},
 ): VersionUpdateCheckState {
   const enabled = options.enabled ?? shouldRunVersionPolling()
   const intervalMs = options.intervalMs ?? VERSION_POLL_INTERVAL_MS
+  const currentVersion = options.currentVersion ??
+    (typeof __LINX_APP_VERSION__ === 'string' ? __LINX_APP_VERSION__ : '')
+  const currentVersionRef = useRef(currentVersion)
+  currentVersionRef.current = currentVersion
   const fetchVersionRef = useRef(options.fetchVersion)
   fetchVersionRef.current = options.fetchVersion
   const reloadPageRef = useRef(options.reloadPage)
@@ -155,6 +170,33 @@ export function useVersionUpdateCheck(
       const latest = await fetcher()
       if (!latest) return
 
+      const pageVersion = normalizeVersion(currentVersionRef.current)
+      if (pageVersion) {
+        if (normalizeVersion(latest.version) !== pageVersion) {
+          const key = buildVersionKey(latest)
+          if (dismissedKeyRef.current !== key) {
+            setAvailableVersion(latest)
+          }
+          return
+        }
+
+        // Same version as the page build: preserve the existing sourceSha
+        // behavior by comparing against the first same-version release observed.
+        if (!baselineRef.current || normalizeVersion(baselineRef.current.version) !== pageVersion) {
+          baselineRef.current = latest
+          return
+        }
+
+        if (hasNewDeployedVersion(baselineRef.current, latest)) {
+          const key = buildVersionKey(latest)
+          if (dismissedKeyRef.current !== key) {
+            setAvailableVersion(latest)
+          }
+        }
+        return
+      }
+
+      // Unknown page version: the first successfully fetched release is the baseline.
       if (!baselineRef.current) {
         baselineRef.current = latest
         return
@@ -176,7 +218,7 @@ export function useVersionUpdateCheck(
       return undefined
     }
 
-    // Establish initial baseline immediately on mount.
+    // Run the initial version check immediately on mount.
     void checkForUpdate(true)
 
     const timerId = window.setInterval(() => {
