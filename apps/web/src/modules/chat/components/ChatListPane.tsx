@@ -25,7 +25,6 @@ import { cn } from '@/lib/utils'
 import { useChatStore } from '../store'
 import { chatOps, useChatInit, useChatMutations } from '../collections'
 import { deleteChatCopy } from '../domain/chat-list-model'
-import { pickSendThread } from '../domain/chat-threads'
 import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
@@ -44,22 +43,7 @@ export function ChatListPane(_props: ChatListPaneProps) {
   const searchRequest = useChatStore((state) => state.searchRequest)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
   const selectChat = useChatStore((state) => state.selectChat)
-  const rememberChatThread = useChatStore((state) => state.rememberChatThread)
   const openAddDialog = useChatStore((state) => state.openAddDialog)
-
-  const openChat = useCallback((chatId: string) => {
-    const cachedThreads = chatOps.getThreads(chatId)
-    const normalized = cachedThreads
-      .map((thread) => ({ ...thread, _id: thread?.id }))
-      .filter((thread): thread is typeof thread & { _id: string } => typeof thread._id === 'string' && thread._id.length > 0)
-    const preferredThreadId = normalized.length > 0
-      ? (pickSendThread(normalized)?._id ?? normalized[0]._id)
-      : null
-    if (preferredThreadId) {
-      rememberChatThread?.(chatId, preferredThreadId)
-    }
-    selectChat(chatId)
-  }, [rememberChatThread, selectChat])
   const [filter, setFilter] = useState<ListFilter>('all')
   const [debouncedSearch, setDebouncedSearch] = useState(search)
   const [isContactPickerOpen, setIsContactPickerOpen] = useState(false)
@@ -261,7 +245,7 @@ export function ChatListPane(_props: ChatListPaneProps) {
                     tabIndex={tabbable ? 0 : -1}
                     itemRef={(node) => { optionRefs.current[index] = node }}
                     onRovingKeyDown={(event) => onItemKeyDown(index, event)}
-                    onOpen={() => openChat(entry.id)}
+                    onOpen={() => selectChat(entry.id)}
                     onToggleStar={() => { void updateFlag(entry.id, { starred: !entry.starred }) }}
                     onMarkUnread={() => { void updateFlag(entry.id, { unreadCount: 1 }) }}
                     onToggleMute={() => { void updateFlag(entry.id, { muted: !entry.muted }) }}
