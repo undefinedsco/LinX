@@ -118,8 +118,10 @@ function isCompactViewport() {
 }
 
 export const useChatStore = create<ChatStore>((set) => ({
-  selectedChatId: storedSelection.selectedChatId,
-  selectedThreadId: storedSelection.selectedThreadId,
+  // Compact mobile follows WeChat-style two-level navigation: open on the chat list
+  // (with the bottom 3-tab bar) rather than restoring straight into a conversation.
+  selectedChatId: isCompactViewport() ? null : storedSelection.selectedChatId,
+  selectedThreadId: isCompactViewport() ? null : storedSelection.selectedThreadId,
   lastThreadByChat: storedSelection.lastThreadByChat,
   messageAnchorId: null,
   activeBranchByParent: {},
