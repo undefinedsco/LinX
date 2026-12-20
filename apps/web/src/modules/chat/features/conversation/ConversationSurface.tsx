@@ -49,6 +49,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   // thread this surface started with; the agent then moves its own send target.
   const [anchorThreadId] = useState(props.selectedThreadId)
   const { chatRows, prepareSendThread } = useSendThreadRollover(props.selectedChatId, props.onSendThreadChanged)
+  const refreshFromPodRef = useRef<(() => Promise<void>) | null>(null)
   const runtime = useLocalChatRuntime({
     session: props.session,
     selectedThreadId: anchorThreadId,
@@ -57,6 +58,9 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     persistedActiveBranchByParent: props.persistedActiveBranchByParent,
     sendDisabled: props.sendDisabled,
     onRequestError: useCallback((message: string) => toast({ variant: 'destructive', description: message }), [toast]),
+    onMatrixAuthorized: useCallback(async () => {
+      await refreshFromPodRef.current?.().catch(() => undefined)
+    }, []),
   })
   const { localFetch } = runtime
   const sessionFetch = props.session.fetch
@@ -132,6 +136,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       throw error
     }
   }, [agent, toRepository])
+  refreshFromPodRef.current = refreshFromPod
 
   // Shared poll announces owner changes; import through the same repository
   // path the initial history uses (no remount, no second poll owner).
