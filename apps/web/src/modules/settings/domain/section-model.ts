@@ -3,7 +3,7 @@ export type SettingsSectionId = 'space' | 'general' | 'models' | 'runtime' | 'ne
 export type SettingsSectionIcon = 'space' | 'palette' | 'models' | 'runtime' | 'network' | 'updates' | 'about'
 
 /** S7: 空间与服务 / 通用 / 模型连接, then 这台电脑, then 关于. */
-export type SettingsSectionGroup = 'main' | 'device' | 'about'
+export type SettingsSectionGroup = 'main' | 'device' | 'device-mobile' | 'about'
 
 export interface SettingsSectionItem {
   id: SettingsSectionId
@@ -25,8 +25,37 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionItem[] = [
 
 export const SETTINGS_GROUP_LABELS: Partial<Record<SettingsSectionGroup, string>> = {
   device: '这台电脑',
+  'device-mobile': '设备与运行',
 }
 
-export function settingsSectionTitle(id: SettingsSectionId): string {
-  return SETTINGS_SECTIONS.find((section) => section.id === id)?.title ?? '设置'
+function normalizeViewportFlag(isMobileOrCompact?: boolean | { isMobileOrCompact?: boolean }): boolean {
+  if (typeof isMobileOrCompact === 'boolean') return isMobileOrCompact
+  return Boolean(isMobileOrCompact?.isMobileOrCompact)
+}
+
+/**
+ * Returns the section list for the active viewport. Desktop keeps the
+ * canonical `SETTINGS_SECTIONS`; compact/mobile swaps the desktop-only labels
+ * (`本机服务` / `这台电脑`) for device-neutral wording.
+ */
+export function getSettingsSectionsForViewport(
+  isMobileOrCompact?: boolean | { isMobileOrCompact?: boolean },
+): readonly SettingsSectionItem[] {
+  if (!normalizeViewportFlag(isMobileOrCompact)) return SETTINGS_SECTIONS
+  return SETTINGS_SECTIONS.map((section) => {
+    if (section.id === 'runtime') {
+      return { ...section, title: '设备与后台', group: 'device-mobile' as const }
+    }
+    if (section.group === 'device') {
+      return { ...section, group: 'device-mobile' as const }
+    }
+    return section
+  })
+}
+
+export function settingsSectionTitle(
+  id: SettingsSectionId,
+  isMobileOrCompact?: boolean | { isMobileOrCompact?: boolean },
+): string {
+  return getSettingsSectionsForViewport(isMobileOrCompact).find((section) => section.id === id)?.title ?? '设置'
 }

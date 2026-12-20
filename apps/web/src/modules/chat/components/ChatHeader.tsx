@@ -47,7 +47,19 @@ import {
   readAgentAiRuntimeLocation,
   type AgentAiRuntimeLocation,
 } from '../agent-runtime-location'
-import { CompactChatSwitcher } from '../features/list/CompactChatSwitcher'
+
+const LINX_DEFAULT_MODEL_NAMES: Record<string, string> = {
+  'linx': 'LinX',
+  'linx-lite': 'LinX Lite',
+  'linx-pro': 'LinX Pro',
+}
+
+function formatConfiguredModelName(modelId: string, configuredName?: string): string {
+  const normalizedId = modelId.trim()
+  const trimmedName = configuredName?.trim()
+  if (trimmedName && trimmedName.toLowerCase() !== normalizedId.toLowerCase()) return trimmedName
+  return LINX_DEFAULT_MODEL_NAMES[normalizedId] ?? trimmedName ?? normalizedId
+}
 
 export function buildChatModelOptions(
   configuredProviders: Record<string, AIProvider>,
@@ -59,7 +71,7 @@ export function buildChatModelOptions(
       .filter((configuredModel) => configuredModel.enabled)
       .map((configuredModel) => ({
         id: `${configuredProvider.id}/${configuredModel.id}`,
-        name: configuredModel.name,
+        name: formatConfiguredModelName(configuredModel.id, configuredModel.name),
         providerId: configuredProvider.id,
         providerName: configuredProvider.name,
         capabilities: configuredModel.capabilities as ModelOption['capabilities'],
@@ -81,12 +93,41 @@ export function buildChatModelOptions(
     ...options,
     {
       id: activeId,
-      name: configuredModel?.name || normalizedModel,
+      name: formatConfiguredModelName(normalizedModel, configuredModel?.name),
       providerId: normalizedProvider,
       providerName: configuredProvider?.name || providerInfo?.displayName || normalizedProvider,
       capabilities: (configuredModel?.capabilities ?? []) as ModelOption['capabilities'],
     },
   ]
+}
+
+const COMPACT_VIEWPORT_QUERY = '(max-width: 699px)'
+const DESKTOP_VIEWPORT_QUERY = '(min-width: 700px)'
+
+function readIsCompactViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  if (window.matchMedia(DESKTOP_VIEWPORT_QUERY).matches) return false
+  return window.matchMedia(COMPACT_VIEWPORT_QUERY).matches
+}
+
+function useCompactViewport(): boolean {
+  const [isCompactViewport, setIsCompactViewport] = useState(readIsCompactViewport)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const compactQuery = window.matchMedia(COMPACT_VIEWPORT_QUERY)
+    const desktopQuery = window.matchMedia(DESKTOP_VIEWPORT_QUERY)
+    const update = () => setIsCompactViewport(readIsCompactViewport())
+    update()
+    compactQuery.addEventListener?.('change', update)
+    desktopQuery.addEventListener?.('change', update)
+    return () => {
+      compactQuery.removeEventListener?.('change', update)
+      desktopQuery.removeEventListener?.('change', update)
+    }
+  }, [])
+
+  return isCompactViewport
 }
 
 export function ChatHeader() {
@@ -97,6 +138,7 @@ export function ChatHeader() {
   const selectChat = useChatStore((state) => state.selectChat)
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false)
   const [isModelDialogOpen, setIsModelDialogOpen] = useState(false)
+  const isCompactViewport = useCompactViewport()
   const [agentNameDraft, setAgentNameDraft] = useState('')
   const [aiRuntimeLocationDraft, setAiRuntimeLocationDraft] = useState<AgentAiRuntimeLocation>('client')
   const openAgentMethod = useOpenAgentMethod()
@@ -362,7 +404,6 @@ export function ChatHeader() {
                   {displayName}
                 </span>
               </button>
-              <CompactChatSwitcher />
 
               {isGroup ? (
                 <span className="ml-1 shrink-0 text-xs text-muted-foreground">{memberCount} 人</span>
@@ -426,7 +467,9 @@ export function ChatHeader() {
           <DialogHeader>
             <DialogTitle>执行条件</DialogTitle>
             <DialogDescription>
-              用哪个模型、在哪里运行。换模型不会改变助手的名字、头像和聊天记录。
+              {isCompactViewport
+                ? '切换当前助手使用的模型，不会改变助手的名字、头像和聊天记录。'
+                : '用哪个模型、在哪里运行。换模型不会改变助手的名字、头像和聊天记录。'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -444,24 +487,26 @@ export function ChatHeader() {
               <p className="text-xs text-muted-foreground">来自：{draftProviderName}</p>
             ) : null}
             {configuredBuiltinDirectory.status === 'failed' ? (
-              <p className="text-xs text-destructive">内置模型暂时无法读取，仍可选择已连接的提供商模型。</p>
+              <p className="text-xs text-muted-foreground">当前默认使用内置模型，也可以切换已连接的模型提供商。</p>
             ) : null}
-            <div className="space-y-2">
-              <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>
-              <select
-                id="chat-header-ai-runtime-location"
-                aria-label="在哪里运行"
-                value={aiRuntimeLocationDraft}
-                onChange={(event) => setAiRuntimeLocationDraft(event.target.value === 'server' ? 'server' : 'client')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="client">这台设备（默认）</option>
-                <option value="server">你的空间服务</option>
-              </select>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {describeAgentWorkspaceAccess(aiRuntimeLocationDraft)}
-              </p>
-            </div>
+            {!isCompactViewport ? (
+              <div className="space-y-2">
+                <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>
+                <select
+                  id="chat-header-ai-runtime-location"
+                  aria-label="在哪里运行"
+                  value={aiRuntimeLocationDraft}
+                  onChange={(event) => setAiRuntimeLocationDraft(event.target.value === 'server' ? 'server' : 'client')}
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="client">这台设备（默认）</option>
+                  <option value="server">你的空间服务</option>
+                </select>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {describeAgentWorkspaceAccess(aiRuntimeLocationDraft)}
+                </p>
+              </div>
+            ) : null}
 
           </div>
           <DialogFooter>

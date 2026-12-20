@@ -108,7 +108,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
           <span className="font-medium text-foreground">聊天文件</span>
         </div>
       ) : null}
-      {isGrantsViewUri(selectedFileId) ? <FilesGrantsView /> : <FileDetailPane />}
+      {isGrantsViewUri(selectedFileId) ? <FilesGrantsView /> : <FileDetailPane compact={compact} />}
     </section>
   )
 
@@ -136,21 +136,26 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
             <span>列表</span>
           </Button>
         ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          onClick={openCompactTree}
-          aria-label="浏览文件夹"
-          title="浏览文件夹"
-        >
-          <FolderTree className="h-4 w-4" aria-hidden="true" />
-        </Button>
+        {!compactDetailActive ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            onClick={openCompactTree}
+            aria-label="浏览文件夹"
+            title="浏览文件夹"
+          >
+            <FolderTree className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        ) : null}
         <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
           {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
         </span>
-        {compactNavigation}
+        {compactDetailActive ? (
+          <div data-compact-file-actions="true" className="flex shrink-0 items-center gap-0.5" />
+        ) : null}
+        {!compactDetailActive ? compactNavigation : null}
       </div>
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1">
       <section

@@ -6,6 +6,7 @@ export type MobilePlatform = 'ios' | 'harmonyos' | 'android' | 'desktop'
 export interface PwaEnvironment {
   platform: MobilePlatform
   isStandalone: boolean
+  isNativeApp: boolean
   isMobile: boolean
   supportsServiceWorker: boolean
   supportsWebPush: boolean
@@ -32,9 +33,25 @@ export function detectMobilePlatform(userAgent?: string): MobilePlatform {
   return 'desktop'
 }
 
-export function isStandalonePwa(): boolean {
+/**
+ * Detects native app shells wrapping the web bundle: Capacitor apps, branded
+ * mobile WebViews (`LinX-Mobile` / `LinXHarmony`) and HarmonyOS NEXT ArkWeb
+ * thin shells that do not identify as a standalone browser.
+ */
+export function isNativeAppShell(): boolean {
   if (typeof window === 'undefined') return false
   if (isCapacitorNative()) return true
+  const ua = window.navigator?.userAgent ?? ''
+  if (/LinX-Mobile|LinXHarmony/i.test(ua)) return true
+  if (detectMobilePlatform(ua) === 'harmonyos' && !/HuaweiBrowser|Chrome|Safari/i.test(ua)) {
+    return true
+  }
+  return false
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false
+  if (isNativeAppShell()) return true
   const nav = window.navigator as Navigator & { standalone?: boolean }
   if (nav.standalone === true) return true
   if (typeof window.matchMedia === 'function') {
@@ -45,6 +62,7 @@ export function isStandalonePwa(): boolean {
 
 export function readPwaEnvironment(): PwaEnvironment {
   const platform = detectMobilePlatform()
+  const isNativeApp = isNativeAppShell()
   const standalone = isStandalonePwa()
   const supportsServiceWorker = typeof navigator !== 'undefined'
     && 'serviceWorker' in navigator
@@ -59,6 +77,7 @@ export function readPwaEnvironment(): PwaEnvironment {
   return {
     platform,
     isStandalone: standalone,
+    isNativeApp,
     isMobile: platform !== 'desktop',
     supportsServiceWorker,
     supportsWebPush,

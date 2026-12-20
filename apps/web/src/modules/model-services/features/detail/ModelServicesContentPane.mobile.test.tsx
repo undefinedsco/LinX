@@ -24,6 +24,7 @@ vi.mock('../../xpod/ModelServicesProvider', () => ({
   }),
 }))
 
+import { useShellStore } from '@/modules/layout/shell-store'
 import { ModelServicesContentPane } from './ModelServicesContentPane'
 
 describe('ModelServicesContentPane mobile navigation', () => {
@@ -31,6 +32,7 @@ describe('ModelServicesContentPane mobile navigation', () => {
     mockController.selectedSection = 'provider'
     mockController.selectedProvider = 'openai'
     mockController.selectedCredentialId = undefined
+    useShellStore.setState({ compactDetailActive: false })
   })
 
   it('renders only slots.main on desktop', () => {
@@ -40,7 +42,7 @@ describe('ModelServicesContentPane mobile navigation', () => {
   })
 
   it('shows provider list first on compact mobile and switches cleanly to detail and back', () => {
-    render(
+    const { unmount } = render(
       <ModelServicesContentPane
         theme="light"
         compact
@@ -49,18 +51,28 @@ describe('ModelServicesContentPane mobile navigation', () => {
     )
 
     expect(screen.getByTestId('model-services-mobile-list')).toBeInTheDocument()
+    expect(screen.getByText('模型连接')).toBeInTheDocument()
     expect(screen.getByText('提供商搜索')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'DeepSeek' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '更多' })).toBeInTheDocument()
+    expect(useShellStore.getState().compactDetailActive).toBe(false)
 
     // Tapping a provider enters detail view
     fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }))
     expect(screen.getByTestId('model-services-mobile-detail')).toBeInTheDocument()
     expect(screen.getByText('DeepSeek 配置')).toBeInTheDocument()
     expect(screen.getByText('API Key 设置表单')).toBeInTheDocument()
+    expect(useShellStore.getState().compactDetailActive).toBe(true)
 
     // Tapping back returns to provider list
     fireEvent.click(screen.getByRole('button', { name: '返回模型提供商列表' }))
     expect(screen.getByTestId('model-services-mobile-list')).toBeInTheDocument()
+    expect(useShellStore.getState().compactDetailActive).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }))
+    expect(useShellStore.getState().compactDetailActive).toBe(true)
+    unmount()
+    expect(useShellStore.getState().compactDetailActive).toBe(false)
   })
 })

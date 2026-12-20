@@ -43,6 +43,8 @@ import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
 import { useChatStore } from '@/modules/chat/store'
+import { useFilesStore } from '@/modules/files/app/store'
+import { useInboxStore } from '@/modules/inbox/app/store'
 
 interface PrimaryLayoutProps {
   microAppId: MicroAppId
@@ -363,7 +365,17 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
-  const isInCompactChatConversation = isCompactViewport && microAppId === 'chat' && Boolean(selectedChatId)
+  const selectedFileId = useFilesStore((state) => state.selectedFileId)
+  const selectedInboxItemId = useInboxStore((state) => state.selectedItemId)
+  const settingsCompactLevel = useSettingsStore((state) => state.compactLevel)
+  const compactDetailActive = useShellStore((state) => state.compactDetailActive)
+  const isInCompactSecondaryDetail = isCompactViewport && (
+    (microAppId === 'chat' && Boolean(selectedChatId)) ||
+    (microAppId === 'files' && Boolean(selectedFileId)) ||
+    (microAppId === 'inbox' && Boolean(selectedInboxItemId)) ||
+    (microAppId === 'settings' && settingsCompactLevel === 'section') ||
+    compactDetailActive
+  )
   const [isServiceMgmtOpen, setIsServiceMgmtOpen] = useState(false)
   const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false)
   const openAgentMethod = useOpenAgentMethod()
@@ -390,6 +402,12 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     if (id === microAppId && !isCompactViewport && microAppRegistry[id].ListPane) return
     if (isCompactViewport && id === 'chat') {
       useChatStore.getState().selectChat(null)
+    }
+    if (isCompactViewport && id === 'files') {
+      useFilesStore.getState().selectFile(null)
+    }
+    if (isCompactViewport && id === 'inbox') {
+      useInboxStore.getState().selectItem(null)
     }
     onNavigate?.(id, 'default')
     navigate({ to: '/$microAppId', params: { microAppId: id } })
@@ -549,7 +567,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             ) : null}
           />
         </div>
-        {isCompactViewport && !isInCompactChatConversation ? (
+        {isCompactViewport && !isInCompactSecondaryDetail ? (
           <CompactTabBarWithInbox
             activeId={microAppId}
             onNavigate={handleNavigate}

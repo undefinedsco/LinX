@@ -6,6 +6,7 @@ import { useAppUpdateStatus } from '@/modules/layout/use-app-update-status'
 import { useRunningTaskCount } from '@/modules/layout/use-running-task-count'
 import { useThemePreference, type ThemePreference } from '@/modules/layout/use-theme-mode'
 import { requestOpenPwaGuide, requestOpenServiceManagement } from '../../data/platform-actions'
+import { getSettingsSectionsForViewport } from '../../domain/section-model'
 import { useAutoLaunch, useStartupView } from '../../app/startup-prefs'
 import { useNotificationPrefs } from '../../app/notification-prefs'
 import { useSettingsStore } from '../../app/store'
@@ -55,15 +56,18 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
     setThemePreference(value)
   }, [setThemePreference])
 
-  const pwaStatusLabel = pwaEnv.isStandalone
-    ? (pwaEnv.notificationPermission === 'granted' ? '主屏幕 · 已开通知' : '已装到主屏幕')
-    : pwaEnv.notificationPermission === 'granted'
-      ? '已开浏览器通知'
-      : '未添加到主屏幕'
+  const pwaStatusLabel = pwaEnv.isNativeApp
+    ? (pwaEnv.notificationPermission === 'granted' ? '已开通知' : '未开启')
+    : pwaEnv.isStandalone
+      ? (pwaEnv.notificationPermission === 'granted' ? '主屏幕 · 已开通知' : '已装到主屏幕')
+      : pwaEnv.notificationPermission === 'granted'
+        ? '已开浏览器通知'
+        : '未添加到主屏幕'
 
   return {
     selectedSection,
     compact,
+    compactNavigationItems: getSettingsSectionsForViewport(compact || shell.id !== 'desktop'),
     showSectionList: compactLevel === 'list',
     navigationHints,
     onSelectSection: selectSection,
@@ -77,6 +81,7 @@ export function useSettingsContentPaneController({ compact = false }: { compact?
     startupView,
     setStartupView,
     isDesktop: shell.id === 'desktop',
+    isNativeApp: pwaEnv.isNativeApp,
     pwaStatusLabel,
     runningTaskCount,
     updateStatus,

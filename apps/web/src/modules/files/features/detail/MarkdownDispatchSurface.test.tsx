@@ -24,7 +24,7 @@ describe('MarkdownDispatchSurface', () => {
     expect(sections[1].excerpt).toContain('实现 100dvh 与右滑审批')
   })
 
-  it('dispatches a tapped section to POA with sourceUri and quote locator, then navigates to /chat', () => {
+  it('dispatches a tapped section to the assistant with sourceUri and quote locator, then navigates to /chat', () => {
     render(
       <MarkdownDispatchSurface
         fileUri="https://alice.example/docs/product-blueprint.md"
@@ -38,7 +38,8 @@ describe('MarkdownDispatchSurface', () => {
     fireEvent.click(screen.getByRole('button', { name: '1. 移动端 PWA' }))
     expect(screen.getByTestId('markdown-dispatch-bar')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '交给 POA 推进这段' }))
+    expect(screen.getByRole('button', { name: '问助手' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '交给助手推进这段' }))
 
     const pending = useAskLinx.getState().pending
     expect(pending).not.toBeNull()
