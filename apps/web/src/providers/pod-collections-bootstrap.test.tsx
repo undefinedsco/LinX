@@ -23,6 +23,7 @@ const invalidateQueriesMock = vi.fn()
 const toastMock = vi.fn()
 const selectChatMock = vi.fn()
 const selectThreadMock = vi.fn()
+const rememberChatThreadMock = vi.fn()
 let chatStoreState = {
   selectedChatId: null as string | null,
   selectedThreadId: null as string | null,
@@ -60,6 +61,7 @@ vi.mock('@/modules/chat/store', () => ({
       ...chatStoreState,
       selectChat: selectChatMock,
       selectThread: selectThreadMock,
+      rememberChatThread: rememberChatThreadMock,
     }),
   },
 }))
@@ -171,7 +173,8 @@ describe('PodCollectionsBootstrap', () => {
       const db = { id: 'db' }
       window.history.replaceState({}, '', '/chat')
       useSolidDatabaseMock.mockReturnValue({ db })
-      ensureLinxWelcomeMock.mockResolvedValue({ chatId: '__secretary__/index.ttl#this', created: false })
+      stageLinxDefaultSecretaryThreadMock.mockReturnValueOnce({ id: 'staged-thread-1' })
+      ensureLinxWelcomeMock.mockResolvedValue({ chatId: '__secretary__/index.ttl#this', threadId: 'real-thread-1', created: false })
 
       render(<PodCollectionsBootstrap><div>mobile chat list</div></PodCollectionsBootstrap>)
 
@@ -182,6 +185,7 @@ describe('PodCollectionsBootstrap', () => {
       expect(stageLinxDefaultSecretaryMock).toHaveBeenCalledWith(db)
       expect(selectChatMock).not.toHaveBeenCalled()
       expect(selectThreadMock).not.toHaveBeenCalled()
+      expect(rememberChatThreadMock).toHaveBeenCalledWith('__secretary__/index.ttl#this', 'staged-thread-1')
     } finally {
       Object.defineProperty(window, 'matchMedia', {
         writable: true,
