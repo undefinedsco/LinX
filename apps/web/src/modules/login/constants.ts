@@ -13,15 +13,15 @@ export const CLOUD_REGION_STORAGE_KEY = 'linx-cloud-region'
 export const CLOUD_REGION_OPTIONS: readonly CloudRegionOption[] = [
   {
     id: 'cn',
-    label: '中国区',
-    shortLabel: '中国 .cn',
+    label: '中国站',
+    shortLabel: '中国站',
     issuerUrl: 'https://id.undefineds.cn',
     hostLabel: 'id.undefineds.cn',
   },
   {
     id: 'co',
-    label: '国际区',
-    shortLabel: '国际 .co',
+    label: '国际站',
+    shortLabel: '国际站',
     issuerUrl: 'https://id.undefineds.co',
     hostLabel: 'id.undefineds.co',
   },

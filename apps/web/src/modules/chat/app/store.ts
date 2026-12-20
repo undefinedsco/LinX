@@ -95,6 +95,7 @@ interface ChatStore {
   setSearch: (val: string) => void
   selectChat: (id: string | null) => void
   selectThread: (id: string | null) => void
+  rememberChatThread: (chatId: string, threadId: string) => void
   setMessageAnchor: (id: string | null) => void
   clearMessageAnchor: () => void
   setActiveBranch: (parentId: string, messageId: string) => void
@@ -154,6 +155,16 @@ export const useChatStore = create<ChatStore>((set) => ({
       : state.lastThreadByChat
     writeStoredChatSelection({ selectedChatId: state.selectedChatId, selectedThreadId: id, lastThreadByChat })
     return { selectedThreadId: id, lastThreadByChat, messageAnchorId: null, activeBranchByParent: {} }
+  }),
+  rememberChatThread: (chatId, threadId) => set((state) => {
+    if (!chatId || !threadId || state.lastThreadByChat[chatId] === threadId) return state
+    const lastThreadByChat = { ...state.lastThreadByChat, [chatId]: threadId }
+    writeStoredChatSelection({
+      selectedChatId: state.selectedChatId,
+      selectedThreadId: state.selectedThreadId,
+      lastThreadByChat,
+    })
+    return { lastThreadByChat }
   }),
   setMessageAnchor: (messageAnchorId) => set({ messageAnchorId }),
   clearMessageAnchor: () => set({ messageAnchorId: null }),

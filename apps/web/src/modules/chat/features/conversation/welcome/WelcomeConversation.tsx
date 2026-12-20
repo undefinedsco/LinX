@@ -96,20 +96,33 @@ export interface InlineWelcome {
   onStarted: () => void
 }
 
+const welcomedPhaseByPod = new Map<string, 'first' | 'done'>()
+
 function useWelcomePhase() {
   const { session } = useSession()
   const { db } = useSolidDatabase()
-  const [phase, setPhase] = useState<'checking' | 'first' | 'done'>('checking')
   const podBase = db ? resolveCurrentPodBaseUrl(db) : null
+  const cachedPhase = podBase ? welcomedPhaseByPod.get(podBase) : undefined
+  const [phase, setPhase] = useState<'checking' | 'first' | 'done'>(cachedPhase ?? 'checking')
   useEffect(() => {
     if (!podBase || !session.fetch) return
+    const cached = welcomedPhaseByPod.get(podBase)
+    if (cached) {
+      setPhase(cached)
+      return
+    }
     let disposed = false
     hasBeenWelcomed(podBase, session.fetch)
-      .then((welcomed) => { if (!disposed) setPhase(welcomed ? 'done' : 'first') })
+      .then((welcomed) => {
+        const next: 'first' | 'done' = welcomed ? 'done' : 'first'
+        welcomedPhaseByPod.set(podBase, next)
+        if (!disposed) setPhase(next)
+      })
       .catch(() => { if (!disposed) setPhase('done') })
     return () => { disposed = true }
   }, [podBase, session.fetch])
   const finish = (leave = false) => {
+    if (podBase) welcomedPhaseByPod.set(podBase, 'done')
     if (leave) setPhase('done')
     if (podBase && session.fetch) void markWelcomed(podBase, session.fetch).catch(() => undefined)
   }
