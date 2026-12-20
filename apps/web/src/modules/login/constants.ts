@@ -14,14 +14,14 @@ export const CLOUD_REGION_OPTIONS: readonly CloudRegionOption[] = [
   {
     id: 'cn',
     label: '中国区',
-    shortLabel: '中国区 · .cn',
+    shortLabel: '中国 .cn',
     issuerUrl: 'https://id.undefineds.cn',
     hostLabel: 'id.undefineds.cn',
   },
   {
     id: 'co',
     label: '国际区',
-    shortLabel: '国际区 · .co',
+    shortLabel: '国际 .co',
     issuerUrl: 'https://id.undefineds.co',
     hostLabel: 'id.undefineds.co',
   },

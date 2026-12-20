@@ -386,8 +386,8 @@ function ProviderSelectionView({
                 aria-label="云端空间区域"
                 className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-muted/10 px-3 py-1.5 text-xs"
               >
-                <span className="text-muted-foreground">云端区域</span>
-                <div className="inline-flex rounded-md bg-muted/60 p-0.5">
+                <span className="shrink-0 whitespace-nowrap text-muted-foreground">区域</span>
+                <div className="inline-flex shrink-0 rounded-md bg-muted/60 p-0.5">
                   {CLOUD_REGION_OPTIONS.map((option) => {
                     const active = option.id === selectedCloudRegion
                     return (
@@ -399,7 +399,7 @@ function ProviderSelectionView({
                         disabled={localLoginStatus.active}
                         onClick={() => handleSelectCloudRegion(option.id)}
                         className={cn(
-                          'rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
+                          'whitespace-nowrap rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
                           active
                             ? 'bg-background text-foreground shadow-xs'
                             : 'text-muted-foreground hover:text-foreground',
