@@ -839,4 +839,26 @@ describe('LoginModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭错误提示' }))
     expect(props.onClearError).toHaveBeenCalledTimes(1)
   })
+
+  it('hides Local and Standalone desktop space options on mobile clients (HarmonyOS / iOS / Android)', () => {
+    const originalUserAgent = navigator.userAgent
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Phone; OpenHarmony 7.0) AppleWebKit/537.36 ArkWeb/4.1',
+    })
+    try {
+      const props = createProps()
+      render(<LoginModal {...props} />)
+
+      expect(screen.getByRole('button', { name: /云端空间/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '使用其他空间…' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /本机空间/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /独立空间/ })).toBeNull()
+    } finally {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: originalUserAgent,
+      })
+    }
+  })
 })
