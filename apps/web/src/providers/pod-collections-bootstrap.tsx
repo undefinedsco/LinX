@@ -37,12 +37,12 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
   const { db } = useSolidDatabase()
   const lastStartedRef = useRef<SolidDatabase | null>(null)
   // Xpod's streaming notification endpoint currently uses one long-lived
-  // connection per collection. Opening every product collection while the
-  // user is on Chat can exhaust the browser's per-origin connection pool and
-  // leave ordinary Pod writes queued indefinitely. Keep Chat's three live
-  // channels on the Chat route; the other modules still initialize normally
-  // and establish their channels when entered directly.
-  const isChatRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/chat')
+  // connection per collection. Opening every product collection during login
+  // callback, root redirect, or Chat can exhaust the browser's per-origin
+  // connection pool (HTTP/1.1 6-socket cap) and stall ordinary Pod reads/writes
+  // and connectivity probes. Keep only Chat's live channels on chat-default
+  // boot routes; other modules establish their channels when entered directly.
+  const isChatRoute = typeof window !== 'undefined' && isChatDefaultBootRoute(window.location.pathname)
 
   configureChatContactsPort({ agentCollection, contactCollection })
   configureContactsChatPort({
@@ -221,7 +221,25 @@ function startCollectionBinding(label: string, initialize: () => void | Promise<
   }
 }
 
+function isChatDefaultBootRoute(pathname: string): boolean {
+  return pathname === '/'
+    || pathname.startsWith('/chat')
+    || pathname.startsWith('/auth')
+}
+
+function isCompactViewport(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 699px)').matches
+}
+
 function selectInitialSecretary(chatId: string, threadId?: string): void {
+  // Compact mobile uses WeChat-style two-level navigation: stay on the chat list
+  // at boot instead of pushing directly into the POA conversation.
+  if (isCompactViewport()) {
+    return
+  }
+
   const state = useChatStore.getState()
   const shouldSelectChat = !state.selectedChatId || state.selectedChatId === chatId
 

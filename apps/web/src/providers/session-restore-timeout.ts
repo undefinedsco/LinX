@@ -1,4 +1,4 @@
-export const SESSION_RESTORE_TIMEOUT_MS = 15_000
+export const SESSION_RESTORE_TIMEOUT_MS = 25_000
 
 export class SessionRestoreTimeoutError extends Error {
   constructor(timeoutMs: number) {

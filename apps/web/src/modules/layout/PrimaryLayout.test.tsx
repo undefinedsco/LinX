@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render as renderRaw, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render as renderRaw, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 
@@ -402,6 +402,43 @@ describe('PrimaryLayout', () => {
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
       useFilesStore.setState({ metaSidebarOpen: false })
+    }
+  })
+
+  it('hides the bottom 3-tab bar inside a compact chat conversation and restores it on the chat list', async () => {
+    const { useChatStore } = await import('@/modules/chat/store')
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+      render(<PrimaryLayout microAppId="chat" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+
+      act(() => {
+        useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })
+      })
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+
+      act(() => {
+        useChatStore.setState({ selectedChatId: null })
+      })
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+      useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
     }
   })
 

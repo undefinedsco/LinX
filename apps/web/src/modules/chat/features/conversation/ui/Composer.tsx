@@ -78,7 +78,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const slash = useSlashMenu()
   return (
-    <ComposerPrimitive.Root className="bg-background px-3 pb-2.5 pt-1 sm:px-4 sm:pb-3">
+    <ComposerPrimitive.Root className="bg-background px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-1 [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] sm:px-4 sm:pb-3">
       <div className="mx-auto max-w-3xl">
         <div className="mb-2 flex flex-wrap gap-1.5 empty:hidden">
           {citation ? (
