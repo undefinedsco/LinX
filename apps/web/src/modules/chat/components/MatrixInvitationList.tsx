@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Users } from 'lucide-react'
+import { Users, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { MatrixNativeGrantPanel } from '@/lib/matrix/MatrixNativeGrantPanel'
 import { MatrixInterfaceAuthorizeUnavailableError } from '@/lib/matrix/pod-interface-access'
@@ -24,11 +24,23 @@ import { rememberSharedRoom } from '../data/shared-room-index'
  * can authorize here explicitly (or use the native Account page); there is no
  * automatic grant. Joining happens only on the explicit button.
  */
+const DISMISS_MATRIX_INVITE_BANNER_KEY = 'linx:dismiss-matrix-invite-banner:v1'
+
+function readDismissedMatrixBanner(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(DISMISS_MATRIX_INVITE_BANNER_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 export function MatrixInvitationList() {
   const matrixAccess = usePodInterfaceAccess()
   const { db } = useSolidDatabase()
   const [invitations, setInvitations] = useState<MatrixRoomInvitation[]>([])
   const [joined, setJoined] = useState<{ roomId: string; chatId: string } | null>(null)
+  const [bannerDismissed, setBannerDismissed] = useState<boolean>(readDismissedMatrixBanner)
   const selectChat = useChatStore((state) => state.selectChat)
   const chatQuery = useLiveQuery(chatCollection)
   const chatRows = (chatQuery.data ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>
@@ -129,16 +141,37 @@ export function MatrixInvitationList() {
     )
   }
   if (!authorized) {
+    if (bannerDismissed) return null
+    const dismissBanner = () => {
+      setBannerDismissed(true)
+      try {
+        window.localStorage.setItem(DISMISS_MATRIX_INVITE_BANNER_KEY, 'true')
+      } catch {
+        // Best-effort UI preference.
+      }
+    }
     return (
       <section aria-label="群聊邀请" className="shrink-0 border-b border-border bg-muted/30 px-3 py-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <p className="flex min-w-0 items-center gap-2 text-muted-foreground">
             <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            授权后可以查看别人邀请你加入的群聊
+            <span className="truncate">授权后可接收别人发来的群聊邀请</span>
           </p>
-          <Button size="sm" variant="outline" className="h-7 shrink-0 px-2" disabled={authorizing} onClick={() => { void authorize() }}>
-            {authorizing ? '正在授权…' : '授权群聊'}
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button size="sm" variant="outline" className="h-7 shrink-0 px-2" disabled={authorizing} onClick={() => { void authorize() }}>
+              {authorizing ? '正在授权…' : '授权群聊'}
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label="暂不显示群聊授权提示"
+              title="暂不显示"
+              onClick={dismissBanner}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         {nativeGrant ? (
           <div className="mt-2">

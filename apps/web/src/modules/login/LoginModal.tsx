@@ -324,8 +324,104 @@ function ProviderSelectionView({
     },
   ]
 
-  // Mobile clients (Android / iOS / HarmonyOS / mobile browsers) cannot host a local
-  // xpod server, so only remote spaces (Cloud + custom Pod URL) are shown.
+  // Mobile clients (Android / iOS / HarmonyOS / mobile browsers) follow Xpod's
+  // unified PodSignIn flow: compact site picker (中国站 / 国际站) + single
+  // primary CTA ("使用 Xpod 登录") + secondary custom Solid space trigger.
+  if (isRemoteOnlyClient && cloudProvider) {
+    const connectSelectedCloud = () => {
+      if (supportsCloudRegionSwitch) {
+        setRememberedCloudRegion(selectedCloudRegion)
+        onSelectSpace('cloud')
+        const normalizedDefaultUrl = cloudProvider.url.replace(/\/+$/, '').toLowerCase()
+        if (activeCloudRegion.issuerUrl === normalizedDefaultUrl) {
+          onConnect(cloudProvider.id)
+        } else {
+          onConnect(activeCloudRegion.issuerUrl)
+        }
+        return
+      }
+      onSelectSpace('cloud')
+      onConnect(cloudProvider.id)
+    }
+
+    return (
+      <div className="flex-1 flex flex-col h-full px-6 py-6" data-pod-sign-in-state="choose-service">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted p-0.5">
+            <img src={linxLogoUrl} alt="LinX" className="h-full w-full scale-[1.24] object-cover" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-semibold text-foreground">登录 LinX</h2>
+            <p className="text-xs leading-5 text-muted-foreground">
+              连接你的个人空间，聊天与文件跨设备同步。
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 flex-1 space-y-3">
+          {supportsCloudRegionSwitch ? (
+            <div
+              role="radiogroup"
+              aria-label="云端空间区域"
+              className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2.5 text-xs"
+            >
+              <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">服务站点</span>
+              <div className="inline-flex shrink-0 rounded-md bg-muted/70 p-0.5">
+                {CLOUD_REGION_OPTIONS.map((option) => {
+                  const active = option.id === selectedCloudRegion
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={localLoginStatus.active}
+                      onClick={() => handleSelectCloudRegion(option.id)}
+                      className={cn(
+                        'whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
+                        active
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {option.shortLabel}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={localLoginStatus.active}
+            onClick={connectSelectedCloud}
+            data-pod-sign-in-primary="true"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          >
+            {localLoginStatus.active ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+            使用 Xpod 登录
+          </button>
+
+          <button
+            type="button"
+            disabled={localLoginStatus.active}
+            onClick={() => setView('other')}
+            className="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          >
+            使用其他 Solid 空间
+          </button>
+        </div>
+
+        {error ? (
+          <div className="mt-3">
+            <ErrorBanner error={error} onClearError={onClearError} />
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
   const choices = isRemoteOnlyClient
     ? allChoices.filter((choice) => choice.id === 'cloud')
     : allChoices
