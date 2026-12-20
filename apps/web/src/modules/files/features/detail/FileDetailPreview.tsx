@@ -109,7 +109,7 @@ function EditableFilePreview({
       onKeyDown={handlePreviewKeyDown}
     >
       <section className="w-full max-w-xl">
-        <div className="flex items-start gap-3 border-b border-border/35 pb-4">
+        <div className="hidden sm:flex items-start gap-3 border-b border-border/35 pb-4">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground">
             <FileText className="h-4 w-4" aria-hidden="true" />
           </div>
@@ -140,6 +140,13 @@ function EditableFilePreview({
               <SquareArrowOutUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </div>
+        </div>
+        <div className="flex sm:hidden items-center justify-between gap-2 pb-2 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate">{editablePreview.facts.slice(0, 2).join(' · ')}</span>
+          <Button size="sm" className="h-7 shrink-0 text-xs" onClick={startInlineEdit}>
+            <Pencil className="mr-1 h-3 w-3" aria-hidden="true" />
+            编辑
+          </Button>
         </div>
         <div className="mt-4 space-y-3">
           {editablePreview.renderMarkdown ? (

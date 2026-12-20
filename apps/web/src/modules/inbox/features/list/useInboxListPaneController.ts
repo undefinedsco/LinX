@@ -26,7 +26,7 @@ function formatTimeLabel(value: string) {
   })
 }
 
-export function useInboxListPaneController() {
+export function useInboxListPaneController({ compact = false }: { compact?: boolean } = {}) {
   const filter = useInboxStore((state) => state.filter)
   const setFilter = useInboxStore((state) => state.setFilter)
   const selectedItemId = useInboxStore((state) => state.selectedItemId)
@@ -74,10 +74,17 @@ export function useInboxListPaneController() {
       return
     }
 
+    if (compact) {
+      if (selectedItemId && !items.some((item) => item.id === selectedItemId)) {
+        selectItem(null)
+      }
+      return
+    }
+
     if (!selectedItemId || !items.some((item) => item.id === selectedItemId)) {
       selectItem(items[0].id)
     }
-  }, [items, selectItem, selectedItemId])
+  }, [compact, items, selectItem, selectedItemId])
 
   const listItems = useMemo<InboxListItemView[]>(
     () => items.map((item) => ({

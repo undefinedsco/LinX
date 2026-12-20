@@ -51,7 +51,7 @@ export function extractMarkdownSections(markdown: string | null | undefined): Ma
 
 /**
  * Wraps any Pod Markdown preview with universal "highlight / pick section →
- * 交给 POA 推进这段 / 问 POA" dispatch, reusing the existing `@/lib/ask-linx`
+ * 交给助手推进这段 / 问助手" dispatch, reusing the existing `@/lib/ask-linx`
  * citation channel (`uri + locator.quote`) with zero extra RDF schema.
  */
 export function MarkdownDispatchSurface({
@@ -191,11 +191,11 @@ export function MarkdownDispatchSurface({
           <div className="flex shrink-0 items-center gap-1.5">
             <Button size="sm" className="h-8 flex-1 gap-1 px-2.5 text-xs sm:h-7 sm:flex-none" onClick={() => dispatchToPoa('advance')}>
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              交给 POA 推进这段
+              交给助手推进这段
             </Button>
             <Button size="sm" variant="outline" className="h-8 flex-1 gap-1 px-2.5 text-xs sm:h-7 sm:flex-none" onClick={() => dispatchToPoa('ask')}>
               <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              问 POA
+              问助手
             </Button>
             <Button
               size="icon"

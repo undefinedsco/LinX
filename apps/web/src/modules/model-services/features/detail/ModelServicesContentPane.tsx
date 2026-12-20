@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
+import { useShellStore } from '@/modules/layout/shell-store'
 import { useMountedModelServices } from '../../xpod/ModelServicesProvider'
 
 export function ModelServicesContentPane({ compact = false, compactNavigation }: MicroAppPaneProps) {
   const { slots, controller } = useMountedModelServices()
+  const setCompactDetailActive = useShellStore((state) => state.setCompactDetailActive)
   const [compactView, setCompactView] = useState<'list' | 'detail'>('list')
   const selectionKey = `${controller?.selectedSection ?? ''}:${controller?.selectedProvider ?? ''}:${controller?.selectedCredentialId ?? ''}`
   const lastSelectionKeyRef = useRef(selectionKey)
@@ -18,6 +20,14 @@ export function ModelServicesContentPane({ compact = false, compactNavigation }:
     }
   }, [compact, selectionKey])
 
+  useEffect(() => {
+    setCompactDetailActive(compact && compactView === 'detail')
+  }, [compact, compactView, setCompactDetailActive])
+
+  useEffect(() => () => {
+    setCompactDetailActive(false)
+  }, [setCompactDetailActive])
+
   if (!compact) {
     return <div className="h-full min-h-0 min-w-0 w-full max-w-full overflow-auto">{slots.main}</div>
   }
@@ -25,17 +35,9 @@ export function ModelServicesContentPane({ compact = false, compactNavigation }:
   if (compactView === 'list') {
     return (
       <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-layout-list-item" data-testid="model-services-mobile-list">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-layout-list-header px-3">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3">
+          <span className="shrink-0 text-sm font-semibold text-foreground">模型连接</span>
           <div className="min-w-0 flex-1 overflow-hidden">{slots.listHeader}</div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 shrink-0 px-2 text-xs text-primary"
-            onClick={() => setCompactView('detail')}
-          >
-            详情
-          </Button>
           {compactNavigation}
         </header>
         <div

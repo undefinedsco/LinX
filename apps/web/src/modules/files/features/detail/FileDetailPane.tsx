@@ -66,8 +66,9 @@ function ResourceLayoutTitle({ slot, name, subtitle, actions }: { slot: HTMLElem
 // Main Component
 // ============================================================================
 
-export function FileDetailPane() {
+export function FileDetailPane({ compact = false }: { compact?: boolean } = {}) {
   const [accessDialogOpen, setAccessDialogOpen] = useState(false)
+  const [compactActionsTarget, setCompactActionsTarget] = useState<HTMLElement | null>(null)
   const isXlViewport = useMediaQuery('(min-width: 1280px)')
   const {
     activeDetailTab,
@@ -113,6 +114,14 @@ export function FileDetailPane() {
     consumeRequestedSidecarAction,
     sidecarActionRequest,
   ])
+
+  useLayoutEffect(() => {
+    if (!compact) {
+      setCompactActionsTarget(null)
+      return
+    }
+    setCompactActionsTarget(document.querySelector<HTMLElement>('[data-compact-file-actions="true"]'))
+  }, [compact, selectedFileId])
 
   if (emptyState || !file || !selectedFileId || !sidecarOwnerTarget) {
     if (isLoading && !detailErrorState) {
@@ -230,11 +239,12 @@ export function FileDetailPane() {
           onOpenChange={setAccessDialogOpen}
         />
       ) : null}
-      {titleSlot ? createPortal(
+      {compact ? (
+        compactActionsTarget ? createPortal(detailActions, compactActionsTarget) : null
+      ) : titleSlot ? createPortal(
         <ResourceLayoutTitle slot={titleSlot} name={detailChrome?.title ?? file.name} subtitle={detailChrome?.subtitle} actions={detailActions} />,
         titleSlot,
-      ) : null}
-      {!titleSlot ? (
+      ) : (
         <div aria-label="文件详情 head" className="flex min-h-12 shrink-0 items-center gap-3 border-b border-border/50 px-4 py-1.5">
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-foreground">{detailChrome?.title ?? file.name}</p>
@@ -244,7 +254,7 @@ export function FileDetailPane() {
           </div>
           {detailActions}
         </div>
-      ) : null}
+      )}
 
       {showTabs ? (
         <div className="flex items-center gap-1 px-3 py-2 border-b border-border/50 shrink-0">

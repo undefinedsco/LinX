@@ -205,7 +205,7 @@ vi.mock('@undefineds.co/models', () => ({
     contact?.contactType === 'agent' || contact?.rdfType === 'https://vocab.undefineds.co/AgentContact',
 }))
 
-import { ChatHeader } from './ChatHeader'
+import { ChatHeader, buildChatModelOptions } from './ChatHeader'
 
 describe('ChatHeader', () => {
   beforeEach(() => {
@@ -340,7 +340,36 @@ describe('ChatHeader', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
     expect(mockSelectChat).toHaveBeenCalledWith(null)
-    expect(screen.getByRole('button', { name: '切换对话' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '切换对话' })).not.toBeInTheDocument()
+  })
+
+  it('does not render the redundant compact chat switcher beside the assistant title', () => {
+    render(<ChatHeader />)
+
+    expect(screen.queryByRole('button', { name: '切换对话' })).not.toBeInTheDocument()
+    expect(screen.queryByTitle('切换对话（POA / 人际与群聊）')).not.toBeInTheDocument()
+  })
+
+  it('formats builtin LinX model ids with human-friendly labels when no configured name exists', () => {
+    const options = buildChatModelOptions({}, 'undefineds', 'linx-lite')
+    expect(options).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'undefineds/linx-lite', name: 'LinX Lite' }),
+    ]))
+
+    expect(buildChatModelOptions(
+      {
+        undefineds: {
+          id: 'undefineds',
+          name: 'LinX',
+          enabled: false,
+          models: [{ id: 'linx-pro', enabled: false, capabilities: [] }],
+        } as any,
+      },
+      'undefineds',
+      'linx-pro',
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'undefineds/linx-pro', name: 'LinX Pro' }),
+    ]))
   })
 
   it('does not expose or execute the star action for AI Secretary', () => {
@@ -483,6 +512,32 @@ describe('ChatHeader', () => {
     expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({
       title: '当前聊天没有可编辑的模型',
     }))
+  })
+
+  it('hides the local runtime selector in 执行条件 on compact viewports', () => {
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      const { rerender } = render(<ChatHeader />)
+      requestConditions(rerender)
+      expect(screen.getByText('执行条件')).toBeInTheDocument()
+      expect(screen.queryByLabelText('在哪里运行')).not.toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+    }
   })
 
   it('changes where the assistant runs from 执行条件, next to the model', async () => {
