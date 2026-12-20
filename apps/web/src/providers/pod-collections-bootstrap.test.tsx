@@ -112,7 +112,7 @@ vi.mock('@/modules/symphony/collections', () => ({
 describe('PodCollectionsBootstrap', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    window.history.replaceState({}, '', '/')
+    window.history.replaceState({}, '', '/files')
     useSolidDatabaseMock.mockReturnValue({ db: null })
     initializeChatCollectionsMock.mockResolvedValue(undefined)
     ensureLinxWelcomeMock.mockResolvedValue(null)
@@ -128,22 +128,66 @@ describe('PodCollectionsBootstrap', () => {
     }
   })
 
-  it('keeps non-chat notification streams closed on the Chat route', async () => {
+  it('keeps non-chat notification streams closed on the Chat, root, and auth callback routes', async () => {
     const db = { id: 'db' }
-    window.history.replaceState({}, '', '/chat')
     useSolidDatabaseMock.mockReturnValue({ db })
 
-    render(<PodCollectionsBootstrap><div>chat app</div></PodCollectionsBootstrap>)
+    for (const pathname of ['/chat', '/', '/auth/callback']) {
+      vi.clearAllMocks()
+      window.history.replaceState({}, '', pathname)
 
-    await act(async () => {
-      await Promise.resolve()
+      const { unmount } = render(<PodCollectionsBootstrap><div>chat app</div></PodCollectionsBootstrap>)
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(subscribeToPodMock).toHaveBeenCalledTimes(1)
+      expect(subscribeFavoritesToPodMock).not.toHaveBeenCalled()
+      expect(subscribeFilesToPodMock).not.toHaveBeenCalled()
+      expect(subscribeInboxToPodMock).not.toHaveBeenCalled()
+      expect(subscribeSymphonyControlToPodMock).not.toHaveBeenCalled()
+      unmount()
+    }
+  })
+
+  it('keeps mobile compact viewports on the chat list instead of auto-selecting the default secretary', async () => {
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
     })
 
-    expect(subscribeToPodMock).toHaveBeenCalledTimes(1)
-    expect(subscribeFavoritesToPodMock).not.toHaveBeenCalled()
-    expect(subscribeFilesToPodMock).not.toHaveBeenCalled()
-    expect(subscribeInboxToPodMock).not.toHaveBeenCalled()
-    expect(subscribeSymphonyControlToPodMock).not.toHaveBeenCalled()
+    try {
+      const db = { id: 'db' }
+      window.history.replaceState({}, '', '/chat')
+      useSolidDatabaseMock.mockReturnValue({ db })
+      ensureLinxWelcomeMock.mockResolvedValue({ chatId: '__secretary__/index.ttl#this', created: false })
+
+      render(<PodCollectionsBootstrap><div>mobile chat list</div></PodCollectionsBootstrap>)
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(stageLinxDefaultSecretaryMock).toHaveBeenCalledWith(db)
+      expect(selectChatMock).not.toHaveBeenCalled()
+      expect(selectThreadMock).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        value: previousMatchMedia,
+      })
+    }
   })
 
   afterEach(() => {

@@ -329,13 +329,11 @@ export function ChatHeader() {
     toast,
   ])
 
-  const isDefaultPoa = isLinxDefaultSecretaryChat(chat)
-
   return (
     <>
       <div className="flex h-full w-full items-center px-2.5 sm:px-4">
         <div className="flex-1 flex items-center min-w-0">
-          {chat && !isDefaultPoa ? (
+          {chat ? (
             <Button
               variant="ghost"
               size="icon"
@@ -374,7 +372,7 @@ export function ChatHeader() {
               ) : null}
             </>
           ) : (
-            <span className="text-sm font-medium text-muted-foreground">聊天</span>
+            <span className="px-1 text-sm font-medium text-foreground">对话</span>
           )}
         </div>
       </div>
