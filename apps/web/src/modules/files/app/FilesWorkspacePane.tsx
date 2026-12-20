@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
+import { useShellStore } from '@/modules/layout/shell-store'
 import { FilesGrantsView } from '../data/queries'
 import { isGrantsViewUri } from '../domain/list/explorer-virtual-entries'
 import { FilesListPane } from '../features/list/FilesListPane'
@@ -58,6 +59,12 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   const returnToStructuredSubject = useFilesStore((state) => state.returnToStructuredSubject)
   const filesRouteBridge = useFilesRouteBridge()
   const compactDetailActive = Boolean(selectedFileId)
+  useEffect(() => {
+    useShellStore.getState().setCompactDetailActive(compact && compactDetailActive)
+    return () => {
+      useShellStore.getState().setCompactDetailActive(false)
+    }
+  }, [compact, compactDetailActive])
   const [compactTreeOpen, setCompactTreeOpen] = useState(false)
   const treeNodeAtOpenRef = useRef<string | null>(null)
   const selectedTreeNodeId = useFilesStore((state) => state.selectedTreeNodeId)

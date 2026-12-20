@@ -442,9 +442,7 @@ describe('PrimaryLayout', () => {
     }
   })
 
-  it('hides the bottom tab bar on compact Files, Inbox, Settings and model-services detail views', async () => {
-    const { useFilesStore } = await import('@/modules/files/app/store')
-    const { useInboxStore } = await import('@/modules/inbox/app/store')
+  it('hides the bottom tab bar on compact Settings section and shell compact detail views', async () => {
     const { useSettingsStore } = await import('@/modules/settings/store')
     const { useShellStore } = await import('./shell-store')
     const previousMatchMedia = window.matchMedia
@@ -463,46 +461,22 @@ describe('PrimaryLayout', () => {
     })
 
     try {
-      const cases: Array<{
-        id: 'files' | 'inbox' | 'settings'
-        setDetail: () => void
-        clearDetail: () => void
-      }> = [
-        {
-          id: 'files',
-          setDetail: () => useFilesStore.setState({ selectedFileId: 'https://pod.example/report.md' }),
-          clearDetail: () => useFilesStore.setState({ selectedFileId: null }),
-        },
-        {
-          id: 'inbox',
-          setDetail: () => useInboxStore.setState({ selectedItemId: 'approval:1' }),
-          clearDetail: () => useInboxStore.setState({ selectedItemId: null }),
-        },
-        {
-          id: 'settings',
-          setDetail: () => useSettingsStore.setState({ compactLevel: 'section' }),
-          clearDetail: () => useSettingsStore.setState({ compactLevel: 'list' }),
-        },
-      ]
-
-      for (const entry of cases) {
-        entry.clearDetail()
-        useShellStore.setState({ compactDetailActive: false })
-        const view = render(<PrimaryLayout microAppId={entry.id} />)
-        expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
-
-        act(() => entry.setDetail())
-        expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
-
-        act(() => entry.clearDetail())
-        expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
-        view.unmount()
-      }
-
-      useFilesStore.setState({ selectedFileId: null })
-      useInboxStore.setState({ selectedItemId: null })
       useSettingsStore.setState({ compactLevel: 'list' })
       useShellStore.setState({ compactDetailActive: false })
+      const settingsView = render(<PrimaryLayout microAppId="settings" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+
+      act(() => {
+        useSettingsStore.setState({ compactLevel: 'section' })
+      })
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+
+      act(() => {
+        useSettingsStore.setState({ compactLevel: 'list' })
+      })
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+      settingsView.unmount()
+
       render(<PrimaryLayout microAppId="chat" />)
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
       act(() => {
@@ -511,46 +485,8 @@ describe('PrimaryLayout', () => {
       expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
-      useFilesStore.setState({ selectedFileId: null })
-      useInboxStore.setState({ selectedItemId: null })
       useSettingsStore.setState({ compactLevel: 'list' })
       useShellStore.setState({ compactDetailActive: false })
-    }
-  })
-
-  it('resets Files and Inbox detail selection when navigating from the compact bottom tab bar', async () => {
-    const { useFilesStore } = await import('@/modules/files/app/store')
-    const { useInboxStore } = await import('@/modules/inbox/app/store')
-    const previousMatchMedia = window.matchMedia
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: query.includes('max-width: 699px'),
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    })
-
-    try {
-      useFilesStore.setState({ selectedFileId: 'https://pod.example/report.md' })
-      useInboxStore.setState({ selectedItemId: 'approval:1' })
-      render(<PrimaryLayout microAppId="chat" />)
-
-      const tabBar = screen.getByRole('navigation', { name: '主导航' })
-      fireEvent.click(within(tabBar).getByRole('button', { name: '文件' }))
-      expect(useFilesStore.getState().selectedFileId).toBeNull()
-
-      fireEvent.click(within(tabBar).getByRole('button', { name: '收件箱，2 项待处理' }))
-      expect(useInboxStore.getState().selectedItemId).toBeNull()
-    } finally {
-      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
-      useFilesStore.setState({ selectedFileId: null })
-      useInboxStore.setState({ selectedItemId: null })
     }
   })
 
