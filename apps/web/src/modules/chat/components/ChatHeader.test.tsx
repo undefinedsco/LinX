@@ -318,7 +318,7 @@ describe('ChatHeader', () => {
     expect(mockSelectChat).toHaveBeenCalledWith(null)
   })
 
-  it('hides the back-to-list button on the default single-window POA chat', () => {
+  it('shows the back-to-list button on the default LinX assistant chat for WeChat-style two-level mobile navigation', () => {
     mockUseChatList.mockReturnValue({
       data: [
         {
@@ -338,7 +338,8 @@ describe('ChatHeader', () => {
 
     render(<ChatHeader />)
 
-    expect(screen.queryByRole('button', { name: '返回聊天列表' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
+    expect(mockSelectChat).toHaveBeenCalledWith(null)
     expect(screen.getByRole('button', { name: '切换对话' })).toBeInTheDocument()
   })
 

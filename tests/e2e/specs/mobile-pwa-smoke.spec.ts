@@ -85,33 +85,44 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('renders mobile 3-tab shell, single-window POA chat, ⋯ menu, PWA guide, /device, Files Markdown dispatch, and Inbox on real Pod', async ({ page }) => {
+  test('renders mobile 3-tab shell, WeChat 2-level chat list & conversation, ⋯ menu, PWA guide, /device, Files Markdown dispatch, and Inbox on real Pod', async ({ page }) => {
     test.setTimeout(120_000)
     const pageErrors: string[] = []
     page.on('pageerror', (err) => pageErrors.push(err.message))
 
     await loginToSeededXpod(page, runtime)
 
-    // 1. Mobile 3-tab bottom bar: 对话 / 文件 / 收件箱
+    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 收件箱
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible({ timeout: 20_000 })
     const tabLabels = await nav.getByRole('button').allTextContents()
     expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱'])
     await expectNoHorizontalOverflow(page)
 
-    // 2. Single-window POA chat (auto-lands in POA timeline, not a WeChat list, no stray back-to-list button)
-    await expect(page.getByText('LinX 助手').first()).toBeVisible({ timeout: 20_000 })
+    // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 3-tab bar hidden)
+    const chatList = page.getByRole('listbox', { name: '聊天' })
+    await expect(chatList).toBeVisible({ timeout: 20_000 })
+    const assistantRow = chatList.getByText('LinX 助手').first()
+    await expect(assistantRow).toBeVisible({ timeout: 20_000 })
+    await maybeShot(page, '02-mobile-chat-list.png')
+
+    await assistantRow.click()
+    await expect(page.getByRole('button', { name: '返回聊天列表' })).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toHaveCount(0)
     await expect(page.getByRole('button', { name: '切换对话' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '返回聊天列表' })).toHaveCount(0)
-    await maybeShot(page, '02-mobile-chat-poa.png')
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '03-mobile-chat-conversation.png')
 
     // Open POA switcher popover — verify single POA entry & no "新建话题"
     await page.getByRole('button', { name: '切换对话' }).click()
     await expect(page.getByText('唯一主入口')).toBeVisible()
     await expect(page.getByText('新建话题')).toHaveCount(0)
-    await page.waitForTimeout(250)
-    await maybeShot(page, '03-mobile-chat-switcher.png')
     await page.keyboard.press('Escape')
+
+    // Return to Chat List via `<` back button -> 3-tab bottom bar reappears
+    await page.getByRole('button', { name: '返回聊天列表' }).click()
+    await expect(chatList).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toBeVisible({ timeout: 15_000 })
 
     // 3. Open ⋯ utility menu -> PWA guide dialog
     await page.getByRole('button', { name: '更多功能与设备' }).click()
@@ -184,6 +195,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await page.getByRole('button', { name: '交给 POA 推进这段' }).click()
     await expect(page).toHaveURL(/\/chat/, { timeout: 15_000 })
     await expect(page.getByTestId('composer-citation')).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
     // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail), Profile

@@ -14,6 +14,11 @@ interface UseChatConnectivityOptions {
   refreshMessages?: () => Promise<unknown>
 }
 
+const PROBE_TIMEOUT_MS = 15_000
+const CONFIRM_FAILURE_DELAY_MS = 2_000
+const OFFLINE_RETRY_INTERVAL_MS = 8_000
+const FAILURES_BEFORE_OFFLINE = 2
+
 export function useChatConnectivity({
   podBaseUrl,
   sessionFetch,
@@ -25,6 +30,7 @@ export function useChatConnectivity({
 }: UseChatConnectivityOptions) {
   const [isOnline, setIsOnline] = useState(true)
   const isOnlineRef = useRef(true)
+  const consecutiveFailuresRef = useRef(0)
 
   const synchronize = useCallback(async (_force = false) => {
     setReconnectStatus('syncing')
@@ -41,18 +47,13 @@ export function useChatConnectivity({
     }
   }, [localFetch, refreshMessages, refreshSurface, selectedThreadId, setReconnectStatus])
 
-  const probe = useCallback(async () => {
+  const probeOnce = useCallback(async () => {
     if (!podBaseUrl || !sessionFetch) return false
     const controller = new AbortController()
-    const timeoutId = window.setTimeout(() => controller.abort('connectivity_probe_timeout'), 5_000)
+    const timeoutId = window.setTimeout(() => controller.abort('connectivity_probe_timeout'), PROBE_TIMEOUT_MS)
     try {
-      const reachable = await probeChatConnectivity({ fetcher: sessionFetch, podBaseUrl, signal: controller.signal })
-      isOnlineRef.current = reachable
-      setIsOnline(reachable)
-      return reachable
+      return await probeChatConnectivity({ fetcher: sessionFetch, podBaseUrl, signal: controller.signal })
     } catch {
-      isOnlineRef.current = false
-      setIsOnline(false)
       return false
     } finally {
       window.clearTimeout(timeoutId)
@@ -61,29 +62,75 @@ export function useChatConnectivity({
 
   useEffect(() => {
     let disposed = false
-    const refreshReachability = async (shouldSynchronize: boolean) => {
-      const reachable = await probe()
-      if (disposed || !reachable) {
-        if (!reachable) setReconnectStatus('idle')
+    let confirmTimer: number | null = null
+
+    const clearConfirmTimer = () => {
+      if (confirmTimer !== null) {
+        window.clearTimeout(confirmTimer)
+        confirmTimer = null
+      }
+    }
+
+    const markOffline = () => {
+      clearConfirmTimer()
+      isOnlineRef.current = false
+      setIsOnline(false)
+      setReconnectStatus('idle')
+    }
+
+    const refreshReachability = async (shouldSynchronize: boolean, immediateOffline = false) => {
+      clearConfirmTimer()
+      const reachable = await probeOnce()
+      if (disposed) return
+
+      if (reachable) {
+        consecutiveFailuresRef.current = 0
+        const wasOffline = !isOnlineRef.current
+        isOnlineRef.current = true
+        setIsOnline(true)
+        if (shouldSynchronize || wasOffline) await synchronize(true)
         return
       }
-      if (shouldSynchronize) await synchronize(true)
+
+      consecutiveFailuresRef.current += 1
+      const browserReportsOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (immediateOffline || browserReportsOffline || !isOnlineRef.current || consecutiveFailuresRef.current >= FAILURES_BEFORE_OFFLINE) {
+        markOffline()
+        return
+      }
+
+      // Single slow/transient probe timeout while the browser reports online:
+      // confirm once before flashing a disruptive "网络已断开" banner.
+      confirmTimer = window.setTimeout(() => {
+        confirmTimer = null
+        if (!disposed) void refreshReachability(false)
+      }, CONFIRM_FAILURE_DELAY_MS)
     }
-    const handleOffline = () => { void refreshReachability(false) }
+
+    const handleOffline = () => { void refreshReachability(false, true) }
     const handleOnline = () => { void refreshReachability(true) }
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isOnlineRef.current) {
+        void refreshReachability(true)
+      }
+    }
+
     window.addEventListener('offline', handleOffline)
     window.addEventListener('online', handleOnline)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     void refreshReachability(false)
     const retryTimer = window.setInterval(() => {
       if (!isOnlineRef.current) void refreshReachability(true)
-    }, 15_000)
+    }, OFFLINE_RETRY_INTERVAL_MS)
     return () => {
       disposed = true
+      clearConfirmTimer()
       window.clearInterval(retryTimer)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('online', handleOnline)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [probe, setReconnectStatus, synchronize])
+  }, [probeOnce, setReconnectStatus, synchronize])
 
   return { isOnline, synchronize }
 }

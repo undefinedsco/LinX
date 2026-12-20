@@ -42,6 +42,7 @@ import { MobileTaskStatusStrip } from './MobileTaskStatusStrip'
 import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
+import { useChatStore } from '@/modules/chat/store'
 
 interface PrimaryLayoutProps {
   microAppId: MicroAppId
@@ -361,6 +362,8 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isCompactViewport = useMediaQuery(compactViewportQuery)
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
+  const selectedChatId = useChatStore((state) => state.selectedChatId)
+  const isInCompactChatConversation = isCompactViewport && microAppId === 'chat' && Boolean(selectedChatId)
   const [isServiceMgmtOpen, setIsServiceMgmtOpen] = useState(false)
   const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false)
   const openAgentMethod = useOpenAgentMethod()
@@ -385,6 +388,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
 
   const handleNavigate = (id: MicroAppId) => {
     if (id === microAppId && !isCompactViewport && microAppRegistry[id].ListPane) return
+    if (isCompactViewport && id === 'chat') {
+      useChatStore.getState().selectChat(null)
+    }
     onNavigate?.(id, 'default')
     navigate({ to: '/$microAppId', params: { microAppId: id } })
   }
@@ -535,7 +541,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
             compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
-            compactTopBanner={isCompactViewport && microAppId === 'chat' ? (
+            compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
               <CompactMobileTaskStrip
                 onOpenInbox={() => handleNavigate('inbox')}
                 onOpenTasks={() => openSettings('runtime')}
@@ -543,7 +549,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             ) : null}
           />
         </div>
-        {isCompactViewport ? (
+        {isCompactViewport && !isInCompactChatConversation ? (
           <CompactTabBarWithInbox
             activeId={microAppId}
             onNavigate={handleNavigate}

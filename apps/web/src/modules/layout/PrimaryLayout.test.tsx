@@ -405,6 +405,41 @@ describe('PrimaryLayout', () => {
     }
   })
 
+  it('hides the bottom 3-tab bar inside a compact chat conversation and restores it on the chat list', async () => {
+    const { useChatStore } = await import('@/modules/chat/store')
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+      const { rerender } = render(<PrimaryLayout microAppId="chat" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+
+      useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })
+      rerender(<PrimaryLayout microAppId="chat" />)
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+
+      useChatStore.setState({ selectedChatId: null })
+      rerender(<PrimaryLayout microAppId="chat" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+      useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+    }
+  })
+
   it('hides the application shell after sign out', () => {
     mockSessionState.isLoggedIn = false
 
