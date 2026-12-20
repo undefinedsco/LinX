@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render as renderRaw, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render as renderRaw, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 
@@ -424,15 +424,17 @@ describe('PrimaryLayout', () => {
 
     try {
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
-      const { rerender } = render(<PrimaryLayout microAppId="chat" />)
+      render(<PrimaryLayout microAppId="chat" />)
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
 
-      useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })
-      rerender(<PrimaryLayout microAppId="chat" />)
+      act(() => {
+        useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })
+      })
       expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
 
-      useChatStore.setState({ selectedChatId: null })
-      rerender(<PrimaryLayout microAppId="chat" />)
+      act(() => {
+        useChatStore.setState({ selectedChatId: null })
+      })
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
