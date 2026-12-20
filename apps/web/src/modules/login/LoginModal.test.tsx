@@ -888,8 +888,8 @@ describe('LoginModal', () => {
       })
       render(<LoginModal {...props} />)
 
-      const cnRadio = screen.getByRole('radio', { name: '中国区 · .cn' })
-      const coRadio = screen.getByRole('radio', { name: '国际区 · .co' })
+      const cnRadio = screen.getByRole('radio', { name: '中国 .cn' })
+      const coRadio = screen.getByRole('radio', { name: '国际 .co' })
       expect(coRadio.getAttribute('aria-checked')).toBe('true')
       expect(cnRadio.getAttribute('aria-checked')).toBe('false')
 
