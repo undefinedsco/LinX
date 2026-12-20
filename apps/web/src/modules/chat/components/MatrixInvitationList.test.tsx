@@ -72,6 +72,7 @@ const COLD_ACCESS = {
 describe('MatrixInvitationList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.removeItem('linx:dismiss-matrix-invite-banner:v1')
     mocks.usePodInterfaceAccess.mockReturnValue(ACCESS)
     mocks.useSolidDatabase.mockReturnValue({ db: {} })
     mocks.isInvitationBindingUsable.mockReturnValue(true)
@@ -159,6 +160,17 @@ describe('MatrixInvitationList', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(mocks.loadMatrixInvitations).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('alert')).toHaveTextContent('群聊服务拒绝了这次邀请')
+  })
+
+  it('allows dismissing the optional group authorization banner', async () => {
+    mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+    render(<MatrixInvitationList />)
+
+    expect(await screen.findByRole('button', { name: '授权群聊' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '暂不显示群聊授权提示' }))
+
+    expect(screen.queryByRole('button', { name: '授权群聊' })).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('linx:dismiss-matrix-invite-banner:v1')).toBe('true')
   })
 
   it('renders nothing without an authorized access or database', () => {

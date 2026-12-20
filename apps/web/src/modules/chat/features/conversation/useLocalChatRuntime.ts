@@ -29,6 +29,7 @@ interface UseLocalChatRuntimeOptions {
   persistedActiveBranchByParent?: Record<string, string>
   sendDisabled: boolean
   onRequestError?: (message: string) => void
+  onMatrixAuthorized?: () => Promise<void> | void
 }
 
 function createUnavailableFetch(): LocalChatKitFetch {
@@ -57,6 +58,7 @@ export function useLocalChatRuntime({
   persistedActiveBranchByParent,
   sendDisabled,
   onRequestError,
+  onMatrixAuthorized,
 }: UseLocalChatRuntimeOptions) {
   const { db } = useSolidDatabase()
   const sessionFetch = session.fetch
@@ -238,6 +240,7 @@ export function useLocalChatRuntime({
     setMatrixNativeGrantRequired(false)
     try {
       await matrixAccess.authorize()
+      await onMatrixAuthorized?.()
       setMatrixAuthorizationRequired(false)
     } catch (error) {
       if (error instanceof MatrixInterfaceAuthorizeUnavailableError) {
@@ -250,7 +253,7 @@ export function useLocalChatRuntime({
     } finally {
       setIsAuthorizingMatrix(false)
     }
-  }, [matrixAccess])
+  }, [matrixAccess, onMatrixAuthorized])
 
   const importMatrixAccess = useCallback(async (input: {
     apiKey?: string
@@ -265,6 +268,7 @@ export function useLocalChatRuntime({
     setMatrixAuthorizationError(null)
     try {
       await matrixAccess.importAuthorization(input)
+      await onMatrixAuthorized?.()
       setMatrixNativeGrantRequired(false)
       setMatrixAuthorizationRequired(false)
     } catch (error) {
@@ -273,7 +277,7 @@ export function useLocalChatRuntime({
     } finally {
       setIsAuthorizingMatrix(false)
     }
-  }, [matrixAccess])
+  }, [matrixAccess, onMatrixAuthorized])
 
   const dismissMatrixNativeGrant = useCallback(() => {
     // Cancelling creates nothing and sends nothing; the consent prompt can be

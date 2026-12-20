@@ -234,13 +234,17 @@ function isCompactViewport(): boolean {
 }
 
 function selectInitialSecretary(chatId: string, threadId?: string): void {
+  const state = useChatStore.getState()
   // Compact mobile uses WeChat-style two-level navigation: stay on the chat list
-  // at boot instead of pushing directly into the POA conversation.
+  // at boot, but still remember the staged/resolved thread so tapping the chat
+  // opens the conversation immediately without waiting on another round-trip.
   if (isCompactViewport()) {
+    if (threadId) {
+      state.rememberChatThread?.(chatId, threadId)
+    }
     return
   }
 
-  const state = useChatStore.getState()
   const shouldSelectChat = !state.selectedChatId || state.selectedChatId === chatId
 
   if (!shouldSelectChat) {

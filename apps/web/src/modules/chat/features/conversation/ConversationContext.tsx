@@ -1,14 +1,28 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { displayAssistantName } from '@/lib/assistant-name'
-import { agentResource, contactResource, isAgentContact } from '@undefineds.co/models'
+import {
+  agentResource,
+  contactResource,
+  isAgentContact,
+  normalizeAIConfigProviderId,
+  normalizeAIConfigResourceId,
+} from '@undefineds.co/models'
 import { useEntity } from '@/lib/data/use-entity'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { buildAgentHomePath } from '@/lib/data/agent-home'
+import {
+  DEFAULT_LINX_PLATFORM_MODEL_ID,
+  LINX_PLATFORM_PROVIDER_ID,
+  getAgentProviderInfo,
+  normalizeChatModelId,
+} from '@/lib/agent-providers'
+import { useModelServices } from '@/modules/model-services/data/use-model-services'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { displayNameOf } from '../../domain/display-name'
 import { getPrimaryParticipantUri } from '../../utils/chat-participants'
 import { LINX_DEFAULT_SECRETARY, isLinxDefaultSecretaryChat, useChatList } from '../../collections'
+import { agentCollection } from '../../contacts-port'
 
 export interface ConversationIdentity {
   chatId: string
@@ -28,6 +42,8 @@ export interface ConversationIdentity {
   rememberedUrl: string | null
   /** Name@provider of the person, never the raw address. */
   selfName: string
+  /** Current model label for assistant chats (e.g. "LinX Lite"), null for human/group chats. */
+  modelLabel?: string | null
 }
 
 const ConversationContext = createContext<ConversationIdentity | null>(null)
@@ -57,8 +73,11 @@ export function useResolveConversationIdentity(input: {
   const { data: contact } = useEntity(contactResource, contactUri)
   const agentUri = contact && isAgentContact(contact) ? contact.about : null
   const { data: agent } = useEntity(agentResource, agentUri)
+  const { providers: configuredProviders } = useModelServices()
   const isSecretary = isLinxDefaultSecretaryChat(chat)
-  const agentId = typeof agent?.id === 'string' && agent.id ? agent.id : isSecretary ? LINX_DEFAULT_SECRETARY.agentId : null
+  const stagedSecretaryAgent = isSecretary ? agentCollection.get(LINX_DEFAULT_SECRETARY.agentId) : null
+  const resolvedAgent = agent ?? stagedSecretaryAgent ?? null
+  const agentId = typeof resolvedAgent?.id === 'string' && resolvedAgent.id ? resolvedAgent.id : isSecretary ? LINX_DEFAULT_SECRETARY.agentId : null
   const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
   const agentResourceUri = useMemo(() => {
     if (agentUri) return agentUri
@@ -70,6 +89,22 @@ export function useResolveConversationIdentity(input: {
     }
   }, [agentId, agentUri, db])
   const participants = Array.isArray(chat?.participants) ? chat.participants.length : 0
+  const isGroup = participants > 2
+  const isAssistant = !isGroup && Boolean(resolvedAgent || isSecretary)
+  const modelLabel = useMemo(() => {
+    if (!isAssistant) return null
+    const providerId = normalizeAIConfigProviderId(typeof resolvedAgent?.provider === 'string' ? resolvedAgent.provider : '') || LINX_PLATFORM_PROVIDER_ID
+    const modelId = normalizeChatModelId(normalizeAIConfigResourceId(typeof resolvedAgent?.model === 'string' ? resolvedAgent.model : '') || DEFAULT_LINX_PLATFORM_MODEL_ID)
+    const configuredModel = configuredProviders[providerId]?.models.find((item) => normalizeChatModelId(item.id) === modelId)
+    if (configuredModel?.name) return configuredModel.name
+    const providerInfo = getAgentProviderInfo(providerId)
+    const builtinModels = providerInfo && 'models' in providerInfo && Array.isArray(providerInfo.models)
+      ? providerInfo.models
+      : []
+    const builtinModel = builtinModels.find((item) => normalizeChatModelId(item.id) === modelId)
+    if (builtinModel?.displayName) return builtinModel.displayName
+    return modelId
+  }, [configuredProviders, isAssistant, resolvedAgent?.model, resolvedAgent?.provider])
 
   return useMemo<ConversationIdentity>(() => {
     const rememberedUrl = agentId && podBaseUrl
@@ -81,15 +116,16 @@ export function useResolveConversationIdentity(input: {
       threadUri: input.threadUri,
       agentId,
       agentUri: agentResourceUri,
-      agentName: displayAssistantName((typeof agent?.name === 'string' && agent.name) || chat?.title),
+      agentName: displayAssistantName((typeof resolvedAgent?.name === 'string' && resolvedAgent.name) || chat?.title),
       contactId: typeof contact?.id === 'string' && contact.id ? contact.id : isSecretary ? LINX_DEFAULT_SECRETARY.contactId : null,
       isSecretary,
-      isGroup: participants > 2,
+      isGroup,
       podBaseUrl,
       rememberedUrl,
       selfName: webId ? displayNameOf(webId) : '我',
+      modelLabel,
     }
-  }, [agent?.name, agentId, agentResourceUri, chat?.title, contact?.id, input.chatId, input.threadId, input.threadUri, isSecretary, participants, podBaseUrl, webId])
+  }, [agentId, agentResourceUri, chat?.title, contact?.id, input.chatId, input.threadId, input.threadUri, isGroup, isSecretary, modelLabel, podBaseUrl, resolvedAgent?.name, webId])
 }
 
 export { displayNameOf }

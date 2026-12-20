@@ -840,7 +840,7 @@ describe('LoginModal', () => {
     expect(props.onClearError).toHaveBeenCalledTimes(1)
   })
 
-  it('hides Local and Standalone desktop space options on mobile clients (HarmonyOS / iOS / Android)', () => {
+  it('renders Xpod PodSignIn-style single-CTA login without Local/Standalone options on mobile clients (HarmonyOS / iOS / Android)', () => {
     const originalUserAgent = navigator.userAgent
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
@@ -850,10 +850,14 @@ describe('LoginModal', () => {
       const props = createProps()
       render(<LoginModal {...props} />)
 
-      expect(screen.getByRole('button', { name: /云端空间/ })).toBeTruthy()
-      expect(screen.getByRole('button', { name: '使用其他空间…' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '使用 Xpod 登录' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '使用其他 Solid 空间' })).toBeTruthy()
       expect(screen.queryByRole('button', { name: /本机空间/ })).toBeNull()
       expect(screen.queryByRole('button', { name: /独立空间/ })).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: '使用 Xpod 登录' }))
+      expect(props.onSelectSpace).toHaveBeenCalledWith('cloud')
+      expect(props.onConnect).toHaveBeenCalledWith('cloud')
     } finally {
       Object.defineProperty(navigator, 'userAgent', {
         configurable: true,
@@ -888,8 +892,8 @@ describe('LoginModal', () => {
       })
       render(<LoginModal {...props} />)
 
-      const cnRadio = screen.getByRole('radio', { name: '中国 .cn' })
-      const coRadio = screen.getByRole('radio', { name: '国际 .co' })
+      const cnRadio = screen.getByRole('radio', { name: '中国站' })
+      const coRadio = screen.getByRole('radio', { name: '国际站' })
       expect(coRadio.getAttribute('aria-checked')).toBe('true')
       expect(cnRadio.getAttribute('aria-checked')).toBe('false')
 
