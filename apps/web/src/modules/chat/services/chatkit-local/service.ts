@@ -901,7 +901,9 @@ export class LocalChatKitService {
       await this.store.addThreadItem(threadId, userMessage, context)
       yield { type: 'thread.item.added', item: userMessage }
       yield { type: 'thread.item.done', item: userMessage }
-      yield* this.respond(thread, userMessage, context, params.input.inference_options)
+      yield* this.respond(thread, userMessage, context, params.input.inference_options, {
+        preloadedItems: [userMessage],
+      })
     }
   }
 
@@ -909,8 +911,10 @@ export class LocalChatKitService {
     params: any,
     context: StoreContext,
   ): AsyncIterable<ThreadStreamEvent> {
-    const thread = await this.store.loadThread(params.thread_id, context)
-    const items = await this.loadAllThreadItems(params.thread_id, context)
+    const [thread, items] = await Promise.all([
+      this.store.loadThread(params.thread_id, context),
+      this.loadAllThreadItems(params.thread_id, context),
+    ])
     const activeItems = projectActiveBranchItems(
       { data: items },
       thread.metadata?.active_branch_by_parent,
@@ -935,7 +939,9 @@ export class LocalChatKitService {
     await this.store.addThreadItem(params.thread_id, userMessage, context)
     yield { type: 'thread.item.added', item: userMessage }
     yield { type: 'thread.item.done', item: userMessage }
-    yield* this.respond(thread, userMessage, context, params.input.inference_options)
+    yield* this.respond(thread, userMessage, context, params.input.inference_options, {
+      preloadedItems: [...items, userMessage],
+    })
   }
 
   private async *handleThreadsAddClientToolOutput(
@@ -1110,10 +1116,25 @@ export class LocalChatKitService {
     userMessage: ThreadItem,
     context: StoreContext,
     inferenceOptions?: any,
-    responseOptions: { selectResponseBranch?: boolean } = {},
+    responseOptions: { selectResponseBranch?: boolean; preloadedItems?: ThreadItem[] } = {},
   ): AsyncIterable<ThreadStreamEvent> {
     const assistantItem = this.createAssistantItem(thread, context, userMessage) as any
     const assistantItemId = assistantItem.id
+    const webSearchRequested = isWebSearchRequested(inferenceOptions)
+    const explicitImageRequested = isImageGenerationRequested(inferenceOptions)
+    // Start independent read lookups in parallel with persisting the assistant
+    // placeholder row, but await them inside the try/catch below so any lookup
+    // failure still produces a clean failed assistant item.
+    const userTextPromise = this.buildRuntimeUserText(userMessage)
+    const agentConfigPromise = this.resolveThreadAgentConfig(thread)
+    const candidateRuntimeThreadPromise = webSearchRequested || explicitImageRequested
+      ? Promise.resolve(null)
+      : this.getRuntimeThread(thread.id)
+    // Suppress unhandled rejection warnings if addThreadItem/saveThread throws first.
+    void userTextPromise.catch(() => undefined)
+    void agentConfigPromise.catch(() => undefined)
+    void candidateRuntimeThreadPromise.catch(() => undefined)
+
     await this.store.addThreadItem(thread.id, assistantItem, context)
     if (responseOptions.selectResponseBranch) {
       const active = { ...(thread.metadata?.active_branch_by_parent as Record<string, string> | undefined) }
@@ -1128,13 +1149,17 @@ export class LocalChatKitService {
     let annotations: ChatKitAnnotation[] = []
 
     try {
-      const userText = await this.buildRuntimeUserText(userMessage)
-      const agentConfig = await this.resolveThreadAgentConfig(thread)
+      const [userText, agentConfig, candidateRuntimeThread] = await Promise.all([
+        userTextPromise,
+        agentConfigPromise,
+        candidateRuntimeThreadPromise,
+      ])
       const messages = await this.buildConversationHistory(
         thread.id,
         context,
         agentConfig?.contextRound,
         userMessage.id,
+        responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
       )
       const originalUserText = userMessage.type === 'user_message'
         ? extractUserMessageText(userMessage.content)
@@ -1142,11 +1167,10 @@ export class LocalChatKitService {
       if (!messages.some((message) => message.role === 'user' && modelMessageContainsText(message, originalUserText))) {
         messages.push({ role: 'user', content: userText })
       }
-      const webSearchRequested = isWebSearchRequested(inferenceOptions)
       const selectedModel = inferenceOptions?.model ?? agentConfig?.model ?? 'gpt-4o-mini'
       // Image-only models are an explicit routing signal even when the composer
       // did not attach the optional image-generation tool choice.
-      const imageGenerationRequested = isImageGenerationRequested(inferenceOptions)
+      const imageGenerationRequested = explicitImageRequested
         || isImageGenerationModel(selectedModel)
       const sourceImageAttachment = imageGenerationRequested && userMessage.type === 'user_message'
         ? userMessage.attachments?.find((attachment) => attachment.type === 'image')
@@ -1155,7 +1179,7 @@ export class LocalChatKitService {
         ?? (webSearchRequested && !agentConfig ? 'linx-lite' : null)
       // An explicitly selected composer tool is a per-message routing decision.
       // It must not be swallowed by a long-lived coding/runtime session.
-      const runtimeThread = webSearchRequested || imageGenerationRequested ? null : await this.getRuntimeThread(thread.id)
+      const runtimeThread = webSearchRequested || imageGenerationRequested ? null : candidateRuntimeThread
 
       if (runtimeThread) {
         const chatId = readChatIdFromThread(thread) ?? 'default'
@@ -2704,15 +2728,26 @@ export class LocalChatKitService {
     context: StoreContext,
     contextRound?: number,
     anchoredUserItemId?: string,
+    preloaded?: { items: ThreadItem[]; thread: ThreadMetadata },
   ): Promise<ModelMessage[]> {
     const conversation: ModelMessage[] = []
 
     const historyLimit = contextRound
       ? Math.min(250, Math.max(32, contextRound * 4 + 8))
       : 100
-    const items = await this.store.loadThreadItems(threadId, undefined, historyLimit, 'desc', context)
-    const thread = await this.store.loadThread(threadId, context)
-    const chronologicalItems = { ...items, data: [...items.data].reverse() }
+    const [chronologicalItems, thread] = preloaded
+      ? [
+          {
+            data: preloaded.items.slice(-historyLimit),
+            has_more: false,
+          },
+          preloaded.thread,
+        ]
+      : await Promise.all([
+          this.store.loadThreadItems(threadId, undefined, historyLimit, 'desc', context)
+            .then((items) => ({ ...items, data: [...items.data].reverse() })),
+          this.store.loadThread(threadId, context),
+        ])
     let activeItems = projectActiveBranchItems(
       chronologicalItems,
       thread.metadata?.active_branch_by_parent,

@@ -1,9 +1,10 @@
 import { useState, type KeyboardEvent } from 'react'
 import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react'
-import { AudioLines, Camera, FileText, Globe, ImagePlus, Mic, Paperclip, Quote, Send, Square, X } from 'lucide-react'
+import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paperclip, Quote, Send, Sparkles, Square, X } from 'lucide-react'
 import { Command, CommandEmpty, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 import { useThreadList } from '../../../collections'
+import { useChatStore } from '../../../store'
 import { useOptionalConversationIdentity } from '../ConversationContext'
 import { useWorkbenchDialogs } from '../workbench-dialogs'
 import { SLASH_COMMANDS, useComposerTools, type SlashCommand } from './composer-tools'
@@ -76,6 +77,8 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const dictating = useAuiState((state) => state.composer.dictation != null)
   const { webSearch, setWebSearch, imageGeneration, setImageGeneration } = useComposerTools()
   const openDialog = useWorkbenchDialogs((state) => state.open)
+  const identity = useOptionalConversationIdentity()
+  const requestExecutionConditions = useChatStore((state) => state.requestExecutionConditions)
   const slash = useSlashMenu()
   return (
     <ComposerPrimitive.Root className="bg-background px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-1 [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] sm:px-4 sm:pb-3">
@@ -157,7 +160,20 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             disabled={disabled}
             className="block min-h-10 w-full resize-none bg-transparent px-1.5 py-1 text-base outline-none placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-16 sm:text-sm"
           />
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-between gap-2">
+            {identity?.modelLabel ? (
+              <button
+                type="button"
+                aria-label={`切换模型，当前 ${identity.modelLabel}`}
+                title="切换模型与运行位置"
+                onClick={requestExecutionConditions}
+                className="inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary/75" aria-hidden="true" />
+                <span className="truncate">{identity.modelLabel}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+              </button>
+            ) : <span />}
             {running ? (
               <ComposerPrimitive.Cancel
                 aria-label="停止"
