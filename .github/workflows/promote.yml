@@ -181,10 +181,15 @@ jobs:
           CI: '1'
           LINX_E2E_BASE_URL: ${{ vars.LINX_PROD_URL }}
           LINX_E2E_REUSE_SERVER: '0'
-          LINX_E2E_CLOUD_IDENTITY_URL: ${{ env.CLOUD_IDENTITY_URL }}
           LINX_E2E_EXPECT_VERSION: ${{ needs.verify_acceptance.outputs.candidate }}
         run: |
           set -euo pipefail
+          if [[ "${LINX_E2E_BASE_URL}" == *".undefineds.cn"* ]]; then
+            export LINX_E2E_CLOUD_IDENTITY_URL="https://id.undefineds.cn"
+          else
+            export LINX_E2E_CLOUD_IDENTITY_URL="${CLOUD_IDENTITY_URL}"
+          fi
+          echo "Production smoke cloud identity: ${LINX_E2E_CLOUD_IDENTITY_URL}"
           cd tests/e2e
           npx playwright install --with-deps chromium
           npx playwright test specs/deployed-web-smoke.spec.ts --reporter=list
