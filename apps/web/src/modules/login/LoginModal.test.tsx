@@ -861,4 +861,48 @@ describe('LoginModal', () => {
       })
     }
   })
+
+  it('lets users switch Cloud region between .cn and .co and connects to the selected authority', () => {
+    window.localStorage.removeItem('linx-cloud-region')
+    try {
+      const props = createProps({
+        providers: [
+          {
+            id: 'cloud',
+            url: 'https://id.undefineds.co',
+            label: 'Cloud',
+            source: 'cloud',
+            isDefault: true,
+            oidcProvider: {
+              kind: 'cloud',
+              url: 'https://id.undefineds.co',
+              label: 'Cloud',
+            },
+            storageProvider: {
+              kind: 'cloud',
+              url: 'https://id.undefineds.co',
+              label: 'Cloud',
+            },
+          },
+        ],
+      })
+      render(<LoginModal {...props} />)
+
+      const cnRadio = screen.getByRole('radio', { name: '中国区 · .cn' })
+      const coRadio = screen.getByRole('radio', { name: '国际区 · .co' })
+      expect(coRadio.getAttribute('aria-checked')).toBe('true')
+      expect(cnRadio.getAttribute('aria-checked')).toBe('false')
+
+      fireEvent.click(cnRadio)
+      expect(cnRadio.getAttribute('aria-checked')).toBe('true')
+      expect(window.localStorage.getItem('linx-cloud-region')).toBe('cn')
+      expect(screen.getByRole('button', { name: /云端空间.*id\.undefineds\.cn/ })).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: /^云端空间/ }))
+      expect(props.onSelectSpace).toHaveBeenCalledWith('cloud')
+      expect(props.onConnect).toHaveBeenCalledWith('https://id.undefineds.cn')
+    } finally {
+      window.localStorage.removeItem('linx-cloud-region')
+    }
+  })
 })
