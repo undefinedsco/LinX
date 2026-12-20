@@ -99,6 +99,7 @@ describe('version-update', () => {
         intervalMs={VERSION_POLL_INTERVAL_MS}
         fetchVersion={fetchVersion}
         reloadPage={reloadPage}
+        currentVersion="0.3.47-rc.75"
       />,
     )
 
@@ -156,6 +157,7 @@ describe('version-update', () => {
         enabled
         intervalMs={VERSION_POLL_INTERVAL_MS}
         fetchVersion={fetchVersion}
+        currentVersion="0.3.47"
       />,
     )
 
@@ -197,6 +199,7 @@ describe('version-update', () => {
         enabled
         intervalMs={VERSION_POLL_INTERVAL_MS}
         fetchVersion={fetchVersion}
+        currentVersion="0.3.48"
       />,
     )
 
@@ -204,5 +207,196 @@ describe('version-update', () => {
       await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
     })
     expect(fetchVersion).not.toHaveBeenCalled()
+  })
+
+  it('prompts immediately on the first check when the deployed version differs from the page build', async () => {
+    const fetchVersion = vi.fn().mockResolvedValue({ version: '0.3.49', sourceSha: 'sha-2' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion="0.3.48"
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+  })
+
+  it('prompts when the first check fails and a later check reads a newer version', async () => {
+    const fetchVersion = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ version: '0.3.49', sourceSha: 'sha-2' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion="0.3.48"
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+  })
+
+  it('does not prompt when versions match, including when either side has a leading v', async () => {
+    const fetchVersion = vi.fn().mockResolvedValue({ version: 'v0.3.48', sourceSha: 'sha-1' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion=" 0.3.48 "
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+  })
+
+  it('does not prompt for a v-prefixed page build matching a bare deployed version', async () => {
+    const fetchVersion = vi.fn().mockResolvedValue({ version: '0.3.48', sourceSha: 'sha-1' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion="V0.3.48"
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+  })
+
+  it('prompts when the version is unchanged but sourceSha changes after the first same-version read', async () => {
+    const fetchVersion = vi
+      .fn()
+      .mockResolvedValueOnce({ version: '0.3.48', sourceSha: 'sha-1' })
+      .mockResolvedValueOnce({ version: '0.3.48', sourceSha: 'sha-2' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion="0.3.48"
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+  })
+
+  it('after dismiss, stays quiet for the same version but prompts again for a newer version', async () => {
+    const fetchVersion = vi
+      .fn()
+      .mockResolvedValueOnce({ version: '0.3.49', sourceSha: 'sha-1' })
+      .mockResolvedValueOnce({ version: '0.3.49', sourceSha: 'sha-1' })
+      .mockResolvedValueOnce({ version: '0.3.50', sourceSha: 'sha-2' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion="0.3.48"
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '稍后提醒' }))
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(3)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+  })
+
+  it('falls back to first-response baseline when currentVersion is an empty string', async () => {
+    const fetchVersion = vi
+      .fn()
+      .mockResolvedValueOnce({ version: '0.3.48', sourceSha: 'sha-1' })
+      .mockResolvedValueOnce({ version: '0.3.48', sourceSha: 'sha-1' })
+      .mockResolvedValueOnce({ version: '0.3.49', sourceSha: 'sha-2' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+        currentVersion=""
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(3)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
   })
 })

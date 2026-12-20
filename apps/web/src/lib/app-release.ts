@@ -24,20 +24,11 @@ interface ResolveUpdateOptions {
   storage?: Pick<Storage, 'getItem' | 'setItem'>
 }
 
-const globalScope = globalThis as typeof globalThis & {
-  __LINX_RELEASE_REPO__?: unknown
-  __LINX_APP_VERSION__?: unknown
-}
-
 const DEFAULT_RELEASE_REPO =
-  typeof globalScope.__LINX_RELEASE_REPO__ === 'string'
-    ? globalScope.__LINX_RELEASE_REPO__
-    : 'undefinedsco/LinX'
+  typeof __LINX_RELEASE_REPO__ === 'string' ? __LINX_RELEASE_REPO__ : 'undefinedsco/LinX'
 const DEFAULT_APP_VERSION =
   normalizeVersion(
-    typeof globalScope.__LINX_APP_VERSION__ === 'string'
-      ? globalScope.__LINX_APP_VERSION__
-      : '0.0.0',
+    typeof __LINX_APP_VERSION__ === 'string' ? __LINX_APP_VERSION__ : '0.0.0',
   ) || '0.0.0'
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000
 
@@ -120,6 +111,10 @@ export function parseLatestReleaseFeed(payload: unknown): ReleaseDescriptor | nu
   }
 
   return null
+}
+
+function stripReleaseCandidateSuffix(version: string): string {
+  return version.replace(/-rc\.\d+(?:\.\d+)?$/, '')
 }
 
 export function getBuiltAppVersion(): string {
@@ -218,7 +213,11 @@ export async function resolveBrowserAppUpdateStatus(options: ResolveUpdateOption
       latestVersion: latestRelease.version,
       releaseUrl: latestRelease.releaseUrl,
       checkedAt: new Date(now).toISOString(),
-      available: compareVersions(latestRelease.version, currentVersion) > 0,
+      available:
+        compareVersions(
+          latestRelease.version,
+          stripReleaseCandidateSuffix(currentVersion),
+        ) > 0,
       source,
       error: null,
     }

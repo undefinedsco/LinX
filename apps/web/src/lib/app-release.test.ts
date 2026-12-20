@@ -76,6 +76,27 @@ describe('app-release', () => {
     })
   })
 
+  it('treats release candidates as their stable version for update availability', async () => {
+    const rc76 = await resolveAgainstLatest('0.3.48-rc.76', '0.3.48')
+    expect(rc76).toMatchObject({
+      currentVersion: '0.3.48-rc.76',
+      latestVersion: '0.3.48',
+      available: false,
+    })
+
+    const rc76Patch = await resolveAgainstLatest('0.3.48-rc.76.2', '0.3.48')
+    expect(rc76Patch).toMatchObject({
+      currentVersion: '0.3.48-rc.76.2',
+      available: false,
+    })
+
+    const nextStable = await resolveAgainstLatest('0.3.48-rc.76', '0.3.49')
+    expect(nextStable.available).toBe(true)
+
+    const beta = await resolveAgainstLatest('1.0.0-beta.1', '1.0.0')
+    expect(beta.available).toBe(true)
+  })
+
   it('preserves custom release feed errors', async () => {
     await expect(
       resolveBrowserAppUpdateStatus({
@@ -97,6 +118,18 @@ describe('app-release', () => {
     })
   })
 })
+
+function resolveAgainstLatest(currentVersion: string, latestVersion: string) {
+  return resolveBrowserAppUpdateStatus({
+    currentVersion,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ version: latestVersion }),
+    }) as Response,
+    now: 1_700_000_000_000,
+  })
+}
 
 function createMemoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
   const map = new Map<string, string>()
