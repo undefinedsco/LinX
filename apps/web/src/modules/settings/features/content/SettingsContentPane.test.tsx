@@ -110,6 +110,7 @@ vi.mock('@/lib/pwa/pwa-runtime', () => ({
   usePwaEnvironment: () => ({
     env: {
       isStandalone: false,
+      isNativeApp: false,
       platform: 'ios',
       supportsWebPush: false,
       notificationPermission: 'default',
@@ -274,6 +275,8 @@ describe('SettingsContentPane', () => {
     useSettingsStore.setState({ selectedSection: 'runtime', compactLevel: 'section' })
     rerender(<SettingsContentPane theme="light" compact />)
     expect(screen.getByText('2 个进行中')).toBeInTheDocument()
+    expect(screen.getByText('设备扫码配对')).toBeInTheDocument()
+    expect(screen.queryByText('无头设备配对')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '扫码批准' }))
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/device' })
@@ -281,5 +284,35 @@ describe('SettingsContentPane', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看引导' }))
     expect(pwaListener).toHaveBeenCalledTimes(2)
     window.removeEventListener(OPEN_PWA_GUIDE_EVENT, pwaListener)
+  })
+
+  it('hides desktop-only service management and send-key rows on compact mobile', () => {
+    mockRuntimeShell.id = 'web'
+    mockRuntimeShell.label = 'Web'
+
+    useSettingsStore.setState({ selectedSection: 'runtime', compactLevel: 'section' })
+    const { rerender } = render(<SettingsContentPane theme="light" compact />)
+    expect(screen.queryByText('管理本机服务')).not.toBeInTheDocument()
+    expect(screen.queryByText('查看、重启或停止本机服务')).not.toBeInTheDocument()
+    expect(screen.getByText(/手机与浏览器通过空间实时同步后台任务与审批/)).toBeInTheDocument()
+
+    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'section' })
+    rerender(<SettingsContentPane theme="light" compact />)
+    expect(screen.queryByText('Enter（Shift + Enter 换行）')).not.toBeInTheDocument()
+    expect(screen.queryByText('桌面版和网页版用同一个外观设置。')).not.toBeInTheDocument()
+    expect(screen.getByText('浅色、深色或跟随系统外观。')).toBeInTheDocument()
+  })
+
+  it('renames compact section and group labels for mobile', () => {
+    mockRuntimeShell.id = 'web'
+    mockRuntimeShell.label = 'Web'
+
+    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'list' })
+    render(<SettingsContentPane theme="light" compact />)
+
+    expect(screen.getByText('设备与后台')).toBeInTheDocument()
+    expect(screen.queryByText('本机服务')).not.toBeInTheDocument()
+    expect(screen.getByText('设备与运行')).toBeInTheDocument()
+    expect(screen.queryByText('这台电脑')).not.toBeInTheDocument()
   })
 })

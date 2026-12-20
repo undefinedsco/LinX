@@ -363,7 +363,13 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
-  const isInCompactChatConversation = isCompactViewport && microAppId === 'chat' && Boolean(selectedChatId)
+  const settingsCompactLevel = useSettingsStore((state) => state.compactLevel)
+  const compactDetailActive = useShellStore((state) => state.compactDetailActive)
+  const isInCompactSecondaryDetail = isCompactViewport && (
+    (microAppId === 'chat' && Boolean(selectedChatId)) ||
+    (microAppId === 'settings' && settingsCompactLevel === 'section') ||
+    compactDetailActive
+  )
   const [isServiceMgmtOpen, setIsServiceMgmtOpen] = useState(false)
   const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false)
   const openAgentMethod = useOpenAgentMethod()
@@ -390,6 +396,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     if (id === microAppId && !isCompactViewport && microAppRegistry[id].ListPane) return
     if (isCompactViewport && id === 'chat') {
       useChatStore.getState().selectChat(null)
+    }
+    if (isCompactViewport) {
+      useShellStore.getState().setCompactDetailActive(false)
     }
     onNavigate?.(id, 'default')
     navigate({ to: '/$microAppId', params: { microAppId: id } })
@@ -549,7 +558,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             ) : null}
           />
         </div>
-        {isCompactViewport && !isInCompactChatConversation ? (
+        {isCompactViewport && !isInCompactSecondaryDetail ? (
           <CompactTabBarWithInbox
             activeId={microAppId}
             onNavigate={handleNavigate}
