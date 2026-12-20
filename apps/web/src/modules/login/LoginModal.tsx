@@ -10,6 +10,14 @@ import {
   getProviderDisplayLabel,
 } from './presentation'
 import { resolveLoginProviderSource } from './provider-model'
+import {
+  CLOUD_REGION_OPTIONS,
+  getCloudRegionOption,
+  resolveCloudRegionFromUrl,
+  resolveInitialCloudRegion,
+  setRememberedCloudRegion,
+  type CloudRegionId,
+} from './constants'
 import { LoginCardShell } from './LoginCardShell'
 import { formatLoginErrorForUser } from './error-messages'
 import { LocalReachabilitySummary } from './LocalReachabilitySummary'
@@ -265,6 +273,18 @@ function ProviderSelectionView({
   const localProvider = providers.find((provider) => resolveLoginProviderSource(provider) === 'local')
   const standaloneProvider = providers.find((provider) => resolveLoginProviderSource(provider) === 'standalone')
 
+  const defaultCloudRegion = resolveCloudRegionFromUrl(cloudProvider?.url)
+  const supportsCloudRegionSwitch = Boolean(cloudProvider && defaultCloudRegion !== null)
+  const [selectedCloudRegion, setSelectedCloudRegion] = useState<CloudRegionId>(
+    () => resolveInitialCloudRegion(cloudProvider?.url),
+  )
+  const activeCloudRegion = getCloudRegionOption(selectedCloudRegion)
+
+  const handleSelectCloudRegion = (region: CloudRegionId) => {
+    setSelectedCloudRegion(region)
+    setRememberedCloudRegion(region)
+  }
+
   if (view === 'other') {
     return (
       <OtherSpaceView
@@ -282,7 +302,9 @@ function ProviderSelectionView({
     {
       id: 'cloud',
       title: '云端空间',
-      description: '用 undefineds 账号登录，数据保存在云端，换设备也能用',
+      description: supportsCloudRegionSwitch
+        ? `用 undefineds 账号登录（${activeCloudRegion.hostLabel}），数据保存在云端，换设备也能用`
+        : '用 undefineds 账号登录，数据保存在云端，换设备也能用',
       provider: cloudProvider,
       unavailableHint: '暂时连不上云端',
     },
@@ -310,6 +332,17 @@ function ProviderSelectionView({
 
   const choose = (choice: SpaceChoice) => {
     if (!choice.provider) return
+    if (choice.id === 'cloud' && supportsCloudRegionSwitch) {
+      setRememberedCloudRegion(selectedCloudRegion)
+      onSelectSpace('cloud')
+      const normalizedDefaultUrl = choice.provider.url.replace(/\/+$/, '').toLowerCase()
+      if (activeCloudRegion.issuerUrl === normalizedDefaultUrl) {
+        onConnect(choice.provider.id)
+      } else {
+        onConnect(activeCloudRegion.issuerUrl)
+      }
+      return
+    }
     if (choice.id !== 'standalone') onSelectSpace(choice.id)
     onConnect(choice.provider.id)
   }
@@ -332,21 +365,54 @@ function ProviderSelectionView({
 
       <div className="mt-5 flex-1 space-y-2 overflow-y-auto">
         {choices.map((choice) => (
-          <button
-            key={choice.id}
-            type="button"
-            disabled={!choice.provider || localLoginStatus.active}
-            onClick={() => choose(choice)}
-            className="flex w-full items-center gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium text-foreground">{choice.title}</span>
-              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                {choice.provider ? choice.description : choice.unavailableHint}
+          <div key={choice.id} className="space-y-1.5">
+            <button
+              type="button"
+              disabled={!choice.provider || localLoginStatus.active}
+              onClick={() => choose(choice)}
+              className="flex w-full items-center gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-foreground">{choice.title}</span>
+                <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                  {choice.provider ? choice.description : choice.unavailableHint}
+                </span>
               </span>
-            </span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-          </button>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+            </button>
+            {choice.id === 'cloud' && supportsCloudRegionSwitch ? (
+              <div
+                role="radiogroup"
+                aria-label="云端空间区域"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-muted/10 px-3 py-1.5 text-xs"
+              >
+                <span className="text-muted-foreground">云端区域</span>
+                <div className="inline-flex rounded-md bg-muted/60 p-0.5">
+                  {CLOUD_REGION_OPTIONS.map((option) => {
+                    const active = option.id === selectedCloudRegion
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={localLoginStatus.active}
+                        onClick={() => handleSelectCloudRegion(option.id)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
+                          active
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {option.shortLabel}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
         ))}
       </div>
 
