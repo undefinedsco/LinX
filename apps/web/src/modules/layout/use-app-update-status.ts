@@ -87,13 +87,16 @@ export function useAppUpdateStatus() {
   )
 
   useEffect(() => {
-    if (import.meta.env.MODE === 'test' || import.meta.env.DEV || hasAutoCheckedRef.current) {
+    // Only the Desktop Electron app checks GitHub binary releases automatically.
+    // Hosted Web, PWA, and mobile native shells (Android/iOS/HarmonyOS) update
+    // via `/version.json` polling in AppUpdateBanner.
+    if (shell.id !== 'desktop' || import.meta.env.MODE === 'test' || import.meta.env.DEV || hasAutoCheckedRef.current) {
       return
     }
 
     hasAutoCheckedRef.current = true
     void refresh(false, 'auto')
-  }, [refresh])
+  }, [refresh, shell.id])
 
   return {
     status,

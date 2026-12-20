@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2, X, AlertCircle, ChevronRight, HardDrive, ArrowLeft, Link2, ShieldAlert } from 'lucide-react'
+import { isCapacitorNative } from '@/lib/pwa/capacitor-bridge'
+import { detectMobilePlatform } from '@/lib/pwa/pwa-runtime'
 import { isLocalAccessHostname } from '@/lib/local-access-url'
 import { cn } from '@/lib/utils'
 import type { LoginModalProps, LoginProviderOption } from './types'
@@ -18,7 +20,7 @@ export function LoginModal(props: LoginModalProps) {
   if (state === 'authenticated' && !storageConflict) return null
 
   return (
-    <LoginCardShell cardSize="auto" cardClassName="min-h-[400px] max-h-[calc(100vh-32px)] has-[[data-login-view=other]]:min-h-0">
+    <LoginCardShell cardSize="auto" cardClassName="min-h-0 sm:min-h-[400px] max-h-[calc(100vh-32px)] has-[[data-login-view=other]]:min-h-0">
       {storageConflict ? (
         <StorageConflictView
           storedAccount={props.storedAccount}
@@ -274,7 +276,9 @@ function ProviderSelectionView({
     )
   }
 
-  const choices: SpaceChoice[] = [
+  const isRemoteOnlyClient = isCapacitorNative() || detectMobilePlatform() !== 'desktop'
+
+  const allChoices: SpaceChoice[] = [
     {
       id: 'cloud',
       title: '云端空间',
@@ -298,6 +302,12 @@ function ProviderSelectionView({
     },
   ]
 
+  // Mobile clients (Android / iOS / HarmonyOS / mobile browsers) cannot host a local
+  // xpod server, so only remote spaces (Cloud + custom Pod URL) are shown.
+  const choices = isRemoteOnlyClient
+    ? allChoices.filter((choice) => choice.id === 'cloud')
+    : allChoices
+
   const choose = (choice: SpaceChoice) => {
     if (!choice.provider) return
     if (choice.id !== 'standalone') onSelectSpace(choice.id)
@@ -313,7 +323,9 @@ function ProviderSelectionView({
         <div className="space-y-1.5">
           <h2 className="text-lg font-semibold text-foreground">登录 LinX</h2>
           <p className="text-xs leading-5 text-muted-foreground">
-            先选你的数据放在哪里。以后可以在 设置 › 空间与服务 里查看。
+            {isRemoteOnlyClient
+              ? '选择你要连接的远程空间，数据与电脑端实时同步。'
+              : '先选你的数据放在哪里。以后可以在 设置 › 空间与服务 里查看。'}
           </p>
         </div>
       </div>

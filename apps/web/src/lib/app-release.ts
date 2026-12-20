@@ -24,21 +24,28 @@ interface ResolveUpdateOptions {
   storage?: Pick<Storage, 'getItem' | 'setItem'>
 }
 
+declare const __LINX_RELEASE_REPO__: string | undefined
+declare const __LINX_APP_VERSION__: string | undefined
+
 const globalScope = globalThis as typeof globalThis & {
   __LINX_RELEASE_REPO__?: unknown
   __LINX_APP_VERSION__?: unknown
 }
 
-const DEFAULT_RELEASE_REPO =
-  typeof globalScope.__LINX_RELEASE_REPO__ === 'string'
+const compiledReleaseRepo = typeof __LINX_RELEASE_REPO__ === 'string'
+  ? __LINX_RELEASE_REPO__
+  : typeof globalScope.__LINX_RELEASE_REPO__ === 'string'
     ? globalScope.__LINX_RELEASE_REPO__
     : 'undefinedsco/LinX'
-const DEFAULT_APP_VERSION =
-  normalizeVersion(
-    typeof globalScope.__LINX_APP_VERSION__ === 'string'
-      ? globalScope.__LINX_APP_VERSION__
-      : '0.0.0',
-  ) || '0.0.0'
+
+const compiledAppVersion = typeof __LINX_APP_VERSION__ === 'string'
+  ? __LINX_APP_VERSION__
+  : typeof globalScope.__LINX_APP_VERSION__ === 'string'
+    ? globalScope.__LINX_APP_VERSION__
+    : '0.0.0'
+
+const DEFAULT_RELEASE_REPO = compiledReleaseRepo
+const DEFAULT_APP_VERSION = normalizeVersion(compiledAppVersion) || '0.0.0'
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000
 
 // App releases are tagged linx-v<version>; CLI releases use linx-cli-v<version>.
