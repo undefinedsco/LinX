@@ -3,7 +3,7 @@ import { InboxList } from '../../ui/InboxList'
 import { useInboxListPaneController } from './useInboxListPaneController'
 
 export function InboxListPane(props: MicroAppPaneProps) {
-  const controller = useInboxListPaneController()
+  const controller = useInboxListPaneController({ compact: props.compact })
 
   return <InboxList {...controller} compactNavigation={props.compactNavigation} />
 }

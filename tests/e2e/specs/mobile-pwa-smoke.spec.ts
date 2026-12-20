@@ -48,7 +48,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await page.goto('/device?code=xk92m4p1')
 
     await expect(page).toHaveTitle('LinX')
-    await expect(page.getByRole('heading', { name: '批准无头设备接入你的 Pod' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: '批准新设备接入你的空间' })).toBeVisible({ timeout: 15_000 })
     await expect.poll(async () => {
       return page.evaluate(() => window.sessionStorage.getItem('linx-post-login-path'))
     }, { timeout: 15_000 }).toBe('/device?code=XK92-M4P1')
@@ -109,7 +109,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await assistantRow.click()
     await expect(page.getByRole('button', { name: '返回聊天列表' })).toBeVisible({ timeout: 15_000 })
     await expect(nav).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '切换对话' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '切换对话' })).toHaveCount(0)
     // Verify current model pill is visible in Composer and opens the model switcher dialog
     const modelButton = page.getByRole('button', { name: /切换模型，当前/ })
     await expect(modelButton).toBeVisible({ timeout: 15_000 })
@@ -118,6 +118,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     await modelButton.click()
     await expect(page.getByRole('dialog', { name: '执行条件' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByLabel('在哪里运行')).toHaveCount(0)
     await page.waitForTimeout(250)
     await maybeShot(page, '03b-mobile-model-switcher.png')
     await page.keyboard.press('Escape')
@@ -130,12 +131,6 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '03c-mobile-chat-sent.png')
 
-    // Open POA switcher popover — verify single POA entry & no "新建话题"
-    await page.getByRole('button', { name: '切换对话' }).click()
-    await expect(page.getByText('唯一主入口')).toBeVisible()
-    await expect(page.getByText('新建话题')).toHaveCount(0)
-    await page.keyboard.press('Escape')
-
     // Return to Chat List via `<` back button -> 3-tab bottom bar reappears
     await page.getByRole('button', { name: '返回聊天列表' }).click()
     await expect(chatList).toBeVisible({ timeout: 15_000 })
@@ -143,7 +138,8 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     // 3. Open ⋯ utility menu -> PWA guide dialog
     await page.getByRole('button', { name: '更多功能与设备' }).click()
-    await expect(page.getByRole('menuitem', { name: '无头设备扫码批准' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: '设备扫码接入' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: '助手做事的方法' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '添加到主屏幕与通知' })).toBeVisible()
     await page.waitForTimeout(250)
     await maybeShot(page, '04-mobile-more-menu.png')
@@ -155,11 +151,71 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await maybeShot(page, '05-mobile-pwa-guide.png')
     await page.keyboard.press('Escape')
 
-    // 4. Switch to 收件箱 tab and wait for InboxList to finish loading
+    // 4. Seed a real high-risk approval in the live Pod, open 收件箱, verify Slide-to-Approve on mobile
+    await page.evaluate(async () => {
+      const db = (window as any).__SOLID_DB__
+      const podUrl = (window as any).__SOLID_DB_POD_URL__ as string
+      const authFetch = db?.getDialect?.()?.getAuthenticatedFetch?.() as typeof fetch
+      const base = podUrl.replace(/\/?$/, '/')
+      const now = new Date()
+      const yyyy = String(now.getUTCFullYear())
+      const mm = String(now.getUTCMonth() + 1).padStart(2, '0')
+      const dd = String(now.getUTCDate()).padStart(2, '0')
+      const docUrl = `${base}.data/approvals/${yyyy}/${mm}/${dd}.ttl`
+      const ttl = [
+        '@prefix udfs: <https://undefineds.co/ns#> .',
+        '@prefix odrl: <http://www.w3.org/ns/odrl/2/> .',
+        '@prefix dcterms: <http://purl.org/dc/terms/> .',
+        '@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .',
+        '',
+        `<#mobile-high-risk-demo> a udfs:ApprovalRequest ;`,
+        `  udfs:session <${base}sessions/demo> ;`,
+        `  udfs:toolCallId "call-mobile-demo-1" ;`,
+        `  udfs:toolName "git_push" ;`,
+        `  odrl:target <${base}releases/linx-v0.3.54> ;`,
+        `  odrl:action odrl:delete ;`,
+        `  udfs:risk "high" ;`,
+        `  udfs:status "pending" ;`,
+        `  udfs:reason "推送并发布移动端新版本" ;`,
+        `  dcterms:created "${now.toISOString()}"^^xsd:dateTime .`,
+        '',
+      ].join('\n')
+      const res = await authFetch(docUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'text/turtle; charset=utf-8' },
+        body: ttl,
+      })
+      if (!res.ok) throw new Error(`PUT high-risk approval failed: ${res.status}`)
+      try {
+        const { queryClient } = await import('/src/providers/query-provider.tsx')
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['inbox'] }),
+          queryClient.invalidateQueries({ queryKey: ['inbox', 'approvals'] }),
+        ])
+      } catch {
+        // production build bundle without /src Vite import
+      }
+    })
+
     await nav.getByRole('button', { name: /收件箱/ }).click()
     await expect(page.getByRole('group', { name: '收件箱视图' })).toBeVisible({ timeout: 20_000 })
+    const approvalCard = page.getByRole('listbox', { name: '收件箱' }).getByRole('option').first()
+    await expect(approvalCard).toBeVisible({ timeout: 20_000 })
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '06-mobile-inbox.png')
+
+    await approvalCard.click()
+    await expect(page.getByTestId('slide-to-approve')).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toHaveCount(0)
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '06b-mobile-inbox-high-risk-slide.png')
+
+    // Confirm high-risk approval via keyboard accessibility on SlideToApprove
+    await page.getByTestId('slide-to-approve').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('slide-to-approve')).toHaveCount(0, { timeout: 15_000 })
+    await page.getByRole('button', { name: '返回收件箱' }).click()
+    await expect(nav).toBeVisible({ timeout: 15_000 })
 
     // 5. Seed a real Markdown file in the live Pod and verify Files + Markdown highlight-to-dispatch
     const seededFileUri = await page.evaluate(async () => {
@@ -202,32 +258,39 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     await blueprintRow.click()
     await expect(page.getByTestId('markdown-section-chips')).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toHaveCount(0)
+    await expect(page.locator('[aria-label="文件详情 head"]')).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
 
-    // Tap section chip -> floating dispatch bar -> 交给 POA 推进这段 -> returns to /chat with citation
+    // Tap section chip -> floating dispatch bar -> 交给助手推进这段 -> returns to /chat with citation
     await page.getByRole('button', { name: '1. 移动端 PWA 验收' }).click()
     await expect(page.getByTestId('markdown-dispatch-bar')).toBeVisible()
     await maybeShot(page, '08-mobile-files-markdown-dispatch.png')
 
-    await page.getByRole('button', { name: '交给 POA 推进这段' }).click()
+    await page.getByRole('button', { name: '交给助手推进这段' }).click()
     await expect(page).toHaveURL(/\/chat/, { timeout: 15_000 })
     await expect(page.getByTestId('composer-citation')).toBeVisible({ timeout: 15_000 })
     await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail), Profile
+    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail)
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '设置' }).click()
     await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
     await expect(page.getByTestId('micro-app-content-head')).toHaveCount(0)
+    await expect(nav).toHaveCount(0)
     await expect(page.getByText('主屏幕与锁屏通知')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Enter（Shift + Enter 换行）')).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '10-mobile-settings-general.png')
 
     await page.getByRole('button', { name: '设置' }).first().click()
-    await page.getByRole('button', { name: /本机服务/ }).click()
-    await expect(page.getByText('无头设备配对')).toBeVisible({ timeout: 10_000 })
+    await expect(nav).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: /设备与后台/ }).click()
+    await expect(nav).toHaveCount(0)
+    await expect(page.getByText('设备扫码配对')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole('button', { name: '扫码批准' })).toBeVisible()
+    await expect(page.getByText('管理本机服务')).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '11-mobile-settings-runtime.png')
 
@@ -235,20 +298,24 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await page.getByRole('menuitem', { name: '模型连接' }).click()
     await expect(page).toHaveURL(/\/model-services/, { timeout: 15_000 })
     await expect(page.getByTestId('model-services-mobile-list')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: '详情', exact: true })).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '12-mobile-model-services-list.png')
 
-    await page.getByRole('button', { name: '详情' }).click()
+    // Tap first provider item in the list to enter detail view
+    await page.getByRole('listbox', { name: 'AI 服务' }).getByRole('option').first().click()
     await expect(page.getByTestId('model-services-mobile-detail')).toBeVisible({ timeout: 15_000 })
+    await expect(nav).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '13-mobile-model-services-detail.png')
 
     await page.getByRole('button', { name: '返回模型提供商列表' }).click()
     await expect(page.getByTestId('model-services-mobile-list')).toBeVisible({ timeout: 10_000 })
+    await expect(nav).toBeVisible({ timeout: 10_000 })
 
     // 7. Navigate to /device?code=XK92-M4P1 while logged in and verify approval UI
     await page.goto('/device?code=XK92-M4P1')
-    await expect(page.getByRole('heading', { name: '批准无头设备接入你的 Pod' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: '批准新设备接入你的空间' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByLabel(/核对 8 位配对码/)).toHaveValue('XK92-M4P1')
     await expect(page.getByRole('button', { name: '批准接入' })).toBeEnabled()
     await expectNoHorizontalOverflow(page)

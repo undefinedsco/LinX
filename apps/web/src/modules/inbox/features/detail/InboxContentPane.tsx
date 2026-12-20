@@ -6,7 +6,7 @@ import { InboxListPane } from '../list/InboxListPane'
 import { useInboxContentPaneController } from './useInboxContentPaneController'
 
 export function InboxContentPane({ compact = false, compactNavigation, theme }: MicroAppPaneProps) {
-  const controller = useInboxContentPaneController()
+  const controller = useInboxContentPaneController({ compact })
 
   if (controller.isLoading) {
     return (

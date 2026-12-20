@@ -19,6 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
 import type { MicroAppId } from './micro-app-registry'
 
 export interface CompactMoreMenuProps {
@@ -42,6 +43,8 @@ export function CompactMoreMenu({
   onOpenSettings,
   onSignOut,
 }: CompactMoreMenuProps) {
+  const { env } = usePwaEnvironment()
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -62,15 +65,15 @@ export function CompactMoreMenu({
         </DropdownMenuLabel>
         <DropdownMenuItem onSelect={onOpenDeviceApprove} className="cursor-pointer">
           <QrCode className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>无头设备扫码批准</span>
+          <span>设备扫码接入</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenPwaGuide} className="cursor-pointer">
           <Smartphone className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>添加到主屏幕与通知</span>
+          <span>{env.isNativeApp ? '通知提醒' : '添加到主屏幕与通知'}</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenAgentMethod} className="cursor-pointer">
           <Compass className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>POA 做事的方法</span>
+          <span>助手做事的方法</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">

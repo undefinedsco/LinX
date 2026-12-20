@@ -7,9 +7,14 @@ import { create } from 'zustand'
 interface ShellStore {
   signOutOpen: boolean
   setSignOutOpen: (open: boolean) => void
+  /** Compact model-services detail view owns the screen instead of the bottom tabs. */
+  compactDetailActive: boolean
+  setCompactDetailActive: (active: boolean) => void
 }
 
 export const useShellStore = create<ShellStore>((set) => ({
   signOutOpen: false,
   setSignOutOpen: (signOutOpen) => set({ signOutOpen }),
+  compactDetailActive: false,
+  setCompactDetailActive: (compactDetailActive) => set({ compactDetailActive }),
 }))

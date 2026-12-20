@@ -8,7 +8,12 @@ import type { StartupView } from '@/lib/micro-apps/startup'
 import type { AppUpdateStatus } from '@/types/electron-api'
 import type { AppearancePreference as ThemePreference } from '../domain/notification-model'
 import type { NotificationPrefKey, NotificationPrefs } from '../domain/notification-model'
-import { SETTINGS_SECTIONS, settingsSectionTitle, type SettingsSectionId } from '../domain/section-model'
+import {
+  getSettingsSectionsForViewport,
+  settingsSectionTitle,
+  type SettingsSectionId,
+  type SettingsSectionItem,
+} from '../domain/section-model'
 import { AdvancedDisclosure } from './AdvancedDisclosure'
 import { SettingsNavigation } from './SettingsNavigation'
 
@@ -20,6 +25,7 @@ export interface SettingsContentViewProps {
   releaseAvailable: boolean
   updateCheckedAtLabel: string | null
   isDesktop: boolean
+  isNativeApp?: boolean
   shell: {
     label: string
     description: string
@@ -35,6 +41,8 @@ export interface SettingsContentViewProps {
   /** Narrow windows show one level at a time: the section list, then one section. */
   compact: boolean
   compactNavigation?: ReactNode
+  /** Section list for the active viewport (mobile swaps desktop-only labels). */
+  compactNavigationItems?: readonly SettingsSectionItem[]
   showSectionList: boolean
   navigationHints: Partial<Record<SettingsSectionId, string>>
   onSelectSection: (section: SettingsSectionId) => void
@@ -54,6 +62,9 @@ export interface SettingsContentViewProps {
 }
 
 export function SettingsContentView(props: SettingsContentViewProps) {
+  const isMobileOrCompact = props.compact || !props.isDesktop
+  const sectionItems = props.compactNavigationItems ?? getSettingsSectionsForViewport(isMobileOrCompact)
+
   if (props.compact && props.showSectionList) {
     return (
       <div className="flex h-full flex-col bg-layout-list-item">
@@ -62,7 +73,7 @@ export function SettingsContentView(props: SettingsContentViewProps) {
           {props.compactNavigation}
         </header>
         <SettingsNavigation
-          items={SETTINGS_SECTIONS}
+          items={sectionItems}
           selectedId={props.selectedSection}
           onSelect={props.onSelectSection}
           trailing={props.navigationHints}
@@ -104,7 +115,7 @@ export function SettingsContentView(props: SettingsContentViewProps) {
             设置
           </Button>
           <span className="flex-1 truncate text-center text-sm font-medium">
-            {settingsSectionTitle(props.selectedSection)}
+            {settingsSectionTitle(props.selectedSection, isMobileOrCompact)}
           </span>
           <div className="flex min-w-10 shrink-0 justify-end">
             {props.compactNavigation}
@@ -113,7 +124,7 @@ export function SettingsContentView(props: SettingsContentViewProps) {
       ) : null}
       <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
         {props.compact ? null : (
-          <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection)}</h2>
+          <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection, isMobileOrCompact)}</h2>
         )}
         {content}
       </div>
@@ -165,12 +176,13 @@ function GeneralSection({
   startupView,
   setStartupView,
   isDesktop,
+  isNativeApp,
   pwaStatusLabel,
   openPwaGuide,
 }: SettingsContentViewProps) {
   return (
     <>
-      <SettingsGroup title="外观" note="桌面版和网页版用同一个外观设置。">
+      <SettingsGroup title="外观" note={compact ? '浅色、深色或跟随系统外观。' : '桌面版和网页版用同一个外观设置。'}>
         <div role="radiogroup" aria-label="外观" className="flex gap-1 p-1.5">
           {THEME_OPTIONS.map((option) => {
             const selected = themePreference === option.id
@@ -229,8 +241,10 @@ function GeneralSection({
           </SettingsRow>
         ))}
         {(compact || !isDesktop) && openPwaGuide ? (
-          <SettingsRow label="主屏幕与锁屏通知">
-            <span className="text-xs text-muted-foreground">{pwaStatusLabel ?? '网页模式'}</span>
+          <SettingsRow label={isNativeApp ? '系统通知' : '主屏幕与锁屏通知'}>
+            {isNativeApp ? null : (
+              <span className="text-xs text-muted-foreground">{pwaStatusLabel ?? '网页模式'}</span>
+            )}
             <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openPwaGuide}>
               配置
             </Button>
@@ -238,9 +252,11 @@ function GeneralSection({
         ) : null}
       </SettingsGroup>
 
-      <SettingsGroup title="发送">
-        <SettingsRow label="发送消息">Enter（Shift + Enter 换行）</SettingsRow>
-      </SettingsGroup>
+      {compact ? null : (
+        <SettingsGroup title="发送">
+          <SettingsRow label="发送消息">Enter（Shift + Enter 换行）</SettingsRow>
+        </SettingsGroup>
+      )}
     </>
   )
 }
@@ -259,6 +275,7 @@ function ModelsSection({ openModelServices }: SettingsContentViewProps) {
 function RuntimeSection({
   compact,
   isDesktop,
+  isNativeApp,
   shell,
   runningTaskCount = 0,
   pwaStatusLabel,
@@ -270,7 +287,7 @@ function RuntimeSection({
 }: SettingsContentViewProps) {
   return (
     <>
-      {isDesktop ? (
+      {isDesktop && !compact ? (
         <SettingsGroup note="停止后，存在这台电脑上的聊天和文件暂时打不开。云端空间不受影响。">
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <span className="text-sm">查看、重启或停止本机服务</span>
@@ -281,19 +298,19 @@ function RuntimeSection({
       {compact || !isDesktop ? (
         <SettingsGroup
           title="后台运行与设备"
-          note="手机与浏览器通过 Pod 实时同步后台任务与审批；无头工作站可用扫码配对接入。"
+          note="手机与浏览器通过空间实时同步后台任务与审批；新设备可用扫码配对接入。"
         >
           <SettingsRow label="后台任务">
             <span>{runningTaskCount > 0 ? `${runningTaskCount} 个进行中` : '当前空闲'}</span>
           </SettingsRow>
           {openDeviceApprove ? (
-            <SettingsRow label="无头设备配对">
+            <SettingsRow label="设备扫码配对">
               <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openDeviceApprove}>
                 扫码批准
               </Button>
             </SettingsRow>
           ) : null}
-          {openPwaGuide ? (
+          {openPwaGuide && !isNativeApp ? (
             <SettingsRow label="主屏幕与锁屏通知">
               <span className="text-xs text-muted-foreground">{pwaStatusLabel ?? '网页模式'}</span>
               <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openPwaGuide}>

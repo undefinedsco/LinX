@@ -442,6 +442,54 @@ describe('PrimaryLayout', () => {
     }
   })
 
+  it('hides the bottom tab bar on compact Settings section and shell compact detail views', async () => {
+    const { useSettingsStore } = await import('@/modules/settings/store')
+    const { useShellStore } = await import('./shell-store')
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      useSettingsStore.setState({ compactLevel: 'list' })
+      useShellStore.setState({ compactDetailActive: false })
+      const settingsView = render(<PrimaryLayout microAppId="settings" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+
+      act(() => {
+        useSettingsStore.setState({ compactLevel: 'section' })
+      })
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+
+      act(() => {
+        useSettingsStore.setState({ compactLevel: 'list' })
+      })
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+      settingsView.unmount()
+
+      render(<PrimaryLayout microAppId="chat" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+      act(() => {
+        useShellStore.setState({ compactDetailActive: true })
+      })
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+      useSettingsStore.setState({ compactLevel: 'list' })
+      useShellStore.setState({ compactDetailActive: false })
+    }
+  })
+
   it('hides the application shell after sign out', () => {
     mockSessionState.isLoggedIn = false
 

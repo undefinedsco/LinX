@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useChatStore } from '@/modules/chat/store'
+import { useShellStore } from '@/modules/layout/shell-store'
 import { chatOps } from '@/modules/chat/collections'
 import { useSession } from '@/providers/solid-session-context'
 import { useInboxStore } from '../../app/store'
@@ -29,7 +30,7 @@ function formatTime(value: string | undefined) {
   return date.toLocaleString('zh-CN')
 }
 
-export function useInboxContentPaneController() {
+export function useInboxContentPaneController({ compact = false }: { compact?: boolean } = {}) {
   const [reason, setReason] = useState('')
   const [noteOpen, setNoteOpen] = useState(false)
   const [inputAnswer, setInputAnswer] = useState('')
@@ -251,6 +252,14 @@ export function useInboxContentPaneController() {
   }
 
   const auditTime = selectedItem?.audit ? formatTime(String(selectedItem.audit.createdAt ?? '')) : null
+  const compactDetailActive = compact && !isLoading && Boolean(selectedItem)
+
+  useEffect(() => {
+    useShellStore.getState().setCompactDetailActive(compactDetailActive)
+    return () => {
+      useShellStore.getState().setCompactDetailActive(false)
+    }
+  }, [compactDetailActive])
 
   return {
     selectedItem,
