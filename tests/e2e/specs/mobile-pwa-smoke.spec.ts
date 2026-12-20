@@ -110,8 +110,25 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(page.getByRole('button', { name: '返回聊天列表' })).toBeVisible({ timeout: 15_000 })
     await expect(nav).toHaveCount(0)
     await expect(page.getByRole('button', { name: '切换对话' })).toBeVisible()
+    // Verify current model pill is visible in Composer and opens the model switcher dialog
+    const modelButton = page.getByRole('button', { name: /切换模型，当前/ })
+    await expect(modelButton).toBeVisible({ timeout: 15_000 })
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '03-mobile-chat-conversation.png')
+
+    await modelButton.click()
+    await expect(page.getByRole('dialog', { name: '执行条件' })).toBeVisible({ timeout: 10_000 })
+    await page.waitForTimeout(250)
+    await maybeShot(page, '03b-mobile-model-switcher.png')
+    await page.keyboard.press('Escape')
+
+    // Send a real message in the Composer and verify it renders immediately in the timeline
+    const composerInput = page.getByRole('textbox', { name: '消息' })
+    await composerInput.fill('你好，请简短回复收到')
+    await page.getByRole('button', { name: '发送' }).click()
+    await expect(page.getByText('你好，请简短回复收到')).toBeVisible({ timeout: 15_000 })
+    await expectNoHorizontalOverflow(page)
+    await maybeShot(page, '03c-mobile-chat-sent.png')
 
     // Open POA switcher popover — verify single POA entry & no "新建话题"
     await page.getByRole('button', { name: '切换对话' }).click()
