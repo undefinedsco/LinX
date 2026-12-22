@@ -102,6 +102,8 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const toRepository = loadedToRepository
 
   const [firstLoadDone, setFirstLoadDone] = useState(false)
+  const firstLoadDoneRef = useRef(false)
+  firstLoadDoneRef.current = firstLoadDone
   const webId = props.session.info.webId
   const selectedChatId = props.selectedChatId
   // assistant-ui loads the history once; later Pod updates merge in place without remounting.
@@ -154,9 +156,9 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   useEffect(() => {
     if (!isSharedRoom) return
     const subscribe = (runtime.conversation as { subscribe?: (listener: () => void) => () => void }).subscribe
-    return typeof subscribe === 'function'
-      ? subscribe.call(runtime.conversation, () => { void refreshFromPod().catch(() => undefined) })
-      : undefined
+    if (typeof subscribe !== 'function') return undefined
+    if (firstLoadDoneRef.current) void refreshFromPod().catch(() => undefined)
+    return subscribe.call(runtime.conversation, () => { void refreshFromPod().catch(() => undefined) })
   }, [isSharedRoom, refreshFromPod, runtime.conversation])
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
