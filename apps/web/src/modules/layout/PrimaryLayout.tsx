@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { agentResource } from '@undefineds.co/models'
 import { Button } from '@/components/ui/button'
@@ -25,7 +25,6 @@ import { useSpaceStatus } from '@/modules/profile/useSpaceStatus'
 import { useSettingsStore, type SettingsSectionId } from '@/modules/settings/store'
 import { InboxRailButton } from '@/modules/inbox/components/InboxRailButton'
 import { useInboxSummary } from '@/modules/inbox/collections'
-import { ServiceManagementDialog } from '@/modules/settings/features/service/ServiceManagementDialog'
 import { AgentMethodDialogHost } from '@/modules/my-ai/features/AgentMethodDialog'
 import { useOpenAgentMethod } from '@/modules/my-ai/app/open-method'
 import { requestSignOut, requestSwitchAccount } from '@/modules/login/login-utils'
@@ -43,6 +42,12 @@ import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
 import { useChatStore } from '@/modules/chat/store'
+
+const ServiceManagementDialog = lazy(() =>
+  import('@/modules/settings/features/service/ServiceManagementDialog').then((mod) => ({
+    default: mod.ServiceManagementDialog,
+  })),
+)
 
 interface PrimaryLayoutProps {
   microAppId: MicroAppId
@@ -578,10 +583,14 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
         ) : null}
       </div>
 
-      <ServiceManagementDialog
-        open={isServiceMgmtOpen}
-        onOpenChange={setIsServiceMgmtOpen}
-      />
+      {isServiceMgmtOpen ? (
+        <Suspense fallback={null}>
+          <ServiceManagementDialog
+            open={isServiceMgmtOpen}
+            onOpenChange={setIsServiceMgmtOpen}
+          />
+        </Suspense>
+      ) : null}
       <PwaGuideDialog
         open={isPwaGuideOpen}
         onOpenChange={setIsPwaGuideOpen}

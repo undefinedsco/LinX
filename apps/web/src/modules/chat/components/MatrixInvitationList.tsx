@@ -35,7 +35,12 @@ function readDismissedMatrixBanner(): boolean {
   }
 }
 
-export function MatrixInvitationList() {
+export interface MatrixInvitationListProps {
+  /** Optional callback after selecting a joined group chat (e.g. navigate from Inbox to /chat). */
+  onOpenChat?: (chatId: string) => void
+}
+
+export function MatrixInvitationList({ onOpenChat }: MatrixInvitationListProps = {}) {
   const matrixAccess = usePodInterfaceAccess()
   const { db } = useSolidDatabase()
   const [invitations, setInvitations] = useState<MatrixRoomInvitation[]>([])
@@ -132,7 +137,10 @@ export function MatrixInvitationList() {
             size="sm"
             variant="outline"
             className="h-7 shrink-0 px-2"
-            onClick={() => selectChat(joined.chatId)}
+            onClick={() => {
+              selectChat(joined.chatId)
+              onOpenChat?.(joined.chatId)
+            }}
           >
             打开
           </Button>

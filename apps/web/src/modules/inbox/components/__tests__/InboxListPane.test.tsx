@@ -1,9 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const mockNavigate = vi.fn()
 const mockUseInboxStore = vi.fn()
 const mockUseInboxItems = vi.fn()
 const mockUseInboxSummary = vi.fn()
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mockNavigate,
+}))
+
+vi.mock('@/modules/chat/components/MatrixInvitationList', () => ({
+  MatrixInvitationList: () => null,
+}))
 
 vi.mock('../../app/store', () => ({
   useInboxStore: (selector: (state: unknown) => unknown) => mockUseInboxStore(selector),

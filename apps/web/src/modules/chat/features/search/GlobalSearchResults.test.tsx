@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }))
 vi.mock('@tanstack/react-db', () => ({
   useLiveQuery: () => ({ data: mocks.contacts }),
 }))
-vi.mock('@/modules/contacts', () => ({
+vi.mock('@/modules/contacts/collections', () => ({
   contactCollection: {},
   contactOps: { findOrCreateChat: (...args: unknown[]) => mocks.findOrCreateChat(...args) },
 }))
