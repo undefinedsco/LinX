@@ -154,18 +154,24 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
           console.warn('[PodCollectionsBootstrap] Failed to refresh staged LinX welcome chat:', error)
         })
 
-        const nextUnsubscribe = await chatOps.subscribeToPod()
-        if (!isCurrentBootstrap()) {
-          nextUnsubscribe()
-          return
-        }
-        unsubscribe = nextUnsubscribe
+        const subscriptionPromise = chatOps.subscribeToPod()
+          .then((nextUnsubscribe) => {
+            if (!isCurrentBootstrap()) {
+              nextUnsubscribe()
+              return
+            }
+            unsubscribe = nextUnsubscribe
+          })
+          .catch((error) => {
+            console.warn('[PodCollectionsBootstrap] Failed to subscribe chat collections:', error)
+          })
 
         const result = await chatOps.ensureLinxWelcome({ force })
         if (isCurrentBootstrap()) {
           clearAssistantSetupFailure()
           applyWelcomeResult(result)
         }
+        await subscriptionPromise
       })
       .catch((cause) => {
         if (!isCurrentBootstrap()) return
