@@ -52,6 +52,38 @@ const MAX_CACHED_THREAD_ITEMS = 500
 const MAX_CACHED_MESSAGE_ROW_IDS = 1000
 const THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS = 5_000
 const ABSOLUTE_IRI = /^[a-zA-Z][a-zA-Z\d+.-]*:/
+const SINGLE_SEGMENT_CHAT_ID_RE = /^[A-Za-z0-9._-]+$/u
+
+/**
+ * Only the 10 columns read by `messageRecordToItem` and visibility filtering.
+ * Omitting the 13 unused OPTIONAL columns eliminates ~60-70% of per-row OPTIONAL
+ * triple lookups in Xpod's SPARQL engine.
+ */
+const MESSAGE_QUERY_COLUMNS = {
+  id: (Message as any).id,
+  chat: (Message as any).chat,
+  thread: (Message as any).thread,
+  maker: (Message as any).maker,
+  role: (Message as any).role,
+  content: (Message as any).content,
+  richContent: (Message as any).richContent,
+  status: (Message as any).status,
+  metadata: (Message as any).metadata,
+  createdAt: (Message as any).createdAt,
+}
+
+function scopedMessageTableForChat(chatId: string): typeof Message {
+  const endpoint = typeof (Message as any)?.getSparqlEndpoint === 'function'
+    ? (Message as any).getSparqlEndpoint()
+    : undefined
+  if (endpoint !== '/.data/-/sparql' || !SINGLE_SEGMENT_CHAT_ID_RE.test(chatId)) {
+    return Message
+  }
+  const scopedEndpoint = `/.data/chat/${encodeURIComponent(chatId)}/-/sparql`
+  const scoped = Object.create(Message)
+  scoped.getSparqlEndpoint = () => scopedEndpoint
+  return scoped
+}
 
 interface ThreadItemCursor {
   createdAt: Date
@@ -838,8 +870,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const normalizedThreadId = extractThreadId(threadId) ?? threadId
     const thread = this.buildThreadUri(chatId, normalizedThreadId)
     const normalizedOrder = normalizeThreadItemOrder(order)
-    const createOrderedQuery = () => {
-      let query: any = this.db.select().from(Message).where({ thread })
+    const scopedTable = scopedMessageTableForChat(chatId)
+    const createOrderedQuery = (table: typeof Message) => {
+      let query: any = this.db.select(MESSAGE_QUERY_COLUMNS as any).from(table as any).where({ thread })
       if (typeof query.orderBy === 'function') {
         query = query.orderBy(
           normalizedOrder === 'desc' ? desc((Message as any).createdAt) : asc((Message as any).createdAt),
@@ -848,43 +881,57 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       }
       return query
     }
-    const executeQuery = async (query: any, queryLimit: number): Promise<any[]> => {
-      query = query.limit(queryLimit)
-      return withTimeout<any[]>(
-        query.execute(),
+    const executeQuery = async (buildQuery: (table: typeof Message) => any, queryLimit: number): Promise<any[]> => {
+      const runOnTable = (table: typeof Message) => withTimeout<any[]>(
+        buildQuery(table).limit(queryLimit).execute(),
         POD_MESSAGE_QUERY_TIMEOUT_MS,
         `Timed out loading messages for thread ${threadId}`,
       )
+      if (scopedTable === Message) {
+        return runOnTable(Message)
+      }
+      try {
+        return await runOnTable(scopedTable)
+      } catch {
+        // Container-scoped endpoint may 404 before first message or for non-chat parents.
+        return runOnTable(Message)
+      }
     }
 
     if (!cursor) {
-      return executeQuery(createOrderedQuery(), limit)
+      return executeQuery(createOrderedQuery, limit)
     }
 
     // Current local Xpod rejects a single FILTER OR composite cursor. Split it
     // into two bounded queries: the remaining ID tie-break rows at the cursor
     // timestamp, followed by the strict timestamp range.
-    let tieQuery = createOrderedQuery()
-    if (typeof tieQuery.whereCursor === 'function') {
-      tieQuery = tieQuery.whereCursor(and(
-        eq((Message as any).createdAt, cursor.createdAt),
-        gt((Message as any).id, cursor.rowId),
-      ))
+    const buildTieQuery = (table: typeof Message) => {
+      let tieQuery = createOrderedQuery(table)
+      if (typeof tieQuery.whereCursor === 'function') {
+        tieQuery = tieQuery.whereCursor(and(
+          eq((Message as any).createdAt, cursor.createdAt),
+          gt((Message as any).id, cursor.rowId),
+        ))
+      }
+      return tieQuery
     }
-    const tieRows = (await executeQuery(tieQuery, limit)).filter((row) => {
+    const tieRows = (await executeQuery(buildTieQuery, limit)).filter((row) => {
       const rowCursor = cursorFromMessageRow(row, order)
       return rowCursor.createdAt.getTime() === cursor.createdAt.getTime()
         && rowCursor.rowId > cursor.rowId
     })
     if (tieRows.length >= limit) return tieRows.slice(0, limit)
 
-    let rangeQuery = createOrderedQuery()
-    if (typeof rangeQuery.where === 'function') {
-      rangeQuery = rangeQuery.where(normalizedOrder === 'desc'
-        ? lt((Message as any).createdAt, cursor.createdAt)
-        : gt((Message as any).createdAt, cursor.createdAt))
+    const buildRangeQuery = (table: typeof Message) => {
+      let rangeQuery = createOrderedQuery(table)
+      if (typeof rangeQuery.where === 'function') {
+        rangeQuery = rangeQuery.where(normalizedOrder === 'desc'
+          ? lt((Message as any).createdAt, cursor.createdAt)
+          : gt((Message as any).createdAt, cursor.createdAt))
+      }
+      return rangeQuery
     }
-    const rangeRows = (await executeQuery(rangeQuery, limit - tieRows.length)).filter((row) => {
+    const rangeRows = (await executeQuery(buildRangeQuery, limit - tieRows.length)).filter((row) => {
       const rowTime = cursorFromMessageRow(row, order).createdAt.getTime()
       return normalizedOrder === 'desc'
         ? rowTime < cursor.createdAt.getTime()
@@ -1748,7 +1795,7 @@ WHERE { GRAPH <${graphUri}> { ${wherePatterns.join(' ')} } }
     // interpolating them into a Pod query or deleting without proof.
     if (!/^[A-Za-z0-9.-]+$/u.test(attachmentId)) return true
     try {
-      let query: any = this.db.select().from(Message)
+      let query: any = this.db.select(MESSAGE_QUERY_COLUMNS as any).from(Message)
       if (typeof query.where === 'function') {
         query = query.where(like((Message as any).richContent, `%${attachmentId}%`))
       }

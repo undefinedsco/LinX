@@ -40,7 +40,12 @@ import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
 import { normalizeToolCallArguments } from './tool-call-protocol'
-import { executePodFileTool, isPodFileTool } from './pod-file-tools'
+import {
+  CLOUD_POD_DISK_TOOLS,
+  describePodFileToolProgress,
+  executePodFileTool,
+  isPodFileTool,
+} from './pod-file-tools'
 import { toAutoJudgeGrant } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent } from '@/modules/inbox/domain/grant-agent'
 import { normalizeMessageCitation, withCitedSource } from '../../domain/message-citation'
@@ -102,7 +107,15 @@ type LocalChatKitStorePort = ChatKitStore<StoreContext> & {
   getSeededThreadIdsForChat?: (chatId: string) => string[] | null
 }
 
-type ModelMessage = { role: string; content: string | ModelContentPart[] }
+type ModelToolCallMessage = {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+type ModelMessage =
+  | { role: string; content: string | ModelContentPart[] | null; tool_calls?: ModelToolCallMessage[] }
+  | { role: 'tool'; tool_call_id: string; content: string }
 
 class ProviderCapabilityError extends Error {
   constructor(provider: string, capability: string) {
@@ -228,9 +241,17 @@ export interface NonStreamingResult {
 
 export type ChatKitResult = StreamingResult | NonStreamingResult
 
+interface ModelToolCallDelta {
+  index: number
+  id?: string
+  name?: string
+  argumentsDelta?: string
+}
+
 interface ModelStreamChunk {
   text: string
   annotations: ChatKitAnnotation[]
+  toolCalls?: ModelToolCallDelta[]
 }
 
 interface ModelResponse {
@@ -416,7 +437,45 @@ function coerceModelStreamChunk(chunk: ModelStreamChunk | string): ModelStreamCh
     : {
         text: typeof chunk?.text === 'string' ? chunk.text : '',
         annotations: Array.isArray(chunk?.annotations) ? chunk.annotations : [],
+        ...(Array.isArray(chunk?.toolCalls) && chunk.toolCalls.length > 0 ? { toolCalls: chunk.toolCalls } : {}),
       }
+}
+
+function extractToolCallDeltas(raw: unknown): ModelToolCallDelta[] {
+  if (!Array.isArray(raw)) return []
+  const deltas: ModelToolCallDelta[] = []
+  for (let fallbackIndex = 0; fallbackIndex < raw.length; fallbackIndex += 1) {
+    const entry = raw[fallbackIndex]
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as {
+      index?: unknown
+      id?: unknown
+      function?: { name?: unknown; arguments?: unknown }
+    }
+    const index = typeof record.index === 'number' && Number.isInteger(record.index) && record.index >= 0
+      ? record.index
+      : fallbackIndex
+    const id = typeof record.id === 'string' && record.id ? record.id : undefined
+    const name = typeof record.function?.name === 'string' && record.function.name ? record.function.name : undefined
+    const argumentsDelta = typeof record.function?.arguments === 'string' ? record.function.arguments : undefined
+    if (id || name || argumentsDelta !== undefined) {
+      deltas.push({ index, ...(id ? { id } : {}), ...(name ? { name } : {}), ...(argumentsDelta !== undefined ? { argumentsDelta } : {}) })
+    }
+  }
+  return deltas
+}
+
+function parseJsonToolArguments(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim()
+  if (!trimmed) return {}
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+  } catch {
+    return {}
+  }
 }
 
 type RuntimeThreadStatus = 'idle' | 'active' | 'paused' | 'completed' | 'error'
@@ -455,10 +514,12 @@ function modelMessageContainsText(message: ModelMessage, expected: string): bool
   if (!expected) return false
   const text = typeof message.content === 'string'
     ? message.content
-    : message.content
-        .filter((part): part is Extract<ModelContentPart, { type: 'text' }> => part.type === 'text')
-        .map((part) => part.text)
-        .join('\n')
+    : Array.isArray(message.content)
+      ? message.content
+          .filter((part): part is Extract<ModelContentPart, { type: 'text' }> => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n')
+      : ''
   return text.includes(expected)
 }
 
@@ -1409,23 +1470,26 @@ export class LocalChatKitService {
         }
 
         if (platformModel) {
-
-          const stream = this.streamFromLinxRuntime(
-            platformModel,
-            requestMessages,
-            inferenceOptions,
-            agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION,
-            context.signal as AbortSignal | undefined,
-          )
-
-          for await (const chunk of stream) {
-            const normalizedChunk = coerceModelStreamChunk(chunk)
-            fullText += normalizedChunk.text
-            annotations = mergeChatKitAnnotations(annotations, normalizedChunk.annotations)
-            if (normalizedChunk.text) {
-              yield createAssistantTextDeltaEvent(assistantItemId, normalizedChunk.text)
-            }
-          }
+          const enablePodDiskTools = Boolean(resolveCurrentPodBaseUrl(this.db))
+          yield* this.streamChatCompletionsWithPodTools({
+            thread,
+            assistantItemId,
+            messages: requestMessages,
+            context,
+            enablePodDiskTools,
+            onDelta: (deltaText, nextAnnotations) => {
+              fullText += deltaText
+              annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
+            },
+            openStream: (turnMessages, tools) => this.streamFromLinxRuntime(
+              platformModel,
+              turnMessages,
+              inferenceOptions,
+              agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION,
+              context.signal as AbortSignal | undefined,
+              tools,
+            ),
+          })
 
           if (!fullText.trim() && annotations.length === 0) {
             throw new Error('LinX runtime returned an empty response')
@@ -1468,23 +1532,27 @@ export class LocalChatKitService {
           return
         }
 
+        const enablePodDiskTools = Boolean(resolveCurrentPodBaseUrl(this.db))
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          const stream = this.streamFromProviderRuntime(
-            provider,
-            providerModel,
-            requestMessages,
-            inferenceOptions,
-            context.signal as AbortSignal | undefined,
-          )
-
-          for await (const chunk of stream) {
-            const normalizedChunk = coerceModelStreamChunk(chunk)
-            fullText += normalizedChunk.text
-            annotations = mergeChatKitAnnotations(annotations, normalizedChunk.annotations)
-            if (normalizedChunk.text) {
-              yield createAssistantTextDeltaEvent(assistantItemId, normalizedChunk.text)
-            }
-          }
+          yield* this.streamChatCompletionsWithPodTools({
+            thread,
+            assistantItemId,
+            messages: requestMessages,
+            context,
+            enablePodDiskTools,
+            onDelta: (deltaText, nextAnnotations) => {
+              fullText += deltaText
+              annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
+            },
+            openStream: (turnMessages, tools) => this.streamFromProviderRuntime(
+              provider,
+              providerModel,
+              turnMessages,
+              inferenceOptions,
+              context.signal as AbortSignal | undefined,
+              tools,
+            ),
+          })
 
           if (fullText.trim() || annotations.length > 0) break
           if (attempt === 0) {
@@ -1757,6 +1825,19 @@ export class LocalChatKitService {
     toolItem: { name: string; arguments: Record<string, unknown> },
     context: StoreContext,
   ): Promise<string> {
+    const isReadOnlyTool = toolItem.name === 'pod_list_files' || toolItem.name === 'pod_read_file'
+    const podRootUri = resolveCurrentPodBaseUrl(this.db)
+    if (isReadOnlyTool) {
+      return executePodFileTool(toolItem.name, toolItem.arguments, {
+        db: this.db,
+        actorWebId: this.webId,
+        podRootUri,
+        authFetch: this.authFetch,
+        grants: [],
+        createdByLinx: new Set<string>(),
+        files: {} as any,
+      })
+    }
     const files = await import('@/modules/files')
     const chatId = readChatIdFromThread(thread)
     const chat = chatId ? await this.findChatById(chatId).catch(() => null) : null
@@ -1777,7 +1858,8 @@ export class LocalChatKitService {
       db: this.db,
       actorWebId: this.webId,
       agentWebId: agentIds[0] ?? null,
-      podRootUri: resolveCurrentPodBaseUrl(this.db),
+      podRootUri,
+      authFetch: this.authFetch,
       grants,
       createdByLinx,
       files: files as any,
@@ -2280,14 +2362,97 @@ export class LocalChatKitService {
     return resolveLinxRuntimeApiBaseUrlForIssuerUrl(issuerUrl).replace(/\/$/, '')
   }
 
+  private async *streamChatCompletionsWithPodTools(input: {
+    thread: ThreadMetadata
+    assistantItemId: string
+    messages: ModelMessage[]
+    context: StoreContext
+    enablePodDiskTools: boolean
+    onDelta: (deltaText: string, annotations: ChatKitAnnotation[]) => void
+    openStream: (
+      messages: ModelMessage[],
+      tools?: readonly Record<string, unknown>[],
+    ) => AsyncIterable<ModelStreamChunk>
+  }): AsyncGenerator<ThreadStreamEvent, void> {
+    const MAX_TOOL_ROUNDS = 5
+    const loopMessages: ModelMessage[] = [...input.messages]
+    const tools = input.enablePodDiskTools ? CLOUD_POD_DISK_TOOLS : undefined
+
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+      let roundText = ''
+      const pendingTools = new Map<number, { id: string; name: string; argumentsText: string }>()
+      const stream = input.openStream(loopMessages, round < MAX_TOOL_ROUNDS ? tools : undefined)
+
+      for await (const chunk of stream) {
+        const normalizedChunk = coerceModelStreamChunk(chunk)
+        if (normalizedChunk.text || normalizedChunk.annotations.length > 0) {
+          roundText += normalizedChunk.text
+          input.onDelta(normalizedChunk.text, normalizedChunk.annotations)
+        }
+        if (normalizedChunk.text) {
+          yield createAssistantTextDeltaEvent(input.assistantItemId, normalizedChunk.text)
+        }
+        if (normalizedChunk.toolCalls) {
+          for (const delta of normalizedChunk.toolCalls) {
+            const existing = pendingTools.get(delta.index) ?? {
+              id: delta.id ?? `call_${round}_${delta.index}`,
+              name: '',
+              argumentsText: '',
+            }
+            if (delta.id) existing.id = delta.id
+            if (delta.name) existing.name += delta.name
+            if (delta.argumentsDelta) existing.argumentsText += delta.argumentsDelta
+            pendingTools.set(delta.index, existing)
+          }
+        }
+      }
+
+      const calls = [...pendingTools.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, call]) => call)
+        .filter((call) => call.name.length > 0)
+      if (calls.length === 0 || round >= MAX_TOOL_ROUNDS) {
+        return
+      }
+
+      loopMessages.push({
+        role: 'assistant',
+        content: roundText || null,
+        tool_calls: calls.map((call) => ({
+          id: call.id,
+          type: 'function',
+          function: { name: call.name, arguments: call.argumentsText || '{}' },
+        })),
+      })
+
+      for (const call of calls) {
+        yield {
+          type: 'progress_update',
+          icon: 'folder',
+          text: describePodFileToolProgress(call.name),
+        } as ThreadStreamEvent
+        const parsedArgs = parseJsonToolArguments(call.argumentsText)
+        const output = isPodFileTool(call.name)
+          ? await this.executePodFileToolCall(input.thread, { name: call.name, arguments: parsedArgs }, input.context)
+          : `不支持的工具：${call.name}`
+        loopMessages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: output,
+        })
+      }
+    }
+  }
+
   private async *streamFromLinxRuntime(
     model: string,
     messages: ModelMessage[],
     inferenceOptions?: any,
     runtimeLocation: AgentAiRuntimeLocation = DEFAULT_AGENT_AI_RUNTIME_LOCATION,
     signal?: AbortSignal,
+    tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const requestInit: RequestInit = {
+    const buildInit = (includeTools: boolean): RequestInit => ({
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -2297,15 +2462,21 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
+        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    }
+    })
 
-    const response = runtimeLocation === 'server'
-      ? await this.fetchServerOriginatedLinxRuntime(requestInit)
-      : await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, requestInit)
+    const sendRequest = (init: RequestInit) => (runtimeLocation === 'server'
+      ? this.fetchServerOriginatedLinxRuntime(init)
+      : this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init))
+
+    let response = await sendRequest(buildInit(Boolean(tools?.length)))
+    if (tools?.length && (response.status === 400 || response.status === 422)) {
+      response = await sendRequest(buildInit(false))
+    }
 
     if (!response.ok) {
       const text = await response.text()
@@ -2728,10 +2899,12 @@ export class LocalChatKitService {
     if (!reader) {
       const data = await response.json().catch(() => null)
       const text = data?.choices?.[0]?.message?.content
-      if (typeof text === 'string' && text) {
+      const toolCalls = extractToolCallDeltas(data?.choices?.[0]?.message?.tool_calls)
+      if ((typeof text === 'string' && text) || toolCalls.length > 0) {
         yield {
-          text,
-          annotations: normalizeModelAnnotations(data?.choices?.[0]?.message?.annotations, text.length),
+          text: typeof text === 'string' ? text : '',
+          annotations: normalizeModelAnnotations(data?.choices?.[0]?.message?.annotations, typeof text === 'string' ? text.length : 0),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
         }
       }
       return
@@ -2757,14 +2930,14 @@ export class LocalChatKitService {
 
       for (const line of lines) {
         const chunk = parseChunk(line)
-        if (chunk.text || chunk.annotations.length) yield chunk
+        if (chunk.text || chunk.annotations.length || chunk.toolCalls?.length) yield chunk
       }
     }
 
     const tail = decoder.decode()
     if (tail) buffer += tail
     const finalChunk = parseChunk(buffer)
-    if (finalChunk.text || finalChunk.annotations.length) yield finalChunk
+    if (finalChunk.text || finalChunk.annotations.length || finalChunk.toolCalls?.length) yield finalChunk
   }
 
   private parseRuntimeStreamLine(line: string, streamedTextLength = 0): ModelStreamChunk {
@@ -2792,11 +2965,13 @@ export class LocalChatKitService {
     {
       const deltaObject = parsed.choices?.[0]?.delta
       const messageObject = parsed.choices?.[0]?.message
+      const toolCalls = extractToolCallDeltas(deltaObject?.tool_calls ?? messageObject?.tool_calls)
       const delta = deltaObject?.content
       if (typeof delta === 'string') {
         return {
           text: delta,
           annotations: normalizeModelAnnotations(deltaObject?.annotations, streamedTextLength + delta.length),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
         }
       }
 
@@ -2805,6 +2980,7 @@ export class LocalChatKitService {
         return {
           text,
           annotations: normalizeModelAnnotations(messageObject?.annotations, text.length),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
         }
       }
 
@@ -2812,6 +2988,7 @@ export class LocalChatKitService {
         return {
           text: parsed.text,
           annotations: normalizeModelAnnotations(parsed.annotations, streamedTextLength + parsed.text.length),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
         }
       }
 
@@ -2821,6 +2998,7 @@ export class LocalChatKitService {
           deltaObject?.annotations ?? messageObject?.annotations ?? parsed.annotations,
           streamedTextLength,
         ),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       }
     }
   }
@@ -2831,8 +3009,9 @@ export class LocalChatKitService {
     messages: ModelMessage[],
     inferenceOptions?: any,
     signal?: AbortSignal,
+    tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, {
+    const buildInit = (includeTools: boolean): RequestInit => ({
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -2843,11 +3022,17 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
+        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
     })
+
+    let response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(Boolean(tools?.length)))
+    if (tools?.length && (response.status === 400 || response.status === 422)) {
+      response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(false))
+    }
 
     if (!response.ok) {
       const text = await response.text()
@@ -2942,6 +3127,11 @@ export class LocalChatKitService {
     if (workspaceUri) {
       const projectContext = await (projectContextPromise ?? this.readProjectContextCached(workspaceUri))
       if (projectContext) systemPrompt = `${systemPrompt}\n\n${projectContext}`
+    }
+
+    const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
+    if (podBaseUrl) {
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘\n用户的个人 Solid Pod 磁盘已挂载在 ${podBaseUrl}。你可以调用 pod_list_files、pod_read_file、files_create、files_edit 来浏览、读取、创建或编辑用户空间里的文件（支持相对路径如 "/"、"notes/" 或完整 Pod URL）。编辑用户已有文件会以草稿形式提交供用户确认。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())

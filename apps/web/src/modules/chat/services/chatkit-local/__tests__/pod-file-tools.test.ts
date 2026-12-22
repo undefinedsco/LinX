@@ -87,4 +87,45 @@ describe('LinX file tools', () => {
     expect(podFileToolTarget('files_set_cell', { document: FILE })).toBe(FILE)
     expect(podFileToolTarget('read_file', { uri: FILE })).toBeNull()
   })
+
+  it('lists and reads files inside the mounted Pod root and blocks escaping paths', async () => {
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === `${POD}notes/`) {
+        return new Response(
+          '@prefix ldp: <http://www.w3.org/ns/ldp#>.\n<> a ldp:BasicContainer;\n  ldp:contains <todo.md>, <archive/>.',
+          { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+        )
+      }
+      if (url === `${POD}notes/todo.md`) {
+        return new Response('# 待办\n- 修复历史记录', {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+        })
+      }
+      if (url === `${POD}notes/photo.png`) {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        })
+      }
+      return new Response('', { status: 404 })
+    })
+    const { ctx } = context({ authFetch: authFetch as unknown as typeof fetch })
+
+    const listed = await executePodFileTool('pod_list_files', { path: 'notes' }, ctx)
+    expect(listed).toContain('/notes/todo.md')
+    expect(listed).toContain('/notes/archive/ (目录)')
+
+    const content = await executePodFileTool('pod_read_file', { path: 'notes/todo.md' }, ctx)
+    expect(content).toContain('# 待办')
+    expect(content).toContain('修复历史记录')
+
+    const binary = await executePodFileTool('pod_read_file', { path: 'notes/photo.png' }, ctx)
+    expect(binary).toContain('二进制文件')
+
+    const escaped = await executePodFileTool('pod_read_file', { path: 'https://evil.example/secret.txt' }, ctx)
+    expect(escaped).toContain('超出')
+    expect(authFetch).not.toHaveBeenCalledWith('https://evil.example/secret.txt', expect.anything())
+  })
 })

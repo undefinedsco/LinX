@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { WelcomeIntroStatic, type InlineWelcome } from './welcome/WelcomeConversation'
 import { useOptionalConversationIdentity } from './ConversationContext'
 import { ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react'
@@ -48,6 +48,17 @@ export function ConversationThread({
   const messageCount = useAuiState((state) => state.thread.messages.length)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const prevMessageCountRef = useRef(0)
+  const [showHistorySpinner, setShowHistorySpinner] = useState(false)
+  const loadingEmptyHistory = isLoadingHistory && messageCount === 0
+  useEffect(() => {
+    if (!loadingEmptyHistory) {
+      setShowHistorySpinner(false)
+      return undefined
+    }
+    // Delay spinner reveal so cached/fast loads never flash a second loading state.
+    const timer = window.setTimeout(() => setShowHistorySpinner(true), 200)
+    return () => window.clearTimeout(timer)
+  }, [loadingEmptyHistory])
   const welcomeActive = Boolean(welcome) && messageCount === 0
   const welcomeStarted = welcome?.onStarted
   useEffect(() => {
@@ -85,11 +96,13 @@ export function ConversationThread({
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col bg-background" data-testid="conversation-surface">
       <ThreadPrimitive.Viewport ref={viewportRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-5">
-          {isLoadingHistory && messageCount === 0 ? (
-            <div role="status" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              <span>正在读取历史消息…</span>
-            </div>
+          {loadingEmptyHistory ? (
+            showHistorySpinner ? (
+              <div role="status" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>正在读取历史消息…</span>
+              </div>
+            ) : null
           ) : welcome && welcomeActive ? welcome.content((prompt) => {
             if (sendDisabled) return
             aui.composer().setText(prompt)
