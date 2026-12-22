@@ -59,11 +59,15 @@ export function ConversationThread({
     // When historical messages first populate an empty thread, jump directly
     // to the latest messages at the bottom rather than staying at the top intro.
     if (previous === 0 && messageCount > 0) {
-      window.requestAnimationFrame(() => {
+      const rafId = window.requestAnimationFrame(() => {
         const viewport = viewportRef.current
-        if (viewport) viewport.scrollTop = viewport.scrollHeight
+        if (viewport && typeof viewport.scrollTo === 'function') {
+          viewport.scrollTop = viewport.scrollHeight
+        }
       })
+      return () => window.cancelAnimationFrame(rafId)
     }
+    return undefined
   }, [messageCount])
   useMessageAnchor()
   const citation = useAskLinxIntoComposer(chatId)
