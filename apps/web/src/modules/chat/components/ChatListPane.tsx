@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
-import { ContactPickerDialog } from '@/modules/contacts'
+import { ContactPickerDialog } from '@/modules/contacts/features/picker/ContactPickerDialog'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
@@ -29,7 +29,6 @@ import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
 import { AddChatDialog } from './AddChatDialog'
-import { MatrixInvitationList } from './MatrixInvitationList'
 
 type ListFilter = 'all' | 'unread'
 
@@ -202,7 +201,6 @@ export function ChatListPane(_props: ChatListPaneProps) {
         </DropdownMenu>
       </div>
 
-      <MatrixInvitationList />
       {!isOnline ? (
         <div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground">
           <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

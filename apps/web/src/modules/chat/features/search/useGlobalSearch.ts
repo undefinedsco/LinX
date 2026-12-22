@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useLiveQuery } from '@tanstack/react-db'
 import { ContactType, type ChatRow, type ContactRow } from '@undefineds.co/models'
 import { useBrowserOnline } from '@/lib/use-browser-online'
-import { contactCollection, contactOps } from '@/modules/contacts'
+import { contactCollection, contactOps } from '@/modules/contacts/collections'
 import {
   useFileNameSearch,
   useOpenFileEntry,

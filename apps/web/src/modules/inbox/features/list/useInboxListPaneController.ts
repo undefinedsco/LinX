@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useInboxStore } from '../../app/store'
 import { useInboxItems, useInboxSummary, useResolveInboxApproval } from '../../data/collections'
@@ -27,6 +28,7 @@ function formatTimeLabel(value: string) {
 }
 
 export function useInboxListPaneController({ compact = false }: { compact?: boolean } = {}) {
+  const navigate = useNavigate()
   const filter = useInboxStore((state) => state.filter)
   const setFilter = useInboxStore((state) => state.setFilter)
   const selectedItemId = useInboxStore((state) => state.selectedItemId)
@@ -121,6 +123,10 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     optionRefs.current[nextIndex]?.focus()
   }, [listItems, selectItem])
 
+  const openGroupChat = useCallback(() => {
+    void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+  }, [navigate])
+
   return {
     filter,
     setFilter,
@@ -134,6 +140,7 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     onApproveWaiting: (id: string) => decideWaiting(id, 'approved'),
     onRejectWaiting: (id: string) => decideWaiting(id, 'rejected'),
     onTakeOverWaiting: takeOverWaiting,
+    onOpenGroupChat: openGroupChat,
     selectedIndex,
     onItemKeyDown,
     registerItemRef,

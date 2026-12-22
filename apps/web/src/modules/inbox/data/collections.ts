@@ -31,8 +31,6 @@ import { assertInsertValuesBelongToCurrentPod, assertUpdateValuesBelongToCurrent
 import { createPodCollection } from '@/lib/data/pod-collection'
 import { queryClient } from '@/providers/query-provider'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
-import { continueRuntimeToolCallFromInbox } from '@/modules/chat/services/chatkit-local/runtime-tool-response'
-import { filesProposalApplicationCollection } from '@/modules/files/data/proposal/proposal-application-collection'
 import type { InboxFilter } from '../domain/utils'
 import { countActionableInboxItems, countAutoWaitingInboxItems, filterInboxItems, isAutoApprovedInboxItem } from '../domain/utils'
 import { buildAuditPresentation, createResolvedAuthTimestampsIndex } from '../domain/presentation'
@@ -532,6 +530,7 @@ export const inboxOps = {
     const auditId = crypto.randomUUID()
     const auditUri = makeAuditUri(db, auditId, now)
 
+    const { filesProposalApplicationCollection } = await import('@/modules/files/data/proposal/proposal-application-collection')
     await filesProposalApplicationCollection.applyApprovalDecision({
       db,
       approval: input.approval,
@@ -595,6 +594,7 @@ export const inboxOps = {
     const patch = buildAutoJudgeApprovePatch({ approval, agentIri, userWebId: input.userWebId, now })
     if (!patch) return false
 
+    const { filesProposalApplicationCollection } = await import('@/modules/files/data/proposal/proposal-application-collection')
     await filesProposalApplicationCollection.applyApprovalDecision({ db, approval, decision: 'approved' })
     await updateResolvedApproval(db, approval, { ...patch })
 
@@ -877,6 +877,7 @@ export async function continueRuntimeAfterApproval(input: {
   const isServiceMode = typeof window !== 'undefined' && !!(window as Window & { __LINX_SERVICE__?: boolean }).__LINX_SERVICE__
   if (!(runtimeSessionId && threadId && isServiceMode && input.approval.toolCallId && input.db && input.authFetch)) return
   try {
+    const { continueRuntimeToolCallFromInbox } = await import('@/modules/chat/services/chatkit-local/runtime-tool-response')
     await continueRuntimeToolCallFromInbox({
       db: input.db,
       webId: input.webId,
