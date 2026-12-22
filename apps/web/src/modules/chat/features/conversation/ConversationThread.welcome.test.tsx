@@ -31,6 +31,7 @@ function Harness({ onStarted }: { onStarted: () => void }) {
 describe('welcome inside the conversation', () => {
   it('keeps the real composer (tools, / menu) and ends the welcome once a message is sent', async () => {
     globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never
+    Element.prototype.scrollTo ??= (() => undefined) as never
     const onStarted = vi.fn()
     render(<Harness onStarted={onStarted} />)
     expect(screen.getByLabelText('联网搜索')).toBeTruthy()
