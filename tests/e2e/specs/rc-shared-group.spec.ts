@@ -126,7 +126,9 @@ async function openChat(page: Page): Promise<void> {
 
 async function openInbox(page: Page): Promise<void> {
   await page.goto('/inbox', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('heading', { name: '收件箱', exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(
+    page.getByTestId('micro-app-list-panel').getByRole('heading', { name: '收件箱', exact: true }),
+  ).toBeVisible({ timeout: 30_000 })
 }
 
 async function openContacts(page: Page): Promise<void> {
