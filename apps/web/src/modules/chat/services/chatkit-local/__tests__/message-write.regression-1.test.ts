@@ -55,4 +55,88 @@ describe('ChatKit message write path', () => {
     })
     expect(String(updateCall?.[1]?.body)).toContain('hello')
   })
+
+  it('fast-paths ensureMessageDocument with a single HEAD on the daily message file when it already exists', async () => {
+    const execute = vi.fn().mockResolvedValue(undefined)
+    const values = vi.fn(() => ({ execute }))
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') return new Response(null, { status: 200 })
+      return new Response(null, { status: 205 })
+    })
+    const store = new LocalChatKitStore(
+      {
+        findById: vi.fn().mockResolvedValue(null),
+        insert: () => ({ values }),
+        getDialect: () => ({ getPodUrl: () => 'https://pod.example/alice/' }),
+        resolveRowIri: (_resource: unknown, row: { id: string }) => new URL(`.data/${row.id}`, 'https://pod.example/alice/').toString(),
+      } as any,
+      'https://id.example/alice#me',
+      authFetch as any,
+      {
+        id: 'chat/test/index.ttl#thread-1',
+        status: { type: 'active' },
+        created_at: 1,
+        updated_at: 1,
+        metadata: { chat_id: 'test' },
+      },
+    )
+
+    await store.addThreadItem('chat/test/index.ttl#thread-1', {
+      id: 'user-fast',
+      thread_id: 'chat/test/index.ttl#thread-1',
+      type: 'user_message',
+      content: [{ type: 'input_text', text: '你好' }],
+      attachments: [],
+      created_at: 1,
+    }, {})
+
+    const headCalls = authFetch.mock.calls.filter(([, init]) => init?.method === 'HEAD')
+    expect(headCalls).toHaveLength(1)
+    expect(String(headCalls[0]?.[0])).toMatch(/messages\.ttl$/)
+  })
+
+  it('caches counterpart maker lookup across assistant message writes in the same chat', async () => {
+    const execute = vi.fn().mockResolvedValue(undefined)
+    const values = vi.fn(() => ({ execute }))
+    const findById = vi.fn().mockResolvedValue({
+      id: 'chat/__secretary__/index.ttl#this',
+      participants: ['https://pod.example/alice/.data/contacts/sec.ttl#this'],
+    })
+    const findByIri = vi.fn().mockResolvedValue({
+      about: 'https://pod.example/alice/agents/__secretary__/',
+    })
+    const authFetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }))
+    const store = new LocalChatKitStore(
+      {
+        findById,
+        findByIri,
+        insert: () => ({ values }),
+        getDialect: () => ({ getPodUrl: () => 'https://pod.example/alice/' }),
+        resolveRowIri: (_resource: unknown, row: { id: string }) => new URL(`.data/${row.id}`, 'https://pod.example/alice/').toString(),
+      } as any,
+      'https://id.example/alice#me',
+      authFetch as any,
+      {
+        id: 'chat/__secretary__/index.ttl#thread-1',
+        status: { type: 'active' },
+        created_at: 1,
+        updated_at: 1,
+        metadata: { chat_id: '__secretary__' },
+      },
+    )
+
+    for (const id of ['assistant-1', 'assistant-2']) {
+      await store.addThreadItem('chat/__secretary__/index.ttl#thread-1', {
+        id,
+        thread_id: 'chat/__secretary__/index.ttl#thread-1',
+        type: 'assistant_message',
+        content: [{ type: 'output_text', text: '', annotations: [] }],
+        status: 'in_progress',
+        created_at: 1,
+      } as any, {})
+    }
+
+    expect(findById).toHaveBeenCalledTimes(1)
+    expect(findByIri).toHaveBeenCalledTimes(1)
+  })
 })

@@ -17,6 +17,7 @@
   /* .light forces light mode explicitly; it must stay identical to :root. */
   :root,
   .light {
+    color-scheme: light;
     /* ============================================== */
     /* Shadcn UI Standard Theme (Light)               */
     /* LinX paper + ink palette                       */
@@ -96,38 +97,40 @@
   }
 
   .dark {
+    color-scheme: dark;
     /* ============================================== */
     /* Shadcn UI Standard Theme (Dark)                */
+    /* LinX warm dark paper + ink palette (R2 §8.1)   */
     /* ============================================== */
-    --background: 0 0% 8%;
-    --foreground: 0 0% 96%;
+    --background: 30 13.8% 11.4%; /* dark paper #211D19 */
+    --foreground: 42 38.5% 94.9%; /* text #F7F4ED */
     
-    --card: 0 0% 10%;
-    --card-foreground: 0 0% 96%;
+    --card: 30 13.2% 14.9%; /* raised #2B2621 */
+    --card-foreground: 42 38.5% 94.9%;
     
-    --popover: 0 0% 10%;
-    --popover-foreground: 0 0% 96%;
+    --popover: 30 13.2% 14.9%;
+    --popover-foreground: 42 38.5% 94.9%;
     
-    --primary: 252 48% 65%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 270 16.7% 71.8%; /* dark ink #B7ABC3 */
+    --primary-foreground: 30 13.8% 11.4%; /* on-action #211D19 */
     
-    --secondary: 0 0% 15%;
-    --secondary-foreground: 0 0% 96%;
+    --secondary: 30 13.6% 8.6%; /* sunken #191613 */
+    --secondary-foreground: 42 38.5% 94.9%;
     
-    --muted: 0 0% 15%;
-    --muted-foreground: 0 0% 68%;
+    --muted: 30 13.6% 8.6%;
+    --muted-foreground: 34.3 15.8% 73.9%; /* muted #C7BEB2 */
     
-    --accent: 0 0% 15%;
-    --accent-foreground: 0 0% 96%;
+    --accent: 276.9 11.7% 21.8%; /* tint #39313E */
+    --accent-foreground: 42 38.5% 94.9%;
     
     --destructive: 352 43% 49%;
     --destructive-foreground: 0 0% 100%;
     
-    --border: 0 0% 21%;
-    --input: 0 0% 21%;
-    --ring: 252 48% 65%;
-    --lineage: 252 48% 65%;
-    --lineage-foreground: 0 0% 100%;
+    --border: 30 12.3% 25.5%; /* line #494139 */
+    --input: 32.7 9.2% 53.3%; /* control #93897D */
+    --ring: 270 16.7% 71.8%;
+    --lineage: 270 16.7% 71.8%;
+    --lineage-foreground: 30 13.8% 11.4%;
     --boundary: 202 34% 48%;
     --boundary-foreground: 0 0% 100%;
     --success: 160 48% 42%;
@@ -154,17 +157,23 @@
     /* ============================================== */
     /* LinX Layout Mappings (Derived from Standard)   */
     /* ============================================== */
-    /* Sidebar: neutral dark shell. */
-    --layout-sidebar: 0 0% 15%;
+    /* Sidebar: sunken warm dark paper #191613 */
+    --layout-sidebar: 30 13.6% 8.6%;
     
-    /* List Pane: 使用 Background (最深) */
-    --layout-list-header: 0 0% 8%;
-    --layout-list-hover: 0 0% 15%;
-    --layout-list-item: 0 0% 8%;
-    --layout-list-selected: 252 14% 18%;
+    /* List Pane: warm dark paper #211D19 */
+    --layout-list-header: 30 13.8% 11.4%;
+    --layout-list-hover: 276.9 11.7% 21.8%;
+    --layout-list-item: 30 13.2% 14.9%;
+    --layout-list-selected: 276.9 11.7% 21.8%;
     
-    /* Content Pane: 使用 Background */
-    --layout-content: 0 0% 8%;
+    /* Content Pane: warm dark paper #211D19 */
+    --layout-content: 30 13.8% 11.4%;
+
+    /* 兼容性变量 (Legacy) */
+    --purple-medium: 270 16.7% 71.8%;
+    --purple-deep: 264.4 18.8% 66.7%;
+    --purple-light: 271.6 16.8% 77.8%;
+    --warm-amber: 44 72% 48%;
   }
 
 }
