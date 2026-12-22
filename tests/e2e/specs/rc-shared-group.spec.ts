@@ -124,6 +124,11 @@ async function openChat(page: Page): Promise<void> {
   await expect(page.getByTestId('chat-list-header')).toBeVisible({ timeout: 30_000 })
 }
 
+async function openInbox(page: Page): Promise<void> {
+  await page.goto('/inbox', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('heading', { name: '收件箱', exact: true })).toBeVisible({ timeout: 30_000 })
+}
+
 async function openContacts(page: Page): Promise<void> {
   await page.goto('/contacts', { waitUntil: 'domcontentloaded' })
   await expect(
@@ -349,11 +354,11 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     expect(aliceIdentity.webId, 'Alice and Bob must be genuinely distinct WebIDs').not.toBe(bobIdentity.webId)
     expect(aliceIdentity.podUrl, 'the two seeded accounts start on different Pods').not.toBe(bobIdentity.podUrl)
 
-    await openChat(bob)
+    await openInbox(bob)
     const invitations = bob.getByRole('region', { name: '群聊邀请', exact: true })
     const authorizeInvitations = invitations.getByRole('button', { name: '授权群聊', exact: true })
     const invitation = invitations.getByText(groupName, { exact: true })
-    // The invitation area renders only after the space and Matrix access are ready.
+    // The invitation area renders in Inbox once the space and Matrix access are ready.
     // A fresh account first sees 授权群聊; wait for it or the invitation before deciding.
     await expect(authorizeInvitations.or(invitation), 'the invitation area must offer authorization or show the invitation')
       .toBeVisible({ timeout: 60_000 })
@@ -369,8 +374,10 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     await acceptInvitation.click()
     await expect(
       invitations.getByText('已加入群聊', { exact: true }),
-      'Accepting the invitation must finish persisting the shared conversation to Bob\'s Pod before reloading',
+      'Accepting the invitation must finish persisting the shared conversation to Bob\'s Pod before navigating',
     ).toBeVisible({ timeout: 60_000 })
+    await invitations.getByRole('button', { name: '打开', exact: true }).click()
+    await expect(bob.getByTestId('chat-list-header')).toBeVisible({ timeout: 30_000 })
     await expect(
       chatRow(bob, groupName),
       'Accepting the invitation must make the shared conversation available to Bob',

@@ -9,7 +9,7 @@ import {
 } from '@undefineds.co/models'
 import { agentResource } from '@undefineds.co/models'
 import { useEntity } from '@/lib/data/use-entity'
-import { contactCollection } from '@/modules/contacts'
+import { contactCollection } from '@/modules/contacts/collections'
 import { agentCollection } from '../../contacts-port'
 import { getPrimaryParticipantUri } from '../../utils/chat-participants'
 import { useSolidDatabase } from '@/providers/solid-database-provider'

@@ -99,8 +99,9 @@ describe('MatrixInvitationList', () => {
   })
 
   it('joins only on explicit accept and shows a plain joined state', async () => {
+    const onOpenChat = vi.fn()
     mocks.loadMatrixInvitations.mockResolvedValue([INVITE])
-    render(<MatrixInvitationList />)
+    render(<MatrixInvitationList onOpenChat={onOpenChat} />)
 
     fireEvent.click(await screen.findByRole('button', { name: '接受' }))
 
@@ -109,6 +110,7 @@ describe('MatrixInvitationList', () => {
     expect(await screen.findByText('已加入群聊')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '打开' }))
     expect(mocks.selectChat).toHaveBeenCalledWith('shared-room:x')
+    expect(onOpenChat).toHaveBeenCalledWith('shared-room:x')
     expect(screen.queryByText('Alice Room')).not.toBeInTheDocument()
     // No implementation details in the product flow.
     expect(screen.queryByText(/pods\.cloud\.example|不会复制/)).not.toBeInTheDocument()

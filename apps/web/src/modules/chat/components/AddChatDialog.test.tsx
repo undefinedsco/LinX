@@ -129,10 +129,7 @@ vi.mock('@/modules/contacts/data/collections', () => ({
   },
 }))
 
-vi.mock('@/modules/contacts', async () => ({
-  AddFriendForm: (await vi.importActual<typeof import('@/modules/contacts/features/add-friend/AddFriendForm')>(
-    '@/modules/contacts/features/add-friend/AddFriendForm',
-  )).AddFriendForm,
+vi.mock('@/modules/contacts/features/groups/CreateGroupDialog', () => ({
   CreateGroupDialog: (props: unknown) => {
     mockCreateGroupDialog(props)
     const { onCreated } = props as { onCreated?: (contactId: string, chatId: string) => void }

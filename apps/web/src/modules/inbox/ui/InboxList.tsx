@@ -25,6 +25,8 @@ export interface InboxListProps {
   offline?: boolean
   /** Compact mobile utility trigger rendered at the right of the header. */
   compactNavigation?: ReactNode
+  /** Optional banner slot rendered at the top of the inbox list (e.g. group chat invitations). */
+  topSlot?: ReactNode
 }
 
 const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
@@ -93,6 +95,7 @@ export function InboxList({
   registerItemRef,
   offline = false,
   compactNavigation,
+  topSlot,
 }: InboxListProps) {
   const isReview = filter === 'review'
   const isActivityLog = filter === 'audit' || isReview
@@ -134,6 +137,7 @@ export function InboxList({
           没有网络，恢复后才能处理
         </p>
       ) : null}
+      {!isActivityLog ? topSlot : null}
       <ScrollArea className="flex-1">
         <div role="listbox" aria-label={isReview ? 'LinX 自动通过的' : isActivityLog ? '活动记录' : '收件箱'} aria-orientation="vertical" className="py-1">
           {isLoading && (
