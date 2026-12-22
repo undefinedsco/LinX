@@ -75,9 +75,9 @@ export function useDecisionActions() {
     [resolveApproval],
   )
 
-  /** Seals the one-time code for the device that asked; only that ciphertext is stored. */
-  const submitLoginCode = useCallback(async (approval: ApprovalRow, code: string, publicKey: string) => {
-    const reason = await encryptAgentSignInCode(code, publicKey)
+  /** Seals the one-time code for the device that asked; only that ciphertext is stored. Null: nothing to hand back. */
+  const submitLoginCode = useCallback(async (approval: ApprovalRow, code: string | null, publicKey: string) => {
+    const reason = code === null ? undefined : await encryptAgentSignInCode(code, publicKey)
     await resolveApproval.mutateAsync({ approval, decision: 'approved', reason })
   }, [resolveApproval])
 

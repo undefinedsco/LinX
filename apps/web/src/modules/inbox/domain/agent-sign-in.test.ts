@@ -56,6 +56,16 @@ describe('agent sign-in requests', () => {
     expect(isAgentSignInAction(null)).toBe(false)
   })
 
+  it('reads the code to type on the page, and only a plain one', async () => {
+    const { publicKey } = await deviceKey()
+    const codex = { action: 'urn:xpod:acp:sign-in:codex' }
+    const context = { type: 'agent-sign-in', url: 'https://auth.openai.com/codex/device', publicKey, userCode: 'ABCD-12345', expiresAt: NOW, message: '' }
+    expect(readAgentSignIn(approval(context, codex))?.request).toMatchObject({ url: context.url, userCode: 'ABCD-12345' })
+    for (const userCode of ['', 'abc', 'ABCD 12345', '<b>ABCD</b>', 'A'.repeat(33), 12345, null]) {
+      expect(readAgentSignIn(approval({ ...context, userCode }, codex))?.request).toBeNull()
+    }
+  })
+
   it('never offers a page or key it cannot trust', async () => {
     const { publicKey } = await deviceKey()
     const good = { type: 'agent-sign-in', url: 'https://claude.com/x', publicKey, expiresAt: NOW, message: '' }

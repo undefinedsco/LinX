@@ -140,6 +140,23 @@ describe('agent sign-in card', () => {
     expect(JSON.stringify(input)).not.toContain('secret-code')
   })
 
+  it('shows the code to type on the page and sends nothing back', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const request = { ...signInItem().signIn!.request!, url: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345' }
+    resetInbox([signInItem('pending', { signIn: { agentName: 'Codex', request } })])
+    render(<LoginCard uri={SIGN_IN_URI} />)
+    expect(screen.getByText('ABCD-12345')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
+    expect(writeText).toHaveBeenCalledWith('ABCD-12345')
+    expect(screen.getByRole('link', { name: /去登录 Codex/u }).getAttribute('href')).toBe(request.url)
+    fireEvent.click(screen.getByRole('button', { name: '登录好了' }))
+    await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
+    expect(inbox.resolveApproval.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: undefined })
+  })
+
   it('refuses something that is not a code, and keeps the code when the write fails', async () => {
     resetInbox([signInItem()])
     inbox.resolveApproval = vi.fn(async () => { throw new Error('offline') })
@@ -175,7 +192,7 @@ describe('agent sign-in card', () => {
   it('says what happened without claiming the login finished', () => {
     resetInbox([signInItem('approved')])
     render(<ApprovalCard uri={SIGN_IN_URI} />)
-    expect(screen.getByRole('status').textContent).toContain('验证码已提交')
+    expect(screen.getByRole('status').textContent).toContain('已提交')
     expect(screen.getByRole('status').textContent).not.toContain('批准')
   })
 })

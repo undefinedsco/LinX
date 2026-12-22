@@ -207,12 +207,12 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
       setSignInBusy(null)
     }
   }
-  const handleSubmitSignInCode = (code: string, publicKey: string) => {
+  const handleSubmitSignInCode = (code: string | null, publicKey: string) => {
     const approval = selectedItem?.approval
     if (!approval) return
     void decideSignIn('code', async () => {
-      const sealed = await encryptAgentSignInCode(code, publicKey)
-      await resolveApproval.mutateAsync({ approval, decision: 'approved', reason: sealed })
+      const reason = code === null ? undefined : await encryptAgentSignInCode(code, publicKey)
+      await resolveApproval.mutateAsync({ approval, decision: 'approved', reason })
     })
   }
   const handleGiveUpSignIn = () => {

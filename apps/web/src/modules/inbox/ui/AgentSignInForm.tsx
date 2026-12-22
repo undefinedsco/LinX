@@ -10,17 +10,19 @@ export interface AgentSignInFormProps {
   /** Which button is working. */
   busy?: 'code' | 'reject' | null
   error?: string | null
-  onSubmitCode: (code: string, publicKey: string) => void
+  /** The code is null when it was typed on the sign-in page, so nothing has to go back. */
+  onSubmitCode: (code: string | null, publicKey: string) => void
   onGiveUp: () => void
   /** Puts the request away for now, where the surface supports it. */
   onLater?: () => void
 }
 
-/** Sign in on the official page, then hand the code it shows back to the device. */
+/** Sign in on the official page. Its code goes back to the device, or the device's code goes there. */
 export function AgentSignInForm({ signIn, disabled = false, busy = null, error = null, onSubmitCode, onGiveUp, onLater }: AgentSignInFormProps) {
   const inputId = useId()
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
+  const [copied, setCopied] = useState(false)
   const { agentName, request } = signIn
   const locked = disabled || busy !== null
   const giveUp = (
@@ -41,11 +43,26 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
     )
   }
 
+  const { userCode } = request
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(userCode ?? '')
+      setCopied(true)
+    } catch {
+      // The code stays on screen and can still be copied by hand.
+      setCopied(false)
+    }
+  }
+
   return (
     <form
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault()
+        if (userCode) {
+          onSubmitCode(null, request.publicKey)
+          return
+        }
         const code = normalizeSignInCode(value)
         setInvalid(code === null)
         if (code !== null) onSubmitCode(code, request.publicKey)
@@ -56,6 +73,15 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
           {request.message}
         </p>
       ) : null}
+      {userCode ? (
+        <div className="space-y-1">
+          <p className="text-xs text-foreground">在登录页面输入这个验证码</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="select-all text-lg font-semibold tracking-wider text-foreground">{userCode}</code>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copyCode()}>{copied ? '已复制' : '复制'}</Button>
+          </div>
+        </div>
+      ) : null}
       <div className="space-y-1">
         <Button asChild size="sm" variant="outline">
           <a href={request.url} target="_blank" rel="noopener noreferrer">
@@ -64,7 +90,7 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
         </Button>
         <p className="break-all text-xs text-muted-foreground">会打开 {new URL(request.url).host}，密码只在那里输入</p>
       </div>
-      <div className="space-y-1">
+      {userCode ? null : <div className="space-y-1">
         <label htmlFor={inputId} className="text-xs text-foreground">登录后，把页面上的验证码粘贴到这里</label>
         <Input
           id={inputId}
@@ -78,11 +104,11 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
           onChange={(event) => { setValue(event.target.value); setInvalid(false) }}
           className="text-base sm:text-sm"
         />
-      </div>
+      </div>}
       {problem ? <p role="alert" className="text-xs text-destructive">{problem}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={locked || !value.trim()}>
-          {busy === 'code' ? '正在提交…' : error ? '再试一次' : '提交验证码'}
+        <Button type="submit" size="sm" disabled={locked || (!userCode && !value.trim())}>
+          {busy === 'code' ? '正在提交…' : error ? '再试一次' : userCode ? '登录好了' : '提交验证码'}
         </Button>
         {giveUp}
         {later}

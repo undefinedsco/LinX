@@ -74,7 +74,7 @@ export function describeDecisionOutcome(item: InboxItem, outcome: DecisionOutcom
       return answer ? `${answer} · 已回答` : '已回答（内容不显示）'
     }
     case 'code-submitted':
-      return '验证码已提交'
+      return '已提交'
     case 'logged-in':
       return '已登录，正在继续'
     case 'expired':

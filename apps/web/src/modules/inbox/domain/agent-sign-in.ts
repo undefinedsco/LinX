@@ -3,6 +3,8 @@
  * again. The owner signs in on the official page and hands back the one-time
  * code it shows. The code is encrypted for the device's key of that one
  * request, so the Pod and the audit trail only ever hold ciphertext.
+ * Some agents work the other way round: the request carries a code the owner
+ * types on the official page, and nothing comes back.
  * The format is shared with xpod (`src/shared/agent-sign-in-approval.ts`).
  */
 const ACTION_PREFIX = 'urn:xpod:acp:sign-in:'
@@ -11,6 +13,7 @@ const KEY_INFO = new TextEncoder().encode('xpod-acp-sign-in-v1')
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' } as const
 /** An uncompressed P-256 point. */
 const PUBLIC_KEY_BYTES = 65
+const USER_CODE_PATTERN = /^[A-Z0-9-]{4,32}$/u
 const CODE_PATTERN = /^[\x21-\x7e]{1,2048}$/u
 
 /** Agents that can be signed in from here, and the only hosts their login may open. */
@@ -24,6 +27,8 @@ export interface AgentSignInRequest {
   url: string
   /** Raw P-256 public key of this request, base64url. */
   publicKey: string
+  /** The code to type on the sign-in page; without it the page shows one to bring back. */
+  userCode?: string
   /** Epoch milliseconds. */
   expiresAt: number
   message: string
@@ -87,9 +92,10 @@ function readRequest({ action, context }: SignInApprovalLike): AgentSignInReques
   try {
     const parsed = JSON.parse(context ?? '') as Record<string, unknown> | null
     if (parsed?.type !== 'agent-sign-in') return null
-    const { url, publicKey, expiresAt, message, retry } = parsed
+    const { url, publicKey, userCode, expiresAt, message, retry } = parsed
     if (!isLoginPage(url, hosts) || !isDeviceKey(publicKey) || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null
-    return { url, publicKey, expiresAt, message: typeof message === 'string' ? message : '', retry: retry === true }
+    if (userCode !== undefined && (typeof userCode !== 'string' || !USER_CODE_PATTERN.test(userCode))) return null
+    return { url, publicKey, ...(userCode !== undefined && { userCode }), expiresAt, message: typeof message === 'string' ? message : '', retry: retry === true }
   } catch {
     return null
   }
@@ -128,11 +134,11 @@ export function signInStatus<T extends SignInApprovalLike>(approval: T, approval
   return expiresAt !== null && expiresAt <= now ? 'expired' : 'pending'
 }
 
-/** What happened to a sign-in. A handed-in code is not a finished login. */
+/** What happened to a sign-in. An answered request is not a finished login. */
 export function describeSignInStatus(status: string | null | undefined): string | null {
   switch (status) {
     case 'approved':
-      return '验证码已提交，登录成功后任务会继续'
+      return '已提交，登录成功后任务会继续'
     case 'rejected':
       return '已选择不登录，任务已停止'
     case 'expired':

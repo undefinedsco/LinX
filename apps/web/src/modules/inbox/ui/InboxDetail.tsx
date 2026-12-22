@@ -78,7 +78,7 @@ export interface InboxDetailProps {
   isPendingSignIn?: boolean
   signInBusy?: 'code' | 'reject' | null
   signInError?: string | null
-  handleSubmitSignInCode?: (code: string, publicKey: string) => void
+  handleSubmitSignInCode?: (code: string | null, publicKey: string) => void
   handleGiveUpSignIn?: () => void
   isResolvedAuthRequired: boolean
   isPendingInputRequest?: boolean
