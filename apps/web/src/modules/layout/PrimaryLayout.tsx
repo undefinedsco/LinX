@@ -570,7 +570,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
               <CompactMobileTaskStrip
                 onOpenInbox={() => handleNavigate('inbox')}
-                onOpenTasks={() => openSettings('runtime')}
+                onOpenTasks={() => handleNavigate('tasks')}
               />
             ) : null}
           />

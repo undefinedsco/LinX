@@ -138,6 +138,7 @@ export function MatrixInvitationList({ onOpenChat }: MatrixInvitationListProps =
             variant="outline"
             className="h-7 shrink-0 px-2"
             onClick={() => {
+              void (chatCollection as { utils?: { refetch?: () => Promise<unknown> } }).utils?.refetch?.()
               selectChat(joined.chatId)
               onOpenChat?.(joined.chatId)
             }}

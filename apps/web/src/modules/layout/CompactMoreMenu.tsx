@@ -1,6 +1,7 @@
 import {
   Bot,
   Compass,
+  Cpu,
   LogOut,
   MoreHorizontal,
   QrCode,
@@ -65,6 +66,10 @@ export function CompactMoreMenu({
         <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
           设备与移动端
         </DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => onNavigate('tasks')} className="cursor-pointer">
+          <Cpu className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>设备与后台任务</span>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenDeviceApprove} className="cursor-pointer">
           <QrCode className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>设备扫码接入</span>

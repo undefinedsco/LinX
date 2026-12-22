@@ -1,0 +1,726 @@
+/**
+ * Browser-safe Solid-authenticated client for Xpod SuperAgent, Tasks, Runs,
+ * and Device Pairing endpoints (`api.undefineds.cn`, `api.undefineds.co`,
+ * or a paired local workstation node `https://<nodeId>.nodes.undefineds.cn`).
+ *
+ * Every request uses the caller's Solid DPoP `authFetch` and passes
+ * `X-Xpod-Pod-Url` so Xpod verifies exact owner/Pod scope without ever
+ * exposing stored credentials to the browser.
+ */
+
+import { resolveLinxRuntimeApiBaseUrlForIssuerUrl } from '@undefineds.co/models/client'
+import type { ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
+
+export interface XpodDevicePairing {
+  id: string
+  deviceId: string
+  label?: string
+  confirmed: boolean
+  origin?: string
+  expiresAt?: string | number
+  needsRepair?: boolean
+}
+
+export interface XpodDeviceCandidate {
+  deviceId: string
+  label?: string
+}
+
+export interface XpodDevicePairingsResponse {
+  pairings: XpodDevicePairing[]
+  candidates: XpodDeviceCandidate[]
+}
+
+export interface XpodTaskExecutorEntry {
+  runner?: string
+  protocol?: string
+  type?: string
+  available?: boolean
+  enabled?: boolean
+  reason?: string
+  reasonCode?: string
+  workspace?: string
+}
+
+export interface XpodDeviceTaskExecutors {
+  deviceId?: string
+  piWorkspace?: string
+  acceptsManagedSchedules?: boolean
+  executors?: XpodTaskExecutorEntry[]
+  reason?: string
+  reasonCode?: string
+}
+
+export interface DiscoveredExecutionNode {
+  deviceId: string
+  label: string
+  origin: string
+  isCloud: boolean
+  confirmed: boolean
+  online: boolean
+  needsRepair?: boolean
+  workspace?: string
+  acceptsManagedSchedules: boolean
+  runners: string[]
+  error?: string
+}
+
+export interface XpodTaskSummary {
+  id: string
+  iri?: string
+  title?: string
+  instruction: string
+  assignedTo?: string
+  source?: string
+  runner?: string
+  deviceId?: string
+  status: string
+  waiting?: boolean
+  createdAt: number
+  updatedAt: number
+  origin?: string
+  schedule?: {
+    kind: 'once' | 'cron' | 'interval' | 'event'
+    cron?: string
+    intervalSeconds?: number
+    eventName?: string
+    nextRunAt?: number
+    paused: boolean
+  }
+}
+
+export interface XpodTaskRun {
+  id: string
+  task?: string
+  runner?: string
+  thread?: string
+  waitingToolCallId?: string
+  status: string
+  deliveryState?: 'pending' | 'accepted'
+  error?: string
+  createdAt: number
+  completedAt?: number
+  cancelRequestedAt?: number
+}
+
+export interface XpodTaskStep {
+  id: string
+  type: string
+  message?: string
+  createdAt: number
+}
+
+export interface XpodTasksListResponse {
+  tasks: XpodTaskSummary[]
+  execution?: XpodDeviceTaskExecutors
+  capabilities?: {
+    createAi: boolean
+    resumeStep: boolean
+    handoff: boolean
+    approve: boolean
+  }
+}
+
+export interface DispatchBootstrapTaskInput {
+  instruction: string
+  title?: string
+  workspace?: string
+  deviceId?: string
+  runner?: string
+  role?: 'superagent' | 'worker'
+  model?: string
+  origin?: string
+}
+
+export interface DispatchBootstrapTaskResult {
+  task: XpodTaskSummary
+  run: XpodTaskRun
+  deviceId: string
+  origin: string
+  runner: string
+  workspace: string
+  role: 'superagent' | 'worker'
+}
+
+export interface RemoteSuperAgentChatConfig {
+  origin: string
+  deviceId?: string
+  runner?: string
+  workspace?: string
+  remoteThreadId?: string
+  label?: string
+}
+
+function normalizeOrigin(raw: string): string {
+  return raw.trim().replace(/\/+$/u, '')
+}
+
+function normalizePodRoot(podUrl?: string | null): string | null {
+  const trimmed = podUrl?.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    parsed.hash = ''
+    parsed.search = ''
+    if (!parsed.pathname.endsWith('/')) parsed.pathname = `${parsed.pathname}/`
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+const CLOUD_API_ORIGIN_BY_HOST: Readonly<Record<string, string>> = {
+  'id.undefineds.cn': 'https://api.undefineds.cn',
+  'pods.undefineds.cn': 'https://api.undefineds.cn',
+  'id.undefineds.co': 'https://api.undefineds.co',
+  'pods.undefineds.co': 'https://api.undefineds.co',
+}
+
+/**
+ * Resolves the Xpod Cloud/Local API origin (without trailing `/v1`) from the
+ * active Pod URL or WebID.
+ */
+export function resolveXpodApiOrigin(podUrl?: string | null, webId?: string | null): string | null {
+  const candidate = podUrl?.trim() || webId?.trim()
+  if (!candidate) return null
+  try {
+    const parsed = new URL(candidate)
+    const mapped = CLOUD_API_ORIGIN_BY_HOST[parsed.host.toLowerCase()]
+    if (mapped) return mapped
+    const runtimeApi = resolveLinxRuntimeApiBaseUrlForIssuerUrl(parsed.origin)
+    return normalizeOrigin(runtimeApi.replace(/\/v1\/?$/u, ''))
+  } catch {
+    return null
+  }
+}
+
+export function extractAvailableRunners(execution?: XpodDeviceTaskExecutors | null): string[] {
+  if (!execution) return []
+  const runners = new Set<string>()
+  if (typeof execution.piWorkspace === 'string' && execution.piWorkspace.trim().length > 0) {
+    runners.add('pi:pi')
+  }
+  const entries = Array.isArray(execution.executors) ? execution.executors : []
+  for (const entry of entries) {
+    if (entry.available === false || entry.enabled === false) continue
+    const explicit = entry.runner?.trim()
+    if (explicit) {
+      runners.add(explicit)
+      continue
+    }
+    if (entry.protocol && entry.type) {
+      runners.add(`${entry.protocol.trim()}:${entry.type.trim()}`)
+    }
+  }
+  return [...runners]
+}
+
+const PREFERRED_RUNNER_ORDER = ['acp:agy', 'acp:claude', 'acp:codex', 'pi:pi']
+
+export function pickPreferredRunner(runners: readonly string[], requested?: string): string | null {
+  const trimmed = requested?.trim()
+  if (trimmed) {
+    const exact = runners.find((item) => item.toLowerCase() === trimmed.toLowerCase())
+    if (exact) return exact
+    const bySuffix = runners.find((item) => item.toLowerCase().endsWith(`:${trimmed.toLowerCase()}`))
+    if (bySuffix) return bySuffix
+    return trimmed
+  }
+  for (const preferred of PREFERRED_RUNNER_ORDER) {
+    const match = runners.find((item) => item.toLowerCase() === preferred)
+    if (match) return match
+  }
+  return runners[0] ?? null
+}
+
+function summarizeErrorBody(status: number, rawBody: string): string {
+  try {
+    const parsed = JSON.parse(rawBody) as { error?: string | { message?: string }; message?: string }
+    const msg = typeof parsed.error === 'string'
+      ? parsed.error
+      : typeof parsed.error?.message === 'string'
+        ? parsed.error.message
+        : typeof parsed.message === 'string'
+          ? parsed.message
+          : ''
+    if (msg.trim()) return msg.trim()
+  } catch {
+    // plain text fallback
+  }
+  if (status === 401) return '登录态已过期，请重新登录后再试。'
+  if (status === 403) return '当前会话缺少访问该设备或空间的授权。'
+  if (status === 404) return '目标服务未启用该任务接口。'
+  return rawBody.trim().slice(0, 200) || `请求失败（HTTP ${status}）`
+}
+
+export class XpodTasksClient {
+  public readonly apiOrigin: string
+  public readonly podUrl: string | null
+  private readonly authFetch: typeof fetch
+
+  public constructor(options: {
+    apiOrigin: string
+    podUrl?: string | null
+    authFetch: typeof fetch
+  }) {
+    this.apiOrigin = normalizeOrigin(options.apiOrigin)
+    this.podUrl = normalizePodRoot(options.podUrl)
+    this.authFetch = options.authFetch
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Record<string, string> {
+    return {
+      Accept: 'application/json',
+      ...(this.podUrl ? { 'X-Xpod-Pod-Url': this.podUrl } : {}),
+      ...(extra ?? {}),
+    }
+  }
+
+  private async requestJson<T>(
+    origin: string,
+    path: string,
+    init: { method?: string; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const controller = new AbortController()
+    const timeoutMs = init.timeoutMs ?? 12_000
+    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
+    const onParentAbort = () => controller.abort(init.signal?.reason)
+    init.signal?.addEventListener('abort', onParentAbort, { once: true })
+    try {
+      const response = await this.authFetch(`${normalizeOrigin(origin)}${path}`, {
+        method: init.method ?? 'GET',
+        cache: 'no-store',
+        headers: this.buildHeaders(init.body !== undefined ? { 'Content-Type': 'application/json' } : undefined),
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        signal: controller.signal,
+      })
+      const raw = await response.text()
+      if (!response.ok) {
+        throw new Error(summarizeErrorBody(response.status, raw))
+      }
+      if (!raw.trim()) return {} as T
+      return JSON.parse(raw) as T
+    } finally {
+      if (timer) clearTimeout(timer)
+      init.signal?.removeEventListener('abort', onParentAbort)
+    }
+  }
+
+  public async listDevicePairings(): Promise<XpodDevicePairingsResponse> {
+    try {
+      const payload = await this.requestJson<Partial<XpodDevicePairingsResponse>>(
+        this.apiOrigin,
+        '/v1/runs/device-pairings',
+        { timeoutMs: 8_000 },
+      )
+      return {
+        pairings: Array.isArray(payload.pairings) ? payload.pairings : [],
+        candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
+      }
+    } catch {
+      return { pairings: [], candidates: [] }
+    }
+  }
+
+  public async requestDevicePairing(deviceId: string): Promise<{ pairing?: XpodDevicePairing }> {
+    return this.requestJson<{ pairing?: XpodDevicePairing }>(
+      this.apiOrigin,
+      '/v1/runs/device-pairings',
+      { method: 'POST', body: { deviceId } },
+    )
+  }
+
+  public async revokeDevicePairing(pairingId: string): Promise<void> {
+    await this.requestJson<void>(
+      this.apiOrigin,
+      `/v1/runs/device-pairings/${encodeURIComponent(pairingId)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  public async getExecutionCatalog(origin = this.apiOrigin, timeoutMs = 5_000): Promise<XpodDeviceTaskExecutors | null> {
+    try {
+      const payload = await this.requestJson<{ execution?: XpodDeviceTaskExecutors }>(
+        origin,
+        '/api/tasks/execution',
+        { timeoutMs },
+      )
+      return payload.execution ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Discovers all execution nodes reachable for the signed-in Pod:
+   * - Confirmed paired edge workstations (Mac mini, Linux runner, etc.)
+   * - Cloud/current Xpod origin itself if it advertises an execution device
+   */
+  public async discoverExecutionNodes(): Promise<{
+    nodes: DiscoveredExecutionNode[]
+    candidates: XpodDeviceCandidate[]
+  }> {
+    const { pairings, candidates } = await this.listDevicePairings()
+    const nodes: DiscoveredExecutionNode[] = []
+    const seenOrigins = new Set<string>()
+
+    const probePairing = async (pairing: XpodDevicePairing): Promise<DiscoveredExecutionNode> => {
+      const origin = pairing.origin ? normalizeOrigin(pairing.origin) : ''
+      if (origin) seenOrigins.add(origin)
+      if (!pairing.confirmed || !origin || pairing.needsRepair) {
+        return {
+          deviceId: pairing.deviceId,
+          label: pairing.label?.trim() || pairing.deviceId,
+          origin,
+          isCloud: false,
+          confirmed: Boolean(pairing.confirmed),
+          online: false,
+          needsRepair: pairing.needsRepair,
+          acceptsManagedSchedules: false,
+          runners: [],
+          error: pairing.needsRepair
+            ? '设备地址已变化，需要重新配对。'
+            : pairing.confirmed
+              ? '缺少设备公网入口地址。'
+              : '等待工作站端确认绑定。',
+        }
+      }
+      try {
+        const payload = await this.requestJson<{ execution?: XpodDeviceTaskExecutors }>(
+          origin,
+          '/api/tasks/execution',
+          { timeoutMs: 5_000 },
+        )
+        const execution = payload.execution
+        const runners = extractAvailableRunners(execution)
+        return {
+          deviceId: execution?.deviceId || pairing.deviceId,
+          label: pairing.label?.trim() || pairing.deviceId,
+          origin,
+          isCloud: false,
+          confirmed: true,
+          online: true,
+          workspace: execution?.piWorkspace,
+          acceptsManagedSchedules: Boolean(execution?.acceptsManagedSchedules || runners.length > 0),
+          runners,
+        }
+      } catch (error) {
+        return {
+          deviceId: pairing.deviceId,
+          label: pairing.label?.trim() || pairing.deviceId,
+          origin,
+          isCloud: false,
+          confirmed: true,
+          online: false,
+          acceptsManagedSchedules: false,
+          runners: [],
+          error: error instanceof Error ? error.message : '设备当前离线或不可达。',
+        }
+      }
+    }
+
+    const probedPairings = await Promise.all(pairings.map(probePairing))
+    nodes.push(...probedPairings)
+
+    // Also probe the primary Xpod origin (works in local/standalone Xpod or Cloud with managed executors).
+    if (!seenOrigins.has(this.apiOrigin)) {
+      const primaryExec = await this.getExecutionCatalog(this.apiOrigin, 4_000)
+      if (primaryExec?.deviceId) {
+        const runners = extractAvailableRunners(primaryExec)
+        nodes.push({
+          deviceId: primaryExec.deviceId,
+          label: primaryExec.deviceId === 'cloud' ? 'Xpod 云端' : `当前节点 (${primaryExec.deviceId})`,
+          origin: this.apiOrigin,
+          isCloud: true,
+          confirmed: true,
+          online: true,
+          workspace: primaryExec.piWorkspace,
+          acceptsManagedSchedules: Boolean(primaryExec.acceptsManagedSchedules || runners.length > 0),
+          runners,
+        })
+      }
+    }
+
+    return { nodes, candidates }
+  }
+
+  public async listTasks(origin = this.apiOrigin): Promise<XpodTasksListResponse> {
+    const payload = await this.requestJson<XpodTasksListResponse>(origin, '/api/tasks', { timeoutMs: 10_000 })
+    const normalizedOrigin = normalizeOrigin(origin)
+    return {
+      ...payload,
+      tasks: (Array.isArray(payload.tasks) ? payload.tasks : []).map((task) => ({
+        ...task,
+        origin: normalizedOrigin,
+      })),
+    }
+  }
+
+  public async createTask(
+    input: {
+      prompt: string
+      title?: string
+      workspace: string
+      kind: 'todo' | 'cron' | 'interval' | 'event'
+      runner?: string
+      deviceId?: string
+      eventName?: string
+      cron?: string
+      intervalSeconds?: number
+      agentId?: string
+      agentRole?: 'superagent' | 'worker'
+      model?: string
+      source?: string
+    },
+    origin = this.apiOrigin,
+  ): Promise<{ task: XpodTaskSummary }> {
+    const payload = await this.requestJson<{ task: XpodTaskSummary }>(
+      origin,
+      '/api/tasks',
+      { method: 'POST', body: input, timeoutMs: 15_000 },
+    )
+    return {
+      task: { ...payload.task, origin: normalizeOrigin(origin) },
+    }
+  }
+
+  public async runTaskNow(
+    taskId: string,
+    origin = this.apiOrigin,
+  ): Promise<{ task: XpodTaskSummary; run: XpodTaskRun }> {
+    const invocation = {
+      requestId: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      requestedAt: Math.floor(Date.now() / 1000),
+    }
+    const payload = await this.requestJson<{ task: XpodTaskSummary; run: XpodTaskRun }>(
+      origin,
+      `/api/tasks/run?id=${encodeURIComponent(taskId)}`,
+      { method: 'POST', body: invocation, timeoutMs: 20_000 },
+    )
+    return {
+      task: { ...payload.task, origin: normalizeOrigin(origin) },
+      run: payload.run,
+    }
+  }
+
+  public async listTaskRuns(taskId: string, origin = this.apiOrigin): Promise<XpodTaskRun[]> {
+    const payload = await this.requestJson<{ runs?: XpodTaskRun[] }>(
+      origin,
+      `/api/tasks/runs?id=${encodeURIComponent(taskId)}`,
+      { timeoutMs: 10_000 },
+    )
+    return Array.isArray(payload.runs) ? payload.runs : []
+  }
+
+  public async listRunSteps(runId: string, origin = this.apiOrigin): Promise<XpodTaskStep[]> {
+    const payload = await this.requestJson<{ steps?: XpodTaskStep[] }>(
+      origin,
+      `/api/tasks/steps?id=${encodeURIComponent(runId)}`,
+      { timeoutMs: 10_000 },
+    )
+    return Array.isArray(payload.steps) ? payload.steps : []
+  }
+
+  public async resumeRun(
+    runId: string,
+    approval: string,
+    origin = this.apiOrigin,
+  ): Promise<{ run: XpodTaskRun; resumed: boolean; duplicate?: boolean }> {
+    return this.requestJson<{ run: XpodTaskRun; resumed: boolean; duplicate?: boolean }>(
+      origin,
+      `/api/tasks/resume?id=${encodeURIComponent(runId)}`,
+      { method: 'POST', body: { approval }, timeoutMs: 15_000 },
+    )
+  }
+
+  public async stopRun(runId: string, origin = this.apiOrigin): Promise<{ run: XpodTaskRun }> {
+    return this.requestJson<{ run: XpodTaskRun }>(
+      origin,
+      `/api/tasks/stop?id=${encodeURIComponent(runId)}`,
+      { method: 'POST', body: {}, timeoutMs: 15_000 },
+    )
+  }
+
+  /**
+   * High-level one-shot dispatch for SuperAgent / Worker bootstrap tasks:
+   * selects an online paired workstation (or explicit `deviceId`), validates
+   * runner & workspace, creates a manual-event Task, and immediately starts a Run.
+   */
+  public async dispatchBootstrapTask(input: DispatchBootstrapTaskInput): Promise<DispatchBootstrapTaskResult> {
+    const instruction = input.instruction.trim()
+    if (!instruction) {
+      throw new Error('任务指令不能为空。')
+    }
+
+    const { nodes } = await this.discoverExecutionNodes()
+    const onlineNodes = nodes.filter((node) => node.online && node.runners.length > 0)
+
+    let targetNode: DiscoveredExecutionNode | undefined
+    if (input.deviceId?.trim()) {
+      targetNode = onlineNodes.find((node) => node.deviceId === input.deviceId?.trim())
+      if (!targetNode) {
+        const offlineMatch = nodes.find((node) => node.deviceId === input.deviceId?.trim())
+        if (offlineMatch) {
+          throw new Error(`设备 ${offlineMatch.label} 当前离线或未就绪（${offlineMatch.error ?? '请检查工作站 Xpod 运行状态'}）。`)
+        }
+        throw new Error(`未找到已授权的在线设备 ${input.deviceId}。请先到「设备与后台任务」确认配对状态。`)
+      }
+    } else if (input.origin?.trim()) {
+      const wanted = normalizeOrigin(input.origin)
+      targetNode = onlineNodes.find((node) => node.origin === wanted)
+    } else {
+      // Prefer paired workstation nodes over cloud fallback.
+      targetNode = onlineNodes.find((node) => !node.isCloud) ?? onlineNodes[0]
+    }
+
+    if (!targetNode) {
+      const pairingHint = nodes.length > 0
+        ? `当前已发现 ${nodes.length} 台设备但均离线或未完成确认（${nodes.map((n) => `${n.label}: ${n.error ?? '离线'}`).join('；')}）。`
+        : '当前还没有在线的执行工作站。请在 Mac mini 或开发机运行 `xpod login --device` 并用手机打开 /device 扫码配对，再启动工作站 Xpod 服务。'
+      throw new Error(pairingHint)
+    }
+
+    const runner = pickPreferredRunner(targetNode.runners, input.runner)
+    if (!runner) {
+      throw new Error(`设备 ${targetNode.label} 未检测到可用的执行器（pi / agy / claude / codex）。`)
+    }
+
+    const workspace = input.workspace?.trim() || targetNode.workspace || this.podUrl || '/'
+    const role: 'superagent' | 'worker' = input.role === 'worker' ? 'worker' : 'superagent'
+    const title = input.title?.trim() || instruction.slice(0, 60)
+
+    const created = await this.createTask({
+      kind: 'event',
+      eventName: 'manual',
+      title,
+      prompt: instruction,
+      workspace,
+      runner,
+      deviceId: targetNode.deviceId,
+      agentRole: role,
+      agentId: role === 'superagent' ? 'superagent' : 'worker',
+      ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+    }, targetNode.origin)
+
+    const started = await this.runTaskNow(created.task.id, targetNode.origin)
+
+    return {
+      task: started.task,
+      run: started.run,
+      deviceId: targetNode.deviceId,
+      origin: targetNode.origin,
+      runner,
+      workspace,
+      role,
+    }
+  }
+
+  /**
+   * Streams a direct turn against a remote Xpod `/v1/chatkit` SuperAgent host
+   * (`threads.create` when `remoteThreadId` is absent, or `threads.add_user_message`
+   * when continuing an existing remote SuperAgent thread).
+   */
+  public async *streamRemoteSuperAgentTurn(input: {
+    config: RemoteSuperAgentChatConfig
+    userText: string
+    signal?: AbortSignal
+  }): AsyncGenerator<ThreadStreamEvent, void> {
+    const { config, userText, signal } = input
+    const targetOrigin = normalizeOrigin(config.origin)
+    const body = config.remoteThreadId
+      ? {
+          type: 'threads.add_user_message',
+          params: {
+            thread_id: config.remoteThreadId,
+            input: {
+              content: [{ type: 'input_text', text: userText }],
+            },
+          },
+        }
+      : {
+          type: 'threads.create',
+          params: {
+            ...(config.workspace ? { workspace: config.workspace } : {}),
+            ...(config.deviceId ? { execution_device_id: config.deviceId } : {}),
+            input: {
+              content: [{ type: 'input_text', text: userText }],
+            },
+          },
+          metadata: {
+            agentId: 'superagent',
+            agentRole: 'superagent',
+            runtime: {
+              agentId: 'superagent',
+              agentRole: 'superagent',
+              ...(config.runner ? { runner: config.runner } : {}),
+              ...(config.deviceId ? { executionDeviceId: config.deviceId } : {}),
+            },
+          },
+        }
+
+    const response = await this.authFetch(`${targetOrigin}/v1/chatkit`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: this.buildHeaders({
+        Accept: 'text/event-stream, application/json',
+        'Content-Type': 'application/json',
+      }),
+      body: JSON.stringify(body),
+      signal,
+    })
+
+    if (!response.ok) {
+      const raw = await response.text()
+      throw new Error(summarizeErrorBody(response.status, raw))
+    }
+
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+    if (!contentType.includes('text/event-stream') || !response.body) {
+      const payload = await response.json().catch(() => null) as ThreadStreamEvent | null
+      if (payload) yield payload
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    const parseChunk = (rawEvent: string): ThreadStreamEvent | null => {
+      const data = rawEvent
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n')
+        .trim()
+      if (!data || data === '[DONE]') return null
+      try {
+        return JSON.parse(data) as ThreadStreamEvent
+      } catch {
+        return null
+      }
+    }
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const parts = buffer.split(/\r?\n\r?\n/u)
+        buffer = parts.pop() ?? ''
+        for (const part of parts) {
+          const event = parseChunk(part)
+          if (event) yield event
+        }
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) {
+        const tail = parseChunk(buffer)
+        if (tail) yield tail
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+}
