@@ -8,6 +8,7 @@ import { useSession } from '@/providers/solid-session-context'
 import { useInboxStore } from '../../app/store'
 import { refreshInboxRequests, useInboxItems, useResolveInboxApproval, useResolveInboxInputRequest } from '../../data/collections'
 import { describeHandledElsewhere, isPendingRequestStatus, isRequestExpired } from '../../domain/request-state'
+import { encryptAgentSignInCode, signInStatusLabel } from '../../domain/agent-sign-in'
 import { formatInputSteerMessage, isPendingInputRequestStatus, isSecretInputRequest, parseInputRequestOptions } from '../../domain/input-request'
 import { buildAuditPresentation, createResolvedAuthTimestampsIndex, formatAuditActorRole, formatInboxStatusLabel } from '../../domain/presentation'
 import { isActionableInboxItem } from '../../domain/utils'
@@ -43,6 +44,8 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   const [openedPendingId, setOpenedPendingId] = useState<string | null>(null)
   const [decidedHereId, setDecidedHereId] = useState<string | null>(null)
   const [isSteering, setIsSteering] = useState(false)
+  const [signInBusy, setSignInBusy] = useState<'code' | 'reject' | null>(null)
+  const [signInError, setSignInError] = useState<string | null>(null)
   const { session } = useSession()
   const navigate = useNavigate()
   const selectChat = useChatStore((state) => state.selectChat)
@@ -64,6 +67,7 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
     setGrantChecked(false)
     setConfirmGrantOpen(false)
     setNoteOpen(false)
+    setSignInError(null)
   }, [selectedItemId])
   useEffect(() => {
     // Re-read on open: it may have been decided somewhere else since the list loaded.
@@ -112,9 +116,11 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   }, [grants, now, selectedItem])
 
   const stateSource = selectedItem?.approval ?? selectedItem?.inputRequest ?? null
-  const expired = !!selectedItem && selectedItem.kind !== 'audit' && isRequestExpired(stateSource, now)
+  const signIn = selectedItem?.signIn ?? null
+  const expired = !!selectedItem && selectedItem.kind !== 'audit' && !signIn && isRequestExpired(stateSource, now)
   const handledElsewhere = selectedItem
     && selectedItem.kind !== 'audit'
+    && !signIn
     && openedPendingId === selectedItem.id
     && decidedHereId !== selectedItem.id
     ? describeHandledElsewhere(stateSource)
@@ -122,8 +128,9 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   const requestState = expired
     ? ({ kind: 'expired' } as const)
     : handledElsewhere ? ({ kind: 'elsewhere', ...handledElsewhere } as const) : null
-  const isPendingApproval = selectedItem?.kind === 'approval' && selectedItem.status === 'pending' && !!selectedItem.approval && !expired
-  const isPendingAuthRequired = !!selectedItem && isActionableInboxItem(selectedItem) && selectedItem.category === 'auth_required'
+  const isPendingApproval = selectedItem?.kind === 'approval' && selectedItem.status === 'pending' && !!selectedItem.approval && !signIn && !expired
+  const isPendingSignIn = !!signIn && selectedItem?.status === 'pending'
+  const isPendingAuthRequired = !!selectedItem && !signIn && isActionableInboxItem(selectedItem) && selectedItem.category === 'auth_required'
   const isResolvedAuthRequired = selectedItem?.category === 'auth_required' && selectedItem.status === 'resolved'
   const isPendingInputRequest = selectedItem?.kind === 'input_request'
     && !!selectedItem.inputRequest
@@ -157,7 +164,7 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
     () => (selectedItem?.audit ? buildAuditPresentation(selectedItem.audit, resolvedAuthIndex, selectedItem.approval) : null),
     [resolvedAuthIndex, selectedItem],
   )
-  const statusLabel = formatInboxStatusLabel(selectedItem?.status)
+  const statusLabel = signIn ? signInStatusLabel(selectedItem?.status) : formatInboxStatusLabel(selectedItem?.status)
 
   const resolveWith = async (decision: 'approved' | 'rejected', withGrant: boolean) => {
     if (!selectedItem?.approval) return
@@ -188,6 +195,30 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
     await resolveWith(decision, grantChecked)
   }
   const handleConfirmGrant = () => resolveWith('approved', true)
+
+  const decideSignIn = async (busy: 'code' | 'reject', decide: () => Promise<unknown>) => {
+    setSignInBusy(busy)
+    setSignInError(null)
+    try {
+      await decide()
+    } catch {
+      setSignInError('没提交成功，请再试一次。')
+    } finally {
+      setSignInBusy(null)
+    }
+  }
+  const handleSubmitSignInCode = (code: string, publicKey: string) => {
+    const approval = selectedItem?.approval
+    if (!approval) return
+    void decideSignIn('code', async () => {
+      const sealed = await encryptAgentSignInCode(code, publicKey)
+      await resolveApproval.mutateAsync({ approval, decision: 'approved', reason: sealed })
+    })
+  }
+  const handleGiveUpSignIn = () => {
+    const approval = selectedItem?.approval
+    if (approval) void decideSignIn('reject', () => resolveApproval.mutateAsync({ approval, decision: 'rejected' }))
+  }
 
   const handleTakeOver = () => {
     if (selectedItem?.approval) takeOver.mutate(selectedItem.approval)
@@ -272,6 +303,11 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
     setNoteOpen,
     isPendingApproval,
     isPendingAuthRequired,
+    isPendingSignIn,
+    signInBusy,
+    signInError,
+    handleSubmitSignInCode,
+    handleGiveUpSignIn,
     isResolvedAuthRequired,
     isPendingInputRequest,
     inputRequestForm,

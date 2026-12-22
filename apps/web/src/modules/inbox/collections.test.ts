@@ -36,6 +36,7 @@ import { createVocabTermProposal, renderVocabTermProposalTurtle } from '@/module
 import {
   approvalCollection,
   auditCollection,
+  buildInboxItems,
   buildRuntimeToolResponse,
   findLatestApprovalByTarget,
   inboxNotificationCollection,
@@ -79,6 +80,42 @@ describe('findLatestApprovalByTarget', () => {
   it('returns null for empty or unmatched targets', () => {
     expect(findLatestApprovalByTarget([], null)).toBeNull()
     expect(findLatestApprovalByTarget([{ id: 'approval-1', target: 'x' }] as any[], 'y')).toBeNull()
+  })
+})
+
+describe('agent sign-in items', () => {
+  const now = Date.parse('2026-12-22T08:00:00.000Z')
+  const row = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    status: 'pending',
+    risk: 'high',
+    toolName: 'request_approval',
+    action: 'urn:xpod:acp:sign-in:claude',
+    target: 'https://alice.example/.data/runs/r1.ttl#r1',
+    thread: 'https://alice.example/.data/chat/c1/index.ttl#t1',
+    context: JSON.stringify({ type: 'agent-sign-in', url: 'https://claude.com/secret-link', message: '请登录' }),
+    createdAt: '2026-12-22T07:55:00.000Z',
+    expiresAt: '2026-12-22T08:05:00.000Z',
+    ...extra,
+  }) as any
+
+  it('shows as a login in its conversation, and leaks no link into the text', () => {
+    const [item] = buildInboxItems([], [row('a1')], [], [], now)
+    expect(item).toMatchObject({ kind: 'approval', category: 'auth_required', title: '重新登录 Claude', status: 'pending', autoPhase: null, chatId: 'c1' })
+    expect(`${item.title}${item.description}`).not.toContain('claude.com')
+  })
+
+  it('retires requests that ran out or were replaced', () => {
+    expect(buildInboxItems([], [row('a1')], [], [], now + 10 * 60_000)[0].status).toBe('expired')
+    const items = buildInboxItems([], [row('a1'), row('a2', { createdAt: '2026-12-22T07:58:00.000Z' })], [], [], now)
+    expect(items.map((item) => [item.id, item.status])).toEqual([['approval:a2', 'pending'], ['approval:a1', 'cancelled']])
+  })
+
+  it('can never be granted', async () => {
+    initializeInboxCollections({ id: 'inbox-db' } as any)
+    await expect(inboxOps.createGrantFromApproval({ approval: row('a1'), userWebId: 'https://alice.example/profile/card#me', highImpactConfirmed: true }))
+      .rejects.toThrow('cannot be granted')
+    initializeInboxCollections(null)
   })
 })
 

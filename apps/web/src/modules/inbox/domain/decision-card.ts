@@ -1,3 +1,4 @@
+import { describeSignInStatus } from './agent-sign-in'
 import type { InboxItem } from './inbox-item'
 import { isSecretInputRequest } from './input-request'
 import { isActionableInboxItem } from './utils'
@@ -8,7 +9,7 @@ import { isActionableInboxItem } from './utils'
  */
 export type DecisionKind = 'approval' | 'input' | 'login'
 
-export type DecisionOutcome = 'approved' | 'rejected' | 'answered' | 'logged-in' | 'expired' | 'withdrawn'
+export type DecisionOutcome = 'approved' | 'rejected' | 'answered' | 'logged-in' | 'code-submitted' | 'expired' | 'withdrawn'
 
 export function decisionKind(item: Pick<InboxItem, 'kind' | 'category'>): DecisionKind | null {
   if (item.category === 'auth_required') return 'login'
@@ -20,6 +21,13 @@ export function decisionKind(item: Pick<InboxItem, 'kind' | 'category'>): Decisi
 export function decisionOutcome(item: InboxItem): DecisionOutcome | null {
   if (isActionableInboxItem(item)) return null
   const kind = decisionKind(item)
+  if (item.signIn) {
+    // `status` already accounts for sign-ins that ran out or were replaced.
+    if (item.status === 'approved') return 'code-submitted'
+    if (item.status === 'rejected') return 'rejected'
+    if (item.status === 'expired') return 'expired'
+    return item.status === 'cancelled' ? 'withdrawn' : null
+  }
   if (kind === 'login') return item.status === 'resolved' ? 'logged-in' : null
   if (kind === 'approval') {
     const status = item.approval?.status ?? item.status
@@ -49,6 +57,8 @@ function resolvedAt(item: InboxItem): string | null {
 
 /** One line that says what happened, and whether it happened here or elsewhere. */
 export function describeDecisionOutcome(item: InboxItem, outcome: DecisionOutcome, resolvedHere: boolean): string {
+  const signInText = item.signIn ? describeSignInStatus(item.status) : null
+  if (signInText) return signInText
   const time = resolvedAt(item)
   const at = time ? ` · ${time}` : ''
   const where = resolvedHere ? '' : '已在收件箱'
@@ -63,6 +73,8 @@ export function describeDecisionOutcome(item: InboxItem, outcome: DecisionOutcom
       if (!resolvedHere) return `${where}回答${at}`
       return answer ? `${answer} · 已回答` : '已回答（内容不显示）'
     }
+    case 'code-submitted':
+      return '验证码已提交'
     case 'logged-in':
       return '已登录，正在继续'
     case 'expired':

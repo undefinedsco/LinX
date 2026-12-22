@@ -4,6 +4,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { InboxAutoWaitingView, InboxListItemView } from '../domain/inbox-item'
 import type { InboxFilter } from '../domain/utils'
+import { signInStatusLabel } from '../domain/agent-sign-in'
 import { formatInboxStatusLabel } from '../domain/presentation'
 
 export interface InboxListProps {
@@ -50,6 +51,9 @@ function shortResourceName(iri: string): string {
 
 function describeStatus(item: InboxListItemView): { label: string; waiting: boolean } {
   const isActive = item.status === 'pending' || item.status === 'handling'
+  if (item.category === 'auth_required' && item.kind === 'approval') {
+    return { label: signInStatusLabel(item.status), waiting: item.status === 'pending' }
+  }
   if (item.category === 'auth_required') {
     return item.status === 'resolved' ? { label: '已完成', waiting: false } : { label: '待登录', waiting: true }
   }
