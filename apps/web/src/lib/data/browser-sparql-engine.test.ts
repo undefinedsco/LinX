@@ -1,14 +1,133 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as sparqlJsonSerializer from '@comunica/actor-query-result-serialize-sparql-json'
 import * as statsSerializer from '@comunica/actor-query-result-serialize-stats'
-import { patchBrowserComunicaObservers } from './browser-sparql-engine'
+import {
+  createBrowserSparqlEngine,
+  patchBrowserComunicaObservers,
+  type ComunicaEngineLike,
+} from './browser-sparql-engine'
 
 describe('browser-sparql-engine', () => {
-  it('patches Comunica HTTP observers when observedActors is missing', () => {
-    expect(patchBrowserComunicaObservers()).toBe(true)
+  it('patches Comunica HTTP observers when observedActors is missing', async () => {
+    await expect(patchBrowserComunicaObservers()).resolves.toBe(true)
 
     expectObserverDefaultsMissingActors(sparqlJsonSerializer)
     expectObserverDefaultsMissingActors(statsSerializer)
+  })
+
+  it('executes SPARQL endpoint SELECT and ASK directly over HTTP without loading Comunica', async () => {
+    const loadFallbackEngine = vi.fn<() => Promise<ComunicaEngineLike>>()
+    const mockFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: {
+              bindings: [
+                {
+                  subject: { type: 'uri', value: 'https://pod.example/chats/c1#this' },
+                  count: { type: 'literal', value: '3', datatype: 'http://www.w3.org/2001/XMLSchema#integer' },
+                  node: { type: 'bnode', value: 'b0' },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/sparql-results+json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ boolean: true }),
+          { status: 200, headers: { 'Content-Type': 'application/sparql-results+json' } },
+        ),
+      )
+
+    const engine = createBrowserSparqlEngine({ loadFallbackEngine })
+
+    const stream = await engine.queryBindings('SELECT ?subject ?count ?node WHERE { ?subject ?p ?count }', {
+      sources: [{ type: 'sparql', value: 'https://pod.example/-/sparql' }],
+      fetch: mockFetch,
+    })
+    const bindings = await stream.toArray()
+
+    expect(bindings).toHaveLength(1)
+    expect(bindings[0]?.get('subject')).toEqual({
+      termType: 'NamedNode',
+      value: 'https://pod.example/chats/c1#this',
+    })
+    expect(bindings[0]?.get('count')).toEqual({
+      termType: 'Literal',
+      value: '3',
+      datatype: { value: 'http://www.w3.org/2001/XMLSchema#integer' },
+    })
+    expect(bindings[0]?.get('node')).toEqual({
+      termType: 'BlankNode',
+      value: 'b0',
+    })
+
+    const askResult = await engine.queryBoolean('ASK { ?s ?p ?o }', {
+      sources: ['https://pod.example/-/sparql'],
+      fetch: mockFetch,
+    })
+    expect(askResult).toBe(true)
+
+    expect(loadFallbackEngine).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('switches to POST application/sparql-query for long queries on SPARQL endpoints', async () => {
+    const loadFallbackEngine = vi.fn<() => Promise<ComunicaEngineLike>>()
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ results: { bindings: [] } }), { status: 200 }),
+    )
+    const engine = createBrowserSparqlEngine({ loadFallbackEngine })
+    const longQuery = `SELECT ?s WHERE { # ${'x'.repeat(2200)}\n ?s ?p ?o }`
+
+    await engine.queryBindings(longQuery, {
+      sources: [{ type: 'sparql', value: 'https://pod.example/-/sparql' }],
+      fetch: mockFetch,
+    })
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://pod.example/-/sparql',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/sparql-query',
+          Accept: 'application/sparql-results+json',
+        }),
+        body: longQuery,
+      }),
+    )
+    expect(loadFallbackEngine).not.toHaveBeenCalled()
+  })
+
+  it('skips loading Comunica on invalidateHttpCache until fallback engine is used, then delegates LDP queries', async () => {
+    const fallbackInvalidate = vi.fn(async () => undefined)
+    const fallbackQueryBindings = vi.fn(async () => ({
+      toArray: async () => [],
+      async *[Symbol.asyncIterator]() {},
+    }))
+    const fallbackEngine: ComunicaEngineLike = {
+      queryBindings: fallbackQueryBindings,
+      queryBoolean: vi.fn(async () => false),
+      invalidateHttpCache: fallbackInvalidate,
+    }
+    const loadFallbackEngine = vi.fn(async () => fallbackEngine)
+
+    const engine = createBrowserSparqlEngine({ loadFallbackEngine })
+
+    await engine.invalidateHttpCache?.('https://pod.example/.data/chat/index.ttl')
+    expect(loadFallbackEngine).not.toHaveBeenCalled()
+    expect(fallbackInvalidate).not.toHaveBeenCalled()
+
+    await engine.queryBindings('SELECT ?s WHERE { ?s ?p ?o }', {
+      sources: ['https://pod.example/.data/chat/index.ttl'],
+    })
+    expect(loadFallbackEngine).toHaveBeenCalledTimes(1)
+    expect(fallbackQueryBindings).toHaveBeenCalledTimes(1)
+
+    await engine.invalidateHttpCache?.('https://pod.example/.data/chat/index.ttl')
+    expect(fallbackInvalidate).toHaveBeenCalledWith('https://pod.example/.data/chat/index.ttl')
   })
 })
 

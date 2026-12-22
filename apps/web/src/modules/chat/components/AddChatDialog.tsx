@@ -18,7 +18,8 @@ import {
 import { CHAT_AGENT_PROVIDERS } from '@/lib/agent-providers'
 import { useChatStore } from '../store'
 import { useChatMutations } from '../collections'
-import { AddFriendForm, CreateGroupDialog } from '@/modules/contacts'
+import { AddFriendForm } from '@/modules/contacts/features/add-friend/AddFriendForm'
+import { CreateGroupDialog } from '@/modules/contacts/features/groups/CreateGroupDialog'
 import {
   DEFAULT_RUNTIME_BASE_REF,
   DEFAULT_RUNTIME_TOOL,

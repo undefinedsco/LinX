@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react'
 import { useLiveQuery } from '@tanstack/react-db'
 import { agentResource, type ApprovalRow, type GrantRow } from '@undefineds.co/models'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
-import { LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
+import { agentResourceId } from '@/lib/data/resource-identity'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { AUTO_JUDGE_SWEEP_INTERVAL_MS, sweepDueAutoJudge } from '../data/auto-judge'
 import { approvalCollection, continueRuntimeAfterApproval, grantCollection } from '../data/collections'
 import { useAutoJudgeSettings } from './auto-judge-settings'
+
+const DEFAULT_SECRETARY_AGENT_ID = agentResourceId('__secretary__')
 
 /** Reads the three waits from the Pod (and migrates the browser copy once). Safe to mount in several places. */
 export function useAutoJudgeSettingsSync() {
@@ -40,7 +42,7 @@ export function useInboxAutoJudgeSweep(intervalMs: number = AUTO_JUDGE_SWEEP_INT
     if (!webId || !db) return undefined
     const agentIri = (() => {
       try {
-        return String(db.resolveRowIri(agentResource as never, { id: LINX_DEFAULT_SECRETARY.agentId } as never))
+        return String(db.resolveRowIri(agentResource as never, { id: DEFAULT_SECRETARY_AGENT_ID } as never))
       } catch {
         return null
       }
@@ -63,4 +65,10 @@ export function useInboxAutoJudgeSweep(intervalMs: number = AUTO_JUDGE_SWEEP_INT
     const timer = setInterval(run, intervalMs)
     return () => clearInterval(timer)
   }, [authFetch, db, intervalMs, podBaseUrl, webId])
+}
+
+/** Headless host for lazy-mounting the periodic auto-judge sweep from the shell rail. */
+export function InboxAutoJudgeSweepHost(): null {
+  useInboxAutoJudgeSweep()
+  return null
 }

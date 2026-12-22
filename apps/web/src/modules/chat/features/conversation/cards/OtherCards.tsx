@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AiDraftMessageBar } from '@/modules/files'
+import { AiDraftMessageBar } from '@/modules/files/features/card-dialog/AiDraftViews'
 import { displayAssistantName } from '@/lib/assistant-name'
 import { FileText, FileSpreadsheet, FileImage, File as FileIcon, CalendarClock, Sparkles, PencilLine } from 'lucide-react'
 import { agentResource, scheduleResource } from '@undefineds.co/models'
