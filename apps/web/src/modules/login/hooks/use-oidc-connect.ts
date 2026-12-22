@@ -244,12 +244,23 @@ export function useOidcConnect() {
         }
         : undefined
 
+      // First-party Web LinX deployments advertise a stable Solid-OIDC Client ID
+      // Document so Xpod can grant 2-week remembered consent and session-bound
+      // refresh tokens instead of creating anonymous DCR clients. If a third-party
+      // IdP rejects Client ID Documents with invalid_client, attempt 2 falls back
+      // to DCR transparently.
+      const firstPartyWebClientId = attempt === 1
+        ? resolveFirstPartyWebClientId(redirectUrl)
+        : null
+
       // Reuse this issuer's client after the SDK clears interactive-login storage.
       // The storage adapter retains its registration metadata for the callback.
       const sessionId = solidSession.session?.info?.sessionId ?? ''
       const requestedIssuer = transaction?.oidcIssuerUrl ?? oidcIssuerUrl
-      const existingClient = getStoredSolidClientLoginOptions(requestedIssuer)
-        ?? adoptPreservedSolidClientRegistration(sessionId, requestedIssuer)
+      const existingClient = firstPartyWebClientId
+        ? { clientId: firstPartyWebClientId }
+        : (getStoredSolidClientLoginOptions(requestedIssuer)
+          ?? adoptPreservedSolidClientRegistration(sessionId, requestedIssuer))
       rememberSolidClientRegistration()
       const loginOptions = {
         oidcIssuer: requestedIssuer,
@@ -321,6 +332,21 @@ export function useOidcConnect() {
   }, [])
 
   return { connect, cancel }
+}
+
+const FIRST_PARTY_WEB_CLIENT_IDS: Readonly<Record<string, string>> = {
+  'https://linx.undefineds.cn/auth/callback': 'https://linx.undefineds.cn/clientid.jsonld',
+  'https://linx.undefineds.co/auth/callback': 'https://linx.undefineds.co/clientid.jsonld',
+}
+
+export function resolveFirstPartyWebClientId(redirectUrl: string): string | null {
+  try {
+    const parsed = new URL(redirectUrl)
+    const normalized = `${parsed.origin}${parsed.pathname}`
+    return FIRST_PARTY_WEB_CLIENT_IDS[normalized] ?? null
+  } catch {
+    return null
+  }
 }
 
 function isLoopbackUrl(url: string): boolean {

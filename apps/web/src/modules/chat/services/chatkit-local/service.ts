@@ -1825,7 +1825,9 @@ export class LocalChatKitService {
     toolItem: { name: string; arguments: Record<string, unknown> },
     context: StoreContext,
   ): Promise<string> {
-    const isReadOnlyTool = toolItem.name === 'pod_list_files' || toolItem.name === 'pod_read_file'
+    const isReadOnlyTool = toolItem.name === 'pod_list_files'
+      || toolItem.name === 'pod_search_files'
+      || toolItem.name === 'pod_read_file'
     const podRootUri = resolveCurrentPodBaseUrl(this.db)
     if (isReadOnlyTool) {
       return executePodFileTool(toolItem.name, toolItem.arguments, {
@@ -3131,7 +3133,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘\n用户的个人 Solid Pod 磁盘已挂载在 ${podBaseUrl}。你可以调用 pod_list_files、pod_read_file、files_create、files_edit 来浏览、读取、创建或编辑用户空间里的文件（支持相对路径如 "/"、"notes/" 或完整 Pod URL）。编辑用户已有文件会以草稿形式提交供用户确认。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。你可以调用 pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit 来浏览、搜索、读取、创建或编辑用户空间里的文件（支持相对路径如 "/"、"notes/" 或完整 Pod URL）。编辑用户已有文件会以草稿形式提交供用户确认。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
