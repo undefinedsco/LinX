@@ -612,6 +612,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   private attachmentObjectUrls = new Map<string, string>()
   private recentlyCreatedIds: Set<string>
   private initializedMessageDocuments: Set<string>
+  private counterpartMakerCache: Map<string, string>
   private threadChatIdCache: Map<string, string>
   private threadMetadataCache: Map<string, ThreadMetadata>
   private threadRecordCache: Map<string, Record<string, unknown>>
@@ -651,6 +652,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const cache = getLocalChatKitRuntimeCache(db, webId)
     this.recentlyCreatedIds = cache.recentlyCreatedIds
     this.initializedMessageDocuments = cache.initializedMessageDocuments
+    this.counterpartMakerCache = cache.counterpartMakerByChatId
     this.threadChatIdCache = cache.threadChatIdByThreadId
     this.threadMetadataCache = cache.threadMetadataByThreadId
     this.threadRecordCache = cache.threadRecordByThreadId
@@ -757,6 +759,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   }
 
   private async resolveCounterpartMaker(chatId: string): Promise<string> {
+    const cached = this.counterpartMakerCache.get(chatId)
+    if (cached) return cached
+
     const chat = await (this.db as any).findById(Chat as any, chatResource.buildId({ id: chatId }))
     const participants = Array.isArray(chat?.participants)
       ? chat.participants.filter((participant: unknown): participant is string => typeof participant === 'string' && participant.length > 0)
@@ -764,12 +769,14 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
 
     const participantRef = participants.find((participant: string) => participant !== this.webId) ?? participants[0]
     if (!participantRef) {
+      this.counterpartMakerCache.set(chatId, this.webId)
       return this.webId
     }
 
     const contact = await this.findContactByRef(participantRef) as { about?: string | null } | null
-
-    return contact?.about || participantRef
+    const resolved = contact?.about || participantRef
+    this.counterpartMakerCache.set(chatId, resolved)
+    return resolved
   }
 
   private async findContactByRef(ref: string): Promise<Record<string, unknown> | null> {
@@ -1067,6 +1074,15 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       throw new Error(`Message resource is outside the active Pod: ${resourceUrl}`)
     }
 
+    const existingDocument = await this.authFetch(resourceUrl, { method: 'HEAD' })
+    if (existingDocument.ok) {
+      this.initializedMessageDocuments.add(resourceUrl)
+      return
+    }
+    if (existingDocument.status !== 404) {
+      throw new Error(`Message document check failed: ${existingDocument.status} ${existingDocument.statusText}`)
+    }
+
     const relativePath = resource.pathname.slice(pod.pathname.length)
     const segments = relativePath.split('/').filter(Boolean)
     let currentUrl = podBaseUrl
@@ -1090,19 +1106,13 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       }
     }
 
-    const existing = await this.authFetch(resourceUrl, { method: 'HEAD' })
-    if (!existing.ok) {
-      if (existing.status !== 404) {
-        throw new Error(`Message document check failed: ${existing.status} ${existing.statusText}`)
-      }
-      const created = await this.authFetch(resourceUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'text/turtle' },
-        body: '',
-      })
-      if (!created.ok && created.status !== 409) {
-        throw new Error(`Message document creation failed: ${created.status} ${created.statusText}`)
-      }
+    const created = await this.authFetch(resourceUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'text/turtle' },
+      body: '',
+    })
+    if (!created.ok && created.status !== 409) {
+      throw new Error(`Message document creation failed: ${created.status} ${created.statusText}`)
     }
     this.initializedMessageDocuments.add(resourceUrl)
   }

@@ -504,6 +504,23 @@ function withChatCompletionsBaseline(declared: readonly string[]): string[] {
   return [...capabilities]
 }
 
+interface GatewayModelEntry {
+  provider: string
+  model: string
+  capabilities: string[]
+}
+
+interface TurnLookupCache {
+  gatewayModelsPromise?: Promise<GatewayModelEntry[]>
+}
+
+function messagesContainImageParts(messages: readonly ModelMessage[]): boolean {
+  return messages.some((message) => (
+    Array.isArray(message.content)
+    && message.content.some((part) => part.type === 'image_url')
+  ))
+}
+
 export class LocalChatKitService {
   private store: LocalServiceOptions['store']
   private db: SolidDatabase
@@ -1122,15 +1139,18 @@ export class LocalChatKitService {
     const assistantItemId = assistantItem.id
     const webSearchRequested = isWebSearchRequested(inferenceOptions)
     const explicitImageRequested = isImageGenerationRequested(inferenceOptions)
+    const turnCache: TurnLookupCache = {}
     // Start independent read lookups in parallel with persisting the assistant
     // placeholder row, but await them inside the try/catch below so any lookup
     // failure still produces a clean failed assistant item.
-    const userTextPromise = this.buildRuntimeUserText(userMessage)
-    const agentConfigPromise = this.resolveThreadAgentConfig(thread)
+    const withdrawnContextPromise = this.readWithdrawnCardsContext()
+    const userTextPromise = this.buildRuntimeUserText(userMessage, withdrawnContextPromise)
+    const agentConfigPromise = this.resolveThreadAgentConfig(thread, turnCache)
     const candidateRuntimeThreadPromise = webSearchRequested || explicitImageRequested
       ? Promise.resolve(null)
       : this.getRuntimeThread(thread.id)
     // Suppress unhandled rejection warnings if addThreadItem/saveThread throws first.
+    void withdrawnContextPromise.catch(() => undefined)
     void userTextPromise.catch(() => undefined)
     void agentConfigPromise.catch(() => undefined)
     void candidateRuntimeThreadPromise.catch(() => undefined)
@@ -1160,6 +1180,7 @@ export class LocalChatKitService {
         agentConfig?.contextRound,
         userMessage.id,
         responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
+        withdrawnContextPromise,
       )
       const originalUserText = userMessage.type === 'user_message'
         ? extractUserMessageText(userMessage.content)
@@ -1210,7 +1231,18 @@ export class LocalChatKitService {
         }
       } else {
         const provider = platformModel ? 'undefineds' : (agentConfig?.provider ?? 'openai')
-        const providerCapabilities = await this.resolveProviderCapabilities(provider)
+        const currentMessageHasImage = userMessage.type === 'user_message'
+          && userMessage.attachments?.some((attachment) => attachment.type === 'image')
+        // Plain-text requests routed straight to a resolved platform model do not
+        // need a blocking /v1/models capability check before streaming starts.
+        const needsProviderCapabilities = !platformModel
+          || imageGenerationRequested
+          || webSearchRequested
+          || currentMessageHasImage
+          || messagesContainImageParts(messages)
+        const providerCapabilities = needsProviderCapabilities
+          ? await this.resolveProviderCapabilities(provider, turnCache)
+          : [AIConfigRuntimeCapability.chatCompletions]
         const providerModel = typeof selectedModel === 'string' && selectedModel.includes('/')
           ? selectedModel
           : `${provider}/${selectedModel}`
@@ -1276,8 +1308,6 @@ export class LocalChatKitService {
         }
 
         const supportsImageInput = providerCapabilities.includes(AIConfigRuntimeCapability.imageInput)
-        const currentMessageHasImage = userMessage.type === 'user_message'
-          && userMessage.attachments?.some((attachment) => attachment.type === 'image')
         if (currentMessageHasImage && !supportsImageInput) {
           throw new ProviderCapabilityError(provider, '图片输入')
         }
@@ -1997,7 +2027,10 @@ export class LocalChatKitService {
     }
   }
 
-  private async resolveThreadAgentConfig(thread: ThreadMetadata): Promise<ThreadAgentConfig | null> {
+  private async resolveThreadAgentConfig(
+    thread: ThreadMetadata,
+    turnCache?: TurnLookupCache,
+  ): Promise<ThreadAgentConfig | null> {
     const chatId = readChatIdFromThread(thread)
     if (!chatId) return null
 
@@ -2007,7 +2040,7 @@ export class LocalChatKitService {
       : []
 
     if (participantRefs.length === 0) {
-      return this.resolveDefaultAgentConfig(chatId)
+      return this.resolveDefaultAgentConfig(chatId, turnCache)
     }
 
     for (const participantRef of participantRefs) {
@@ -2027,7 +2060,7 @@ export class LocalChatKitService {
       }
 
       if (provider === LINX_PLATFORM_PROVIDER_ID) {
-        const configured = await this.resolveConfiguredProviderConfig()
+        const configured = await this.resolveConfiguredProviderConfig(turnCache)
         // The gateway picks the model; where it runs and how the agent behaves stay the agent's.
         if (configured) {
           return {
@@ -2048,10 +2081,13 @@ export class LocalChatKitService {
       }
     }
 
-    return this.resolveDefaultAgentConfig(chatId)
+    return this.resolveDefaultAgentConfig(chatId, turnCache)
   }
 
-  private async resolveDefaultAgentConfig(chatId: string): Promise<ThreadAgentConfig | null> {
+  private async resolveDefaultAgentConfig(
+    chatId: string,
+    turnCache?: TurnLookupCache,
+  ): Promise<ThreadAgentConfig | null> {
     if (chatId !== '__secretary__') return null
 
     const identityUrl = new URL(this.webId)
@@ -2065,15 +2101,17 @@ export class LocalChatKitService {
       }
     }
 
-    return await this.resolveConfiguredProviderConfig() ?? {
+    return await this.resolveConfiguredProviderConfig(turnCache) ?? {
       provider: LINX_PLATFORM_PROVIDER_ID,
       model: DEFAULT_LINX_PLATFORM_MODEL_ID,
       aiRuntimeLocation: DEFAULT_AGENT_AI_RUNTIME_LOCATION,
     }
   }
 
-  private async resolveConfiguredProviderConfig(): Promise<ThreadAgentConfig | null> {
-    const models = await this.loadGatewayModels()
+  private async resolveConfiguredProviderConfig(
+    turnCache?: TurnLookupCache,
+  ): Promise<ThreadAgentConfig | null> {
+    const models = await this.loadGatewayModels(turnCache)
     const selected = models.find((model) => model.provider && model.model)
     return selected
       ? { provider: selected.provider, model: selected.model, aiRuntimeLocation: DEFAULT_AGENT_AI_RUNTIME_LOCATION }
@@ -2448,10 +2486,13 @@ export class LocalChatKitService {
     return `${normalizeAIConfigProviderId(provider)}/${selected.id}`
   }
 
-  private async resolveProviderCapabilities(providerId: string): Promise<string[]> {
+  private async resolveProviderCapabilities(
+    providerId: string,
+    turnCache?: TurnLookupCache,
+  ): Promise<string[]> {
     const provider = normalizeAIConfigProviderId(providerId)
     if (!provider) return [AIConfigRuntimeCapability.chatCompletions]
-    const capabilities = (await this.loadGatewayModels())
+    const capabilities = (await this.loadGatewayModels(turnCache))
       .filter((model) => model.provider === provider)
       .flatMap((model) => model.capabilities)
     return withChatCompletionsBaseline(capabilities)
@@ -2474,45 +2515,60 @@ export class LocalChatKitService {
     return withChatCompletionsBaseline(capabilities)
   }
 
-  private async loadGatewayModels(): Promise<Array<{ provider: string; model: string; capabilities: string[] }>> {
-    const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/models`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    })
-    if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
-    const payload = await response.json() as { data?: Array<Record<string, unknown>> }
-    return (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
-      const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''
-      const ownedBy = normalizeAIConfigProviderId(String(entry.provider ?? entry.owned_by ?? ''))
-      const separator = rawId.indexOf('/')
-      const provider = ownedBy || (separator > 0 ? normalizeAIConfigProviderId(rawId.slice(0, separator)) : '')
-      const model = separator > 0 ? rawId.slice(separator + 1) : rawId
-      if (!provider || !model) return []
-      const stringList = (value: unknown): string[] => (Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === 'string')
-        : [])
-      const structured = entry.capabilities && !Array.isArray(entry.capabilities)
-        ? entry.capabilities as Record<string, unknown>
-        : {}
-      // The gateway surfaces model abilities in three shapes: a plain string
-      // list, a structured capability object, and custom capabilities or
-      // modalities declared per model. Collapse them into the runtime
-      // capability vocabulary so uploads and routing see one list.
-      const capabilities = new Set<string>(stringList(entry.capabilities))
-      for (const capability of stringList(entry.custom_capabilities)) capabilities.add(capability)
-      if (structured.imageInput === true) capabilities.add(AIConfigRuntimeCapability.imageInput)
-      if (structured.toolCalls === true) capabilities.add(AIConfigRuntimeCapability.toolCalls)
-      if (structured.imageGeneration === true) capabilities.add(AIConfigRuntimeCapability.imageGeneration)
-      if (structured.imageEditing === true) capabilities.add(AIConfigRuntimeCapability.imageEditing)
-      // Image models are recognised by name too, as resolveImageModel does.
-      if (isImageGenerationModel(model)) capabilities.add(AIConfigRuntimeCapability.imageGeneration)
-      if (stringList(entry.modalities && typeof entry.modalities === 'object'
-        ? (entry.modalities as Record<string, unknown>).input
-        : undefined).includes('image')) {
-        capabilities.add(AIConfigRuntimeCapability.imageInput)
-      }
-      return [{ provider, model, capabilities: [...capabilities] }]
-    })
+  private async loadGatewayModels(turnCache?: TurnLookupCache): Promise<GatewayModelEntry[]> {
+    if (turnCache?.gatewayModelsPromise) {
+      return turnCache.gatewayModelsPromise
+    }
+    const fetchModels = async (): Promise<GatewayModelEntry[]> => {
+      const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/models`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      })
+      if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      const payload = await response.json() as { data?: Array<Record<string, unknown>> }
+      return (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
+        const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''
+        const ownedBy = normalizeAIConfigProviderId(String(entry.provider ?? entry.owned_by ?? ''))
+        const separator = rawId.indexOf('/')
+        const provider = ownedBy || (separator > 0 ? normalizeAIConfigProviderId(rawId.slice(0, separator)) : '')
+        const model = separator > 0 ? rawId.slice(separator + 1) : rawId
+        if (!provider || !model) return []
+        const stringList = (value: unknown): string[] => (Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === 'string')
+          : [])
+        const structured = entry.capabilities && !Array.isArray(entry.capabilities)
+          ? entry.capabilities as Record<string, unknown>
+          : {}
+        // The gateway surfaces model abilities in three shapes: a plain string
+        // list, a structured capability object, and custom capabilities or
+        // modalities declared per model. Collapse them into the runtime
+        // capability vocabulary so uploads and routing see one list.
+        const capabilities = new Set<string>(stringList(entry.capabilities))
+        for (const capability of stringList(entry.custom_capabilities)) capabilities.add(capability)
+        if (structured.imageInput === true) capabilities.add(AIConfigRuntimeCapability.imageInput)
+        if (structured.toolCalls === true) capabilities.add(AIConfigRuntimeCapability.toolCalls)
+        if (structured.imageGeneration === true) capabilities.add(AIConfigRuntimeCapability.imageGeneration)
+        if (structured.imageEditing === true) capabilities.add(AIConfigRuntimeCapability.imageEditing)
+        // Image models are recognised by name too, as resolveImageModel does.
+        if (isImageGenerationModel(model)) capabilities.add(AIConfigRuntimeCapability.imageGeneration)
+        if (stringList(entry.modalities && typeof entry.modalities === 'object'
+          ? (entry.modalities as Record<string, unknown>).input
+          : undefined).includes('image')) {
+          capabilities.add(AIConfigRuntimeCapability.imageInput)
+        }
+        return [{ provider, model, capabilities: [...capabilities] }]
+      })
+    }
+    const promise = fetchModels()
+    if (turnCache) {
+      turnCache.gatewayModelsPromise = promise
+      void promise.catch(() => {
+        if (turnCache.gatewayModelsPromise === promise) {
+          delete turnCache.gatewayModelsPromise
+        }
+      })
+    }
+    return promise
   }
 
   private async loadAllThreadItems(threadId: string, context: StoreContext): Promise<ThreadItem[]> {
@@ -2729,6 +2785,7 @@ export class LocalChatKitService {
     contextRound?: number,
     anchoredUserItemId?: string,
     preloaded?: { items: ThreadItem[]; thread: ThreadMetadata },
+    withdrawnContextPromise?: Promise<string | null>,
   ): Promise<ModelMessage[]> {
     const conversation: ModelMessage[] = []
 
@@ -2812,7 +2869,7 @@ export class LocalChatKitService {
       }
     }
 
-    const withdrawnContext = await this.readWithdrawnCardsContext()
+    const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
     if (withdrawnContext) systemPrompt = `${systemPrompt}\n\n${withdrawnContext}`
 
     return [
@@ -2825,11 +2882,20 @@ export class LocalChatKitService {
   private async readWithdrawnCardsContext(): Promise<string | null> {
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)
     if (!podBaseUrl) return null
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      return renderWithdrawnCardsContext(await readWithdrawnCards(podBaseUrl, this.authFetch))
+      const cards = await Promise.race([
+        readWithdrawnCards(podBaseUrl, this.authFetch),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 4000)
+        }),
+      ])
+      return cards ? renderWithdrawnCardsContext(cards) : null
     } catch (error) {
       console.warn('[LocalChatKitService] Withdrawn cards unavailable:', error)
       return null
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
@@ -2859,7 +2925,10 @@ export class LocalChatKitService {
     return groups.flat()
   }
 
-  private async buildRuntimeUserText(item: ThreadItem): Promise<string> {
+  private async buildRuntimeUserText(
+    item: ThreadItem,
+    withdrawnContextPromise?: Promise<string | null>,
+  ): Promise<string> {
     const text = withCitedSource(extractUserMessageText((item as any).content), (item as any).citation)
     const parts = await this.buildAttachmentModelParts((item as any).attachments)
     const attachmentText = parts.map((part, index) => (
@@ -2867,7 +2936,7 @@ export class LocalChatKitService {
         ? part.text
         : `[图片附件 ${index + 1} 已保存到 Pod；当前终端 runtime 仅接收文本，请在支持视觉的模型会话中分析图片内容。]`
     )).join('\n\n')
-    const withdrawnContext = await this.readWithdrawnCardsContext()
+    const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
     return [text, attachmentText, withdrawnContext ? `（${withdrawnContext}）` : ''].filter(Boolean).join('\n\n') || '请分析附件。'
   }
 
