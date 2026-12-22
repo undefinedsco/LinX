@@ -494,8 +494,12 @@ function matchesStoredAccountWebId(storedAccount: StoredAccount, webId: string):
 }
 
 const POD_URL_CACHE_STORAGE_KEY = 'linx:pod-url-cache:v1'
+const POD_URL_CACHE_REVALIDATE_MS = 10 * 60 * 1000
 
-function readCachedProfilePodUrl(webId: string, storageProviderUrl?: string | null): string | null {
+function readCachedProfilePodUrl(
+  webId: string,
+  storageProviderUrl?: string | null,
+): { podUrl: string; cachedAt: number } | null {
   if (typeof window === 'undefined' || import.meta.env.MODE === 'test') return null
   try {
     const raw = window.localStorage.getItem(POD_URL_CACHE_STORAGE_KEY)
@@ -504,7 +508,10 @@ function readCachedProfilePodUrl(webId: string, storageProviderUrl?: string | nu
     const cacheKey = `${webId}::${storageProviderUrl ?? ''}`
     const entry = parsed?.[cacheKey]
     if (!entry || typeof entry.podUrl !== 'string') return null
-    return normalizePodUrl(entry.podUrl) ?? null
+    const podUrl = normalizePodUrl(entry.podUrl)
+    if (!podUrl) return null
+    const cachedAt = typeof entry.cachedAt === 'number' && Number.isFinite(entry.cachedAt) ? entry.cachedAt : 0
+    return { podUrl, cachedAt }
   } catch {
     return null
   }
@@ -540,25 +547,30 @@ async function resolveRuntimePodContext(
   }
 
   const providerBaseUrl = normalizePodUrl(resolution.profileStorageProvider.storageProviderUrl ?? undefined)
-  const cachedPodUrl = readCachedProfilePodUrl(webId, resolution.profileStorageProvider.storageProviderUrl)
+  const cachedEntry = readCachedProfilePodUrl(webId, resolution.profileStorageProvider.storageProviderUrl)
+  const cachedPodUrl = cachedEntry?.podUrl ?? null
   if (
-    cachedPodUrl
+    cachedEntry
+    && cachedPodUrl
     && (
       resolution.profileStorageProvider.enforceProviderBase === false
       || (providerBaseUrl && isStorageUrlWithinProviderBase(cachedPodUrl, providerBaseUrl))
     )
   ) {
-    // Revalidate in the background so cold start does not block 1.5–5s on /profile/card.
-    void fetchProfileStorageUrl(webId, fetcher, {
-      storageProviderUrl: resolution.profileStorageProvider.storageProviderUrl,
-    })
-      .then((fresh) => {
-        const normalizedFresh = normalizePodUrl(fresh ?? undefined)
-        if (normalizedFresh) {
-          writeCachedProfilePodUrl(webId, resolution.profileStorageProvider?.storageProviderUrl, normalizedFresh)
-        }
+    // Revalidate in the background only after the cache ages so rapid reloads do not
+    // contend with initial collection queries on the same Pod.
+    if (Date.now() - cachedEntry.cachedAt >= POD_URL_CACHE_REVALIDATE_MS) {
+      void fetchProfileStorageUrl(webId, fetcher, {
+        storageProviderUrl: resolution.profileStorageProvider.storageProviderUrl,
       })
-      .catch(() => undefined)
+        .then((fresh) => {
+          const normalizedFresh = normalizePodUrl(fresh ?? undefined)
+          if (normalizedFresh) {
+            writeCachedProfilePodUrl(webId, resolution.profileStorageProvider?.storageProviderUrl, normalizedFresh)
+          }
+        })
+        .catch(() => undefined)
+    }
 
     return {
       context: {
