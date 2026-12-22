@@ -430,7 +430,19 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   }, [])
 
   if (!isWorkspaceReady) {
-    return <div className="h-app-viewport w-screen bg-background" />
+    if (!sessionRequestInProgress) {
+      return <div className="h-app-viewport w-screen bg-background" />
+    }
+    return (
+      <div
+        role="status"
+        aria-label="正在进入空间"
+        className="flex h-app-viewport w-screen flex-col items-center justify-center gap-3 bg-background text-muted-foreground"
+      >
+        <img src="/icon-192.png" alt="LinX" className="h-12 w-12 rounded-2xl shadow-sm" />
+        <span className="text-xs tracking-wide">正在进入空间…</span>
+      </div>
+    )
   }
 
   const closeCardThen = (action: () => void) => () => {

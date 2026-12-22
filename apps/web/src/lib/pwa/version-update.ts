@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getBuiltAppVersion, getBuiltSourceSha } from '@/lib/app-release'
 
 /** Default interval (5 minutes) for checking hosted `/version.json`. */
 export const VERSION_POLL_INTERVAL_MS = 5 * 60 * 1000
+const LAST_SEEN_VERSION_KEY = 'linx:last-seen-version'
+const JUST_UPDATED_DISPLAY_MS = 5_000
 
 export interface DeployedVersionInfo {
   version: string
@@ -32,6 +35,20 @@ export function parseVersionInfo(payload: unknown): DeployedVersionInfo | null {
   return sourceSha ? { version, sourceSha } : { version }
 }
 
+export function formatShortVersion(version: string | null | undefined): string {
+  const cleaned = String(version ?? '').trim().replace(/^(?:linx-)?v/i, '')
+  if (!cleaned || cleaned === '0.0.0') return ''
+  const [core] = cleaned.split('-', 2)
+  return `v${core || cleaned}`
+}
+
+export function getRunningBuildVersionInfo(): DeployedVersionInfo | null {
+  const version = getBuiltAppVersion()
+  if (!version || version === '0.0.0') return null
+  const sourceSha = getBuiltSourceSha()
+  return sourceSha ? { version, sourceSha } : { version }
+}
+
 export function buildVersionKey(info: DeployedVersionInfo): string {
   return `${info.version}::${info.sourceSha ?? ''}`
 }
@@ -41,7 +58,11 @@ export function hasNewDeployedVersion(
   latest: DeployedVersionInfo | null,
 ): boolean {
   if (!baseline || !latest) return false
-  return buildVersionKey(baseline) !== buildVersionKey(latest)
+  if (baseline.version !== latest.version) return true
+  if (baseline.sourceSha && latest.sourceSha) {
+    return baseline.sourceSha !== latest.sourceSha
+  }
+  return false
 }
 
 export function isAuthCallbackPath(pathname?: string): boolean {
@@ -85,14 +106,17 @@ export async function fetchDeployedVersion(
 export interface UseVersionUpdateCheckOptions {
   enabled?: boolean
   intervalMs?: number
+  currentBuild?: DeployedVersionInfo | null
   fetchVersion?: () => Promise<DeployedVersionInfo | null>
   reloadPage?: () => void
 }
 
 export interface VersionUpdateCheckState {
   availableVersion: DeployedVersionInfo | null
+  justUpdatedVersion: DeployedVersionInfo | null
   reloadNow: () => void
   dismiss: () => void
+  dismissJustUpdated: () => void
 }
 
 function defaultReloadPage(): void {
@@ -125,16 +149,41 @@ export function useVersionUpdateCheck(
 ): VersionUpdateCheckState {
   const enabled = options.enabled ?? shouldRunVersionPolling()
   const intervalMs = options.intervalMs ?? VERSION_POLL_INTERVAL_MS
+  const resolvedCurrentBuild = options.currentBuild !== undefined
+    ? options.currentBuild
+    : getRunningBuildVersionInfo()
   const fetchVersionRef = useRef(options.fetchVersion)
   fetchVersionRef.current = options.fetchVersion
   const reloadPageRef = useRef(options.reloadPage)
   reloadPageRef.current = options.reloadPage
 
-  const baselineRef = useRef<DeployedVersionInfo | null>(null)
+  const baselineRef = useRef<DeployedVersionInfo | null>(resolvedCurrentBuild)
   const dismissedKeyRef = useRef<string | null>(null)
   const lastCheckedAtRef = useRef<number>(0)
   const inFlightRef = useRef<boolean>(false)
   const [availableVersion, setAvailableVersion] = useState<DeployedVersionInfo | null>(null)
+  const [justUpdatedVersion, setJustUpdatedVersion] = useState<DeployedVersionInfo | null>(null)
+
+  useEffect(() => {
+    if (!enabled || !resolvedCurrentBuild || typeof window === 'undefined') return undefined
+    const currentKey = buildVersionKey(resolvedCurrentBuild)
+    let timerId: number | undefined
+    try {
+      const previousKey = window.localStorage.getItem(LAST_SEEN_VERSION_KEY)
+      if (previousKey && previousKey !== currentKey) {
+        setJustUpdatedVersion(resolvedCurrentBuild)
+        timerId = window.setTimeout(() => {
+          setJustUpdatedVersion(null)
+        }, JUST_UPDATED_DISPLAY_MS)
+      }
+      window.localStorage.setItem(LAST_SEEN_VERSION_KEY, currentKey)
+    } catch {
+      // Ignore private browsing / storage quota errors.
+    }
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId)
+    }
+  }, [enabled, resolvedCurrentBuild])
 
   const checkForUpdate = useCallback(async (force = false) => {
     if (!enabled || inFlightRef.current) return
@@ -230,10 +279,14 @@ export function useVersionUpdateCheck(
     })
   }, [])
 
+  const dismissJustUpdated = useCallback(() => {
+    setJustUpdatedVersion(null)
+  }, [])
+
   const reloadNow = useCallback(() => {
     const reloadFn = reloadPageRef.current ?? defaultReloadPage
     reloadFn()
   }, [])
 
-  return { availableVersion, reloadNow, dismiss }
+  return { availableVersion, justUpdatedVersion, reloadNow, dismiss, dismissJustUpdated }
 }
