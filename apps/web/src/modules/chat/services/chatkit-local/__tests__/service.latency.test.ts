@@ -180,4 +180,146 @@ describe('LocalChatKitService pre-flight latency optimization', () => {
     expect(requestedUrls.filter((u) => u.endsWith('/v1/models'))).toHaveLength(1)
     expect(requestedUrls.filter((u) => u.endsWith('/v1/chat/completions'))).toHaveLength(1)
   })
+
+  it('merges all historical threads when loadChatConversation receives a resource-relative chatId', async () => {
+    const t1 = { id: 'chat/__secretary__/index.ttl#__default__', status: { type: 'active' as const }, created_at: 1, updated_at: 1, metadata: { chat_id: '__secretary__' } }
+    const t2 = { id: 'chat/__secretary__/index.ttl#thread-2', status: { type: 'active' as const }, created_at: 2, updated_at: 2, metadata: { chat_id: '__secretary__' } }
+    const itemsByThread: Record<string, any[]> = {
+      [t1.id]: [
+        { id: 'u1', thread_id: t1.id, type: 'user_message', content: [{ type: 'input_text', text: '昨天的消息' }], attachments: [], created_at: 10 },
+      ],
+      [t2.id]: [
+        { id: 'u2', thread_id: t2.id, type: 'user_message', content: [{ type: 'input_text', text: '今天的消息' }], attachments: [], created_at: 20 },
+      ],
+    }
+    const store = {
+      loadThread: vi.fn(async (id: string) => (id === t1.id ? t1 : t2)),
+      saveThread: vi.fn(async () => undefined),
+      loadThreads: vi.fn(async () => ({ data: [t1, t2], has_more: false })),
+      deleteThread: vi.fn(async () => undefined),
+      loadThreadItems: vi.fn(async (id: string) => ({ data: itemsByThread[id] ?? [], has_more: false })),
+      addThreadItem: vi.fn(async () => undefined),
+      saveItem: vi.fn(async () => undefined),
+      loadItem: vi.fn(async () => { throw new Error('unused') }),
+      deleteThreadItem: vi.fn(async () => undefined),
+      generateThreadId: () => 'thread-gen',
+      generateItemId: () => 'item-gen',
+      saveAttachment: vi.fn(async () => undefined),
+      loadAttachment: vi.fn(async () => { throw new Error('unused') }),
+      deleteAttachment: vi.fn(async () => undefined),
+    }
+    const db = {
+      findById: vi.fn(async () => null),
+      findByIri: vi.fn(async () => null),
+      select: () => ({ from: () => ({ execute: async () => [] }) }),
+      getDialect: () => ({ getPodUrl: () => 'https://id.undefineds.cn/alice/' }),
+    }
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: vi.fn() as any,
+    })
+
+    // ChatContentPane passes resource-relative chatId (`__secretary__/index.ttl#this`),
+    // while store thread metadata stores the short chat key (`__secretary__`).
+    const loaded = await service.loadChatConversation('chat/__secretary__/index.ttl#this', t2.id, {})
+    expect(loaded.items.map((entry) => entry.item.id)).toEqual(['u1', 'u2'])
+  })
+
+  it('reuses warmed pre-flight caches across turns and starts LLM before assistant placeholder write finishes', async () => {
+    const requestedUrls: string[] = []
+    let llmStartedBeforePlaceholderResolved = false
+    let resolveAssistantPlaceholder!: () => void
+    const assistantPlaceholderGate = new Promise<void>((resolve) => {
+      resolveAssistantPlaceholder = resolve
+    })
+    let placeholderResolved = false
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url.endsWith('/settings/linx/withdrawn-cards.ttl')) {
+        return new Response('', { status: 404 })
+      }
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(
+          '<https://id.undefineds.cn/alice/agents/__secretary__/> <https://undefineds.co/ns#provider> <https://undefineds.co/ns#undefineds> ; <https://undefineds.co/ns#model> <https://undefineds.co/ns#linx-lite> .',
+          { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+        )
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        llmStartedBeforePlaceholderResolved = !placeholderResolved
+        resolveAssistantPlaceholder()
+        placeholderResolved = true
+        return createSseResponse('收到')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const thread = {
+      id: 'thread-3',
+      status: { type: 'active' as const },
+      created_at: 1,
+      updated_at: 1,
+      metadata: { chat_id: '__secretary__' },
+    }
+    const items: any[] = []
+    const store = {
+      loadThread: vi.fn(async () => thread),
+      saveThread: vi.fn(async () => undefined),
+      loadThreads: vi.fn(async () => ({ data: [thread], has_more: false })),
+      deleteThread: vi.fn(async () => undefined),
+      loadThreadItems: vi.fn(async () => ({ data: [...items], has_more: false })),
+      addThreadItem: vi.fn(async (_threadId: string, item: any) => {
+        if (item.type === 'assistant_message') {
+          await assistantPlaceholderGate
+        }
+        items.push(item)
+      }),
+      saveItem: vi.fn(async () => undefined),
+      loadItem: vi.fn(async (_threadId: string, itemId: string) => items.find((item) => item.id === itemId)),
+      deleteThreadItem: vi.fn(async () => undefined),
+      generateThreadId: () => 'thread-gen',
+      generateItemId: (kind: string) => `${kind}-${items.length + 1}`,
+      saveAttachment: vi.fn(async () => undefined),
+      loadAttachment: vi.fn(async () => { throw new Error('no attachment') }),
+      deleteAttachment: vi.fn(async () => undefined),
+    }
+    const db = {
+      findById: vi.fn(async () => null),
+      findByIri: vi.fn(async () => null),
+      select: () => ({ from: () => ({ execute: async () => [] }) }),
+      getDialect: () => ({ getPodUrl: () => 'https://id.undefineds.cn/alice/' }),
+    }
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: authFetch as any,
+    })
+
+    // Warm up on chat open before the user sends anything.
+    await service.warmup('thread-3')
+    expect(requestedUrls.filter((u) => u.endsWith('/settings/linx/withdrawn-cards.ttl'))).toHaveLength(1)
+    expect(requestedUrls.filter((u) => u.endsWith('/agents/__secretary__/.meta'))).toHaveLength(1)
+
+    const sse = await drainStreamingResult(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: 'thread-3',
+        input: {
+          content: [{ type: 'input_text', text: '你好' }],
+          attachments: [],
+        },
+      },
+    })
+
+    expect(sse).toContain('收到')
+    expect(llmStartedBeforePlaceholderResolved).toBe(true)
+    // Pre-flight lookups were served from the warmed 60s cache (no duplicate Pod calls on send).
+    expect(requestedUrls.filter((u) => u.endsWith('/settings/linx/withdrawn-cards.ttl'))).toHaveLength(1)
+    expect(requestedUrls.filter((u) => u.endsWith('/agents/__secretary__/.meta'))).toHaveLength(1)
+  })
 })

@@ -33,6 +33,8 @@ export interface LocalChatKitFetchOptions {
   webId: string
   authFetch: typeof fetch
   initialThread?: ThreadMetadata
+  /** Already-loaded ThreadRow records for this chat, to skip redundant Pod Thread queries on open. */
+  knownThreads?: readonly Record<string, unknown>[]
   isAvailable?: () => boolean
   onAttachmentsChange?: (attachments: Attachment[]) => void
   onStreamingChange?: (state: { active: boolean; abort?: () => void }) => void
@@ -56,6 +58,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     webId,
     authFetch,
     initialThread,
+    knownThreads,
     isAvailable = () => true,
     onAttachmentsChange,
     onStreamingChange,
@@ -76,6 +79,9 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     onChatSummaryChange,
     onThreadItemsChange,
   )
+  if (knownThreads && knownThreads.length > 0 && typeof initialThread?.metadata?.chat_id === 'string') {
+    store.seedKnownThreads(initialThread.metadata.chat_id, knownThreads)
+  }
   const runtimeCache = getLocalChatKitRuntimeCache(db, webId)
   const service = new LocalChatKitService({
     store,
@@ -215,6 +221,9 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
   localFetch.refreshThreadItems = async (threadId: string) => {
     await store.refreshThreadItems(threadId, {})
   }
+  localFetch.seedKnownThreads = (chatId: string, threads: readonly Record<string, unknown>[]) => {
+    store.seedKnownThreads(chatId, threads)
+  }
   localFetch.interrupt = interruptActiveStreams
   localFetch.ensureAiServiceAccess = async () => {
     const podBaseUrl = resolveCurrentPodBaseUrl(db)
@@ -278,6 +287,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     load: (threadId, chatId) => (chatId
       ? service.loadChatConversation(chatId, threadId, {})
       : service.loadConversation(threadId, {})),
+    warmup: (threadId) => service.warmup(threadId, {}),
     resolveItemUri: (itemId) => service.resolveItemUri(itemId),
     async selectBranch(threadId, itemId, parentItemId) {
       if (!isAvailable()) throw new Error('当前空间连接尚未恢复，请稍后重试。')
@@ -520,6 +530,7 @@ function createInitialServiceAcr(input: {
 export type LocalChatKitFetch = typeof fetch & {
   interrupt: () => void
   refreshThreadItems: (threadId: string) => Promise<void>
+  seedKnownThreads?: (chatId: string, threads: readonly Record<string, unknown>[]) => void
   ensureAiServiceAccess: () => Promise<void>
   loadAttachmentObjectUrl: (attachmentId: string) => Promise<string>
   prepareAttachmentForReuse: (attachment: Attachment) => Promise<Attachment>
@@ -547,6 +558,8 @@ export interface LocalConversationApi {
     /** Items of the versions not shown (edited messages, regenerated answers), so the picker can offer them. */
     alternates?: Array<{ item: ThreadItem; uri: string; threadId?: string }>
   }>
+  /** Best-effort background warmup for agent config and optional prompt context. */
+  warmup?: (threadId: string) => Promise<void>
   resolveItemUri: (itemId: string) => string
   /** Saves which version of a message is shown (`message.select_branch`), so the choice survives a reload. */
   selectBranch?: (threadId: string, itemId: string, parentItemId: string) => Promise<void>
