@@ -46,6 +46,16 @@ import {
   executePodFileTool,
   isPodFileTool,
 } from './pod-file-tools'
+import {
+  describeSuperAgentToolProgress,
+  executeSuperAgentTool,
+  isSuperAgentTool,
+  SUPERAGENT_ORCHESTRATION_TOOLS,
+} from './superagent-tools'
+import {
+  XpodTasksClient,
+  type RemoteSuperAgentChatConfig,
+} from '@/modules/tasks/xpod-tasks-client'
 import { toAutoJudgeGrant } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent } from '@/modules/inbox/domain/grant-agent'
 import { normalizeMessageCitation, withCitedSource } from '../../domain/message-citation'
@@ -1311,6 +1321,10 @@ export class LocalChatKitService {
       // It must not be swallowed by a long-lived coding/runtime session.
       const runtimeThread = webSearchRequested || imageGenerationRequested ? null : candidateRuntimeThread
 
+      const remoteSuperAgent = !webSearchRequested && !imageGenerationRequested
+        ? readRemoteSuperAgentConfig(thread)
+        : null
+
       if (runtimeThread) {
         await ensureAssistantPersisted()
         const chatId = readChatIdFromThread(thread) ?? 'default'
@@ -1339,6 +1353,75 @@ export class LocalChatKitService {
 
           yield event
         }
+      } else if (remoteSuperAgent) {
+        await ensureAssistantPersisted()
+        yield {
+          type: 'progress_update',
+          icon: 'bot',
+          text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '工作站'} 主脑…`,
+        } as ThreadStreamEvent
+        const podUrl = resolveCurrentPodBaseUrl(this.db)
+        const client = new XpodTasksClient({
+          apiOrigin: remoteSuperAgent.origin,
+          podUrl,
+          authFetch: this.authFetch,
+        })
+        let discoveredRemoteThreadId = remoteSuperAgent.remoteThreadId
+        for await (const remoteEvent of client.streamRemoteSuperAgentTurn({
+          config: remoteSuperAgent,
+          userText: originalUserText || userText,
+          signal: context.signal as AbortSignal | undefined,
+        })) {
+          if (remoteEvent.type === 'thread.created' && (remoteEvent as any).thread?.id) {
+            discoveredRemoteThreadId = String((remoteEvent as any).thread.id)
+            continue
+          }
+          if (remoteEvent.type === 'thread.item.updated') {
+            const update = (remoteEvent as any).update
+            if (update?.type === 'assistant_message.content_part.text_delta' && typeof update.delta === 'string') {
+              fullText += update.delta
+              yield createAssistantTextDeltaEvent(assistantItemId, update.delta)
+            }
+            continue
+          }
+          if (remoteEvent.type === 'thread.item.done' && (remoteEvent as any).item?.type === 'assistant_message') {
+            const content = (remoteEvent as any).item?.content
+            const doneText = Array.isArray(content)
+              ? content.filter((part: any) => part?.type === 'output_text' && typeof part.text === 'string').map((part: any) => part.text).join('')
+              : ''
+            if (doneText && !fullText) {
+              fullText = doneText
+              yield createAssistantTextDeltaEvent(assistantItemId, doneText)
+            } else if (doneText) {
+              fullText = doneText
+            }
+            continue
+          }
+          if (remoteEvent.type === 'progress_update') {
+            yield remoteEvent
+            continue
+          }
+          if (remoteEvent.type === 'error') {
+            const message = (remoteEvent as any).error?.message || '工作站 SuperAgent 返回错误'
+            throw new Error(message)
+          }
+        }
+        if (discoveredRemoteThreadId && discoveredRemoteThreadId !== remoteSuperAgent.remoteThreadId) {
+          thread.metadata = {
+            ...(thread.metadata ?? {}),
+            superagentRemote: { ...remoteSuperAgent, remoteThreadId: discoveredRemoteThreadId },
+          }
+          thread.updated_at = nowTimestamp()
+          await this.store.saveThread(thread, context)
+        }
+        if (!fullText.trim()) {
+          throw new Error('工作站 SuperAgent 未返回文本回复，请检查设备在线状态。')
+        }
+        assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
+        assistantItem.status = 'completed'
+        await this.store.saveItem(thread.id, assistantItem, context)
+        yield { type: 'thread.item.done', item: assistantItem }
+        return
       } else {
         const provider = platformModel ? 'undefineds' : (agentConfig?.provider ?? 'openai')
         const currentMessageHasImage = userMessage.type === 'user_message'
@@ -2378,7 +2461,9 @@ export class LocalChatKitService {
   }): AsyncGenerator<ThreadStreamEvent, void> {
     const MAX_TOOL_ROUNDS = 5
     const loopMessages: ModelMessage[] = [...input.messages]
-    const tools = input.enablePodDiskTools ? CLOUD_POD_DISK_TOOLS : undefined
+    const tools = input.enablePodDiskTools
+      ? [...CLOUD_POD_DISK_TOOLS, ...SUPERAGENT_ORCHESTRATION_TOOLS]
+      : undefined
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
       let roundText = ''
@@ -2428,15 +2513,25 @@ export class LocalChatKitService {
       })
 
       for (const call of calls) {
+        const isSuperAgent = isSuperAgentTool(call.name)
         yield {
           type: 'progress_update',
-          icon: 'folder',
-          text: describePodFileToolProgress(call.name),
+          icon: isSuperAgent ? 'bot' : 'folder',
+          text: isSuperAgent
+            ? describeSuperAgentToolProgress(call.name)
+            : describePodFileToolProgress(call.name),
         } as ThreadStreamEvent
         const parsedArgs = parseJsonToolArguments(call.argumentsText)
-        const output = isPodFileTool(call.name)
-          ? await this.executePodFileToolCall(input.thread, { name: call.name, arguments: parsedArgs }, input.context)
-          : `不支持的工具：${call.name}`
+        const output = isSuperAgent
+          ? await executeSuperAgentTool(call.name, parsedArgs, {
+              webId: this.webId,
+              podRootUri: resolveCurrentPodBaseUrl(this.db),
+              authFetch: this.authFetch,
+              apiOrigin: this.resolveRuntimeBaseUrl().replace(/\/v1\/?$/u, ''),
+            })
+          : isPodFileTool(call.name)
+            ? await this.executePodFileToolCall(input.thread, { name: call.name, arguments: parsedArgs }, input.context)
+            : `不支持的工具：${call.name}`
         loopMessages.push({
           role: 'tool',
           tool_call_id: call.id,
@@ -3133,7 +3228,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。你可以调用 pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit 来浏览、搜索、读取、创建或编辑用户空间里的文件（支持相对路径如 "/"、"notes/" 或完整 Pod URL）。编辑用户已有文件会以草稿形式提交供用户确认。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与 SuperAgent 调度能力\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **SuperAgent 跨端自举与工作站调度工具**：\n   - superagent_list_devices：查看已配对的执行工作站（如 Mac mini）、在线状态、工作区目录和可用执行器（acp:agy / acp:claude / acp:codex / pi:pi）。\n   - superagent_dispatch_task：向在线工作站派发真实可执行的代码/自举任务（默认 superagent 主脑角色或 worker 角色），立即启动后台 Run。\n   - superagent_list_tasks / superagent_get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - superagent_approve_run / superagent_stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户希望自举迭代功能或改代码时，先查看可用设备与相关文档，给出简短的 3–5 步计划并调用 superagent_dispatch_task 真实派发执行；如果没有在线工作站，引导用户到「设备与后台任务」或 /device 扫码配对工作站。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
@@ -3285,5 +3380,21 @@ export class LocalChatKitService {
       ...(normalizeMessageCitation(citation) ? { citation: normalizeMessageCitation(citation) } : {}),
       created_at: nowTimestamp(),
     } as ThreadItem
+  }
+}
+
+function readRemoteSuperAgentConfig(thread: ThreadMetadata): RemoteSuperAgentChatConfig | null {
+  const raw = thread.metadata?.superagentRemote
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const origin = typeof record.origin === 'string' ? record.origin.trim() : ''
+  if (!origin || !/^https?:\/\//iu.test(origin)) return null
+  return {
+    origin,
+    ...(typeof record.deviceId === 'string' && record.deviceId.trim() ? { deviceId: record.deviceId.trim() } : {}),
+    ...(typeof record.runner === 'string' && record.runner.trim() ? { runner: record.runner.trim() } : {}),
+    ...(typeof record.workspace === 'string' && record.workspace.trim() ? { workspace: record.workspace.trim() } : {}),
+    ...(typeof record.remoteThreadId === 'string' && record.remoteThreadId.trim() ? { remoteThreadId: record.remoteThreadId.trim() } : {}),
+    ...(typeof record.label === 'string' && record.label.trim() ? { label: record.label.trim() } : {}),
   }
 }

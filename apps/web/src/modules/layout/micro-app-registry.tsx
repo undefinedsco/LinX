@@ -8,6 +8,7 @@ import {
   Star,
   Settings as SettingsIcon,
   Bot,
+  Cpu,
   User,
   UserRound,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ export const microAppIds = [
   'contacts',
   'files',
   'favorites',
+  'tasks',
   'me',
   'profile',
   'settings',
@@ -136,6 +138,9 @@ const ModelServicesListPane = lazyPane(() =>
 const ModelServicesContentPane = lazyPane(() =>
   import('@/modules/model-services/features/detail/ModelServicesContentPane').then((mod) => ({ default: mod.ModelServicesContentPane })),
 )
+const TasksWorkspacePane = lazyPane(() =>
+  import('@/modules/tasks/TasksWorkspacePage').then((mod) => ({ default: mod.TasksWorkspacePage })),
+)
 const MePane = lazyPane(() =>
   import('./MePage').then((mod) => ({ default: mod.MePage })),
 )
@@ -217,6 +222,16 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     ListPane: FavoriteListPane,
     ContentPane: FavoriteContentPane,
     LayoutConfigBridge: FavoritesLayoutConfigBridge,
+  },
+  tasks: {
+    id: 'tasks',
+    label: '设备与任务',
+    icon: Cpu,
+    header: {
+      moduleTitle: '设备与后台任务',
+    },
+    ContentPane: TasksWorkspacePane,
+    hideContentHeader: true,
   },
   // R6: 我的 AI 这一轮不做；做事的方法改从聊天信息和联系人里用弹窗打开。
   // 我: the narrow-window tab (收藏、设置 live inside it).
