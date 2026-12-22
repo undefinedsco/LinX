@@ -20,6 +20,7 @@ describe('version-update', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    window.localStorage.removeItem('linx:last-seen-version')
     delete (window as Window & { xpodDesktop?: unknown }).xpodDesktop
     delete (window as Window & { Capacitor?: unknown }).Capacitor
     window.history.replaceState({}, '', '/')
@@ -122,7 +123,7 @@ describe('version-update', () => {
     })
     expect(fetchVersion).toHaveBeenCalledTimes(3)
     expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
-    expect(screen.getByText('发现新版本')).toBeInTheDocument()
+    expect(screen.getByText('发现新版本 v0.3.48')).toBeInTheDocument()
 
     // Dismiss hides this version and does not nag again on next tick
     fireEvent.click(screen.getByRole('button', { name: '稍后提醒' }))
@@ -204,5 +205,52 @@ describe('version-update', () => {
       await vi.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL_MS)
     })
     expect(fetchVersion).not.toHaveBeenCalled()
+  })
+
+  it('detects stale running page immediately on first check when currentBuild is older than /version.json', async () => {
+    const fetchVersion = vi.fn().mockResolvedValue({ version: '0.3.55-rc.88', sourceSha: 'sha-new' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        currentBuild={{ version: '0.3.54-rc.87', sourceSha: 'sha-old' }}
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchVersion).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('app-update-banner')).toBeInTheDocument()
+    expect(screen.getByText('发现新版本 v0.3.55')).toBeInTheDocument()
+  })
+
+  it('shows a one-time "已更新至" notice after cold-launching into a newer build', async () => {
+    window.localStorage.setItem('linx:last-seen-version', '0.3.54-rc.87::sha-old')
+    const fetchVersion = vi.fn().mockResolvedValue({ version: '0.3.55-rc.88', sourceSha: 'sha-new' })
+
+    render(
+      <AppUpdateBanner
+        enabled
+        currentBuild={{ version: '0.3.55-rc.88', sourceSha: 'sha-new' }}
+        intervalMs={VERSION_POLL_INTERVAL_MS}
+        fetchVersion={fetchVersion}
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('app-update-banner')).toBeNull()
+    expect(screen.getByTestId('app-updated-notice')).toBeInTheDocument()
+    expect(screen.getByText('已更新至 v0.3.55')).toBeInTheDocument()
+
+    // Auto-dismisses after 5s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(screen.queryByTestId('app-updated-notice')).toBeNull()
   })
 })

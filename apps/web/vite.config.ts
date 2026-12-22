@@ -4,10 +4,14 @@ import path from 'path'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 
+const rootPackageJson = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as {
+  version?: string
+}
 const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, './package.json'), 'utf8')) as {
   version?: string
 }
-const appVersion = String(process.env.VITE_APP_VERSION ?? packageJson.version ?? '0.0.0').replace(/^v/i, '')
+const appVersion = String(process.env.VITE_APP_VERSION ?? rootPackageJson.version ?? packageJson.version ?? '0.0.0').replace(/^v/i, '')
+const sourceSha = String(process.env.VITE_SOURCE_SHA ?? process.env.GITHUB_SHA ?? '').trim()
 const releaseRepo = String(process.env.VITE_RELEASE_REPO ?? 'undefinedsco/LinX')
 const assetBase = process.env.LINX_VITE_BASE ?? '/'
 const outputDir = process.env.LINX_VITE_OUT_DIR ?? 'dist'
@@ -149,6 +153,7 @@ export default defineConfig({
   },
   define: {
     __LINX_APP_VERSION__: JSON.stringify(appVersion),
+    __LINX_SOURCE_SHA__: JSON.stringify(sourceSha),
     __LINX_RELEASE_REPO__: JSON.stringify(releaseRepo),
   },
   resolve: {

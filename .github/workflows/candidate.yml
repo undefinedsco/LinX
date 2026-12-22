@@ -208,6 +208,7 @@ jobs:
       - name: Build web
         env:
           VITE_APP_VERSION: ${{ needs.metadata.outputs.candidate }}
+          VITE_SOURCE_SHA: ${{ needs.metadata.outputs.sourceSha }}
           VITE_CLOUD_IDENTITY_URL: ${{ env.CLOUD_IDENTITY_URL }}
           VITE_RELEASE_REPO: ${{ github.repository }}
         run: |

@@ -24,8 +24,22 @@ import {
   type FilesRouteSearch,
 } from './modules/files/route-state'
 import { FilesRouteBridgeProvider } from './modules/files/app/FilesRouteContext'
-import { CardDialogHost } from './modules/files/features/card-dialog/CardDialogHost'
+import { useCardDialog } from './lib/card-dialog'
 import { useFilesStore } from './modules/files/app/store'
+
+const LazyCardDialogHost = lazy(() =>
+  import('./modules/files/features/card-dialog/CardDialogHost').then((mod) => ({ default: mod.CardDialogHost })),
+)
+
+function ConditionalCardDialogHost() {
+  const isOpen = useCardDialog((state) => Boolean(state.request))
+  if (!isOpen) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyCardDialogHost />
+    </Suspense>
+  )
+}
 
 const SolidAuthCallback = lazy(() => import('./components/AuthCallback'))
 const DebugSearchableSelect = lazy(() =>
@@ -272,7 +286,7 @@ const microAppRoute = createRoute({
     return (
       <FilesRouteBridgeProvider bridge={filesRouteBridge}>
         <PrimaryLayout microAppId={microAppId as MicroAppId} onNavigate={handleMicroAppNavigation} />
-        <CardDialogHost />
+        <ConditionalCardDialogHost />
       </FilesRouteBridgeProvider>
     )
   },
