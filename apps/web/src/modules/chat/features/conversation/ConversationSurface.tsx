@@ -45,9 +45,6 @@ export interface ConversationSurfaceProps {
 
 export function ConversationSurface(props: ConversationSurfaceProps) {
   const { toast } = useToast()
-  // The surface (runtime, composer draft, scroll) outlives a thread switch made
-  // by the runtime, so the local chat service and the agent are built for the
-  // thread this surface started with; the agent then moves its own send target.
   const [anchorThreadId] = useState(props.selectedThreadId)
   const { chatRows, prepareSendThread } = useSendThreadRollover(props.selectedChatId, props.onSendThreadChanged)
   const refreshFromPodRef = useRef<(() => Promise<void>) | null>(null)
@@ -93,19 +90,23 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     }),
     [isSharedRoom, localFetch.conversation, runtime.conversation, anchorThreadId, props.selectedChatId, takeInferenceOptions, prepareSendThread],
   )
+  const webId = props.session.info.webId
+  const selectedChatId = props.selectedChatId
+  const initialCached = useMemo(
+    () => (!isSharedRoom ? readChatHistoryCache(webId, selectedChatId) : null),
+    [isSharedRoom, selectedChatId, webId],
+  )
   const [loadError, setLoadError] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
-  const [threadUri, setThreadUri] = useState<string | null>(null)
+  const [threadUri, setThreadUri] = useState<string | null>(() => initialCached?.threadUri ?? null)
   const [stopState, setStopState] = useState<'idle' | 'stopping'>('idle')
   useEffect(() => agent.onStopRequested(setStopState), [agent])
 
   const toRepository = loadedToRepository
 
-  const [firstLoadDone, setFirstLoadDone] = useState(false)
-  const firstLoadDoneRef = useRef(false)
+  const [firstLoadDone, setFirstLoadDone] = useState(() => Boolean(initialCached))
+  const firstLoadDoneRef = useRef(firstLoadDone)
   firstLoadDoneRef.current = firstLoadDone
-  const webId = props.session.info.webId
-  const selectedChatId = props.selectedChatId
   // assistant-ui loads the history once; later Pod updates merge in place without remounting.
   const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
   const refreshFromPod = useCallback(async () => {
