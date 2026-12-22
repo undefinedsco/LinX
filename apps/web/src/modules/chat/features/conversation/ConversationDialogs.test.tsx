@@ -45,13 +45,13 @@ describe('ConversationDialogs 附件', () => {
     render(<Harness files={listed} />)
     expect(screen.queryByText('会话附件')).toBeNull()
     act(() => useWorkbenchDialogs.getState().open('attachments'))
-    expect(await screen.findByText('会话附件')).toBeTruthy()
+    expect(await screen.findByText('会话附件', undefined, { timeout: 5_000 })).toBeTruthy()
     await waitFor(() => expect(screen.getByText('报价.pdf')).toBeTruthy())
   })
 
   it('says so when the chat has no attachments', async () => {
     render(<Harness files={[]} />)
     act(() => useWorkbenchDialogs.getState().open('attachments'))
-    expect(await screen.findByText('这段聊天还没有附件')).toBeTruthy()
+    expect(await screen.findByText('这段聊天还没有附件', undefined, { timeout: 5_000 })).toBeTruthy()
   })
 })

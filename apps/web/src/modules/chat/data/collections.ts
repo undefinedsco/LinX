@@ -2462,15 +2462,18 @@ export const chatOps = {
     }
     
     const unsubscribers: (() => void)[] = []
-    
-    try {
-      const chatUnsub = await chatCollection.subscribeToPod(db)
-      const threadUnsub = await threadCollection.subscribeToPod(db)
-      const messageUnsub = await messageCollection.subscribeToPod(db)
-      
-      unsubscribers.push(chatUnsub, threadUnsub, messageUnsub)
-    } catch (e) {
-      console.error('[chatOps] Failed to subscribe:', e)
+
+    const results = await Promise.allSettled([
+      chatCollection.subscribeToPod(db),
+      threadCollection.subscribeToPod(db),
+      messageCollection.subscribeToPod(db),
+    ])
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        unsubscribers.push(result.value)
+      } else {
+        console.error('[chatOps] Failed to subscribe:', result.reason)
+      }
     }
     
     return () => {

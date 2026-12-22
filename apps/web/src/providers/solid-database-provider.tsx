@@ -106,6 +106,8 @@ export function SolidDatabaseProvider({ children }: { children: ReactNode }) {
   }, [session.events])
 
   useEffect(() => {
+    let intervalId: number | null = null
+
     const observeSessionKey = () => {
       const nextSessionKey = session.info.isLoggedIn && session.info.webId
         ? getSessionKey(session.info.sessionId, session.info.webId)
@@ -119,11 +121,39 @@ export function SolidDatabaseProvider({ children }: { children: ReactNode }) {
       setSessionVersion((current) => current + 1)
     }
 
+    const startPolling = () => {
+      if (intervalId !== null) return
+      intervalId = window.setInterval(observeSessionKey, 250)
+    }
+
+    const stopPolling = () => {
+      if (intervalId === null) return
+      window.clearInterval(intervalId)
+      intervalId = null
+    }
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        stopPolling()
+        return
+      }
+      observeSessionKey()
+      startPolling()
+    }
+
     observeSessionKey()
-    const intervalId = window.setInterval(observeSessionKey, 250)
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      startPolling()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
 
     return () => {
-      window.clearInterval(intervalId)
+      stopPolling()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
     }
   }, [session])
 

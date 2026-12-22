@@ -119,12 +119,17 @@ export function resolveVendorChunk(id: string): string | undefined {
 
   if (
     pkg === 'react-markdown' ||
-    pkg === 'remark-gfm' ||
+    pkg === 'remark-gfm'
+  ) {
+    return 'vendor-markdown'
+  }
+
+  if (
     pkg === 'remark-math' ||
     pkg === 'rehype-katex' ||
     pkg === 'katex'
   ) {
-    return 'vendor-markdown'
+    return 'vendor-math'
   }
 
   if (pkg === 'mermaid' || pkg === 'd3' || pkg.startsWith('d3-')) {
@@ -183,10 +188,51 @@ export default defineConfig({
   build: {
     outDir: outputDir,
     chunkSizeWarningLimit: 2200,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          return resolveVendorChunk(id)
+        codeSplitting: {
+          groups: [
+            {
+              name: 'runtime-helpers',
+              priority: 100,
+              test: (id: string) => resolveVendorChunk(id) === 'runtime-helpers',
+            },
+            {
+              name: 'vendor-react',
+              priority: 90,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-react',
+            },
+            {
+              name: 'vendor-tanstack',
+              priority: 80,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-tanstack',
+            },
+            {
+              name: 'vendor-ui',
+              priority: 70,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-ui',
+            },
+            {
+              name: 'vendor-state',
+              priority: 60,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-state',
+            },
+            {
+              name: 'vendor-markdown',
+              priority: 50,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-markdown',
+            },
+            {
+              name: 'vendor-math',
+              priority: 45,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-math',
+            },
+            {
+              name: 'vendor-mermaid',
+              priority: 40,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-mermaid',
+            },
+          ],
         },
       },
     },
