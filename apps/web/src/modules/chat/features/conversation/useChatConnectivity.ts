@@ -47,6 +47,9 @@ export function useChatConnectivity({
     }
   }, [localFetch, refreshMessages, refreshSurface, selectedThreadId, setReconnectStatus])
 
+  const synchronizeRef = useRef(synchronize)
+  synchronizeRef.current = synchronize
+
   const probeOnce = useCallback(async () => {
     if (!podBaseUrl || !sessionFetch) return false
     const controller = new AbortController()
@@ -88,7 +91,7 @@ export function useChatConnectivity({
         const wasOffline = !isOnlineRef.current
         isOnlineRef.current = true
         setIsOnline(true)
-        if (shouldSynchronize || wasOffline) await synchronize(true)
+        if (shouldSynchronize || wasOffline) await synchronizeRef.current(true)
         return
       }
 
@@ -130,7 +133,7 @@ export function useChatConnectivity({
       window.removeEventListener('online', handleOnline)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [probeOnce, setReconnectStatus, synchronize])
+  }, [probeOnce, setReconnectStatus])
 
   return { isOnline, synchronize }
 }

@@ -98,4 +98,26 @@ describe('useChatConnectivity', () => {
     })
     expect(result.current.isOnline).toBe(false)
   })
+
+  it('does not fire an extra connectivity probe when switching threads in the same Pod', async () => {
+    probeChatConnectivityMock.mockResolvedValue(true)
+
+    const base = createOptions()
+    const { rerender } = renderHook(
+      ({ threadId }: { threadId: string }) => useChatConnectivity({ ...base, selectedThreadId: threadId }),
+      { initialProps: { threadId: 'thread-1' } },
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(probeChatConnectivityMock).toHaveBeenCalledTimes(1)
+
+    rerender({ threadId: 'thread-2' })
+    rerender({ threadId: 'thread-3' })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(probeChatConnectivityMock).toHaveBeenCalledTimes(1)
+  })
 })

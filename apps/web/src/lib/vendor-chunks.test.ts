@@ -14,4 +14,12 @@ describe('resolveVendorChunk', () => {
     expect(resolveVendorChunk('/repo/node_modules/mermaid/dist/mermaid.js')).toBe('vendor-mermaid')
     expect(resolveVendorChunk('/repo/node_modules/d3-scale/src/index.js')).toBe('vendor-mermaid')
   })
+
+  it('splits heavy math rendering (katex) out of core markdown so chat and entry stay lean', () => {
+    expect(resolveVendorChunk('/repo/node_modules/react-markdown/index.js')).toBe('vendor-markdown')
+    expect(resolveVendorChunk('/repo/node_modules/remark-gfm/index.js')).toBe('vendor-markdown')
+    expect(resolveVendorChunk('/repo/node_modules/katex/dist/katex.mjs')).toBe('vendor-math')
+    expect(resolveVendorChunk('/repo/node_modules/rehype-katex/index.js')).toBe('vendor-math')
+    expect(resolveVendorChunk('/repo/node_modules/remark-math/index.js')).toBe('vendor-math')
+  })
 })
