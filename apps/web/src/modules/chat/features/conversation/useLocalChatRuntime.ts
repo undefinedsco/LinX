@@ -77,16 +77,24 @@ export function useLocalChatRuntime({
   const [isAuthorizingMatrix, setIsAuthorizingMatrix] = useState(false)
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
-  const threadsQuery = useThreadList(selectedChatId, { enabled: Boolean(selectedChatId) })
-  const knownThreadsRef = useRef(threadsQuery.data)
-  knownThreadsRef.current = threadsQuery.data
   const selectedChatRow = (chatQuery.data ?? []).find(
     (chat: { id: string }) => chat.id === selectedChatId,
   ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
+  const threadsQuery = useThreadList(selectedChatId, { enabled: Boolean(selectedChatId) && !isSharedRoom })
+  const knownThreadsRef = useRef(threadsQuery.data)
+  knownThreadsRef.current = threadsQuery.data
+  const rawSharedReference = sharedRoomReferenceForSelection(selectedChatRow)
   const sharedReference = useMemo(
-    () => sharedRoomReferenceForSelection(selectedChatRow),
-    [selectedChatRow],
+    () => (rawSharedReference ? { ...rawSharedReference } : null),
+    [
+      rawSharedReference?.roomId,
+      rawSharedReference?.roomContainer,
+      rawSharedReference?.chatIri,
+      rawSharedReference?.threadIri,
+      rawSharedReference?.storageBinding,
+      rawSharedReference?.name,
+    ],
   )
   // Session/credential objects can be recreated by their providers; hold them
   // in refs so the conversation (and its polling timer) is not rebuilt every
@@ -114,12 +122,11 @@ export function useLocalChatRuntime({
   }), [])
   const hasMatrixAccess = Boolean(matrixAccess)
   const sharedConversation = useMemo(() => {
-    const activeAccess = matrixAccessRef.current
-    if (!sharedReference || !activeAccess) return null
+    if (!sharedReference) return null
     return createSharedRoomConversation({
       session: sharedSessionRef.current,
       reference: sharedReference,
-      matrixAccess: activeAccess,
+      matrixAccess: stableMatrixAccess,
       onError: (error) => {
         if (error instanceof SharedRoomAuthorizationRequiredError) {
           setMatrixAuthorizationRequired(true)
@@ -133,7 +140,7 @@ export function useLocalChatRuntime({
         }
       },
     })
-  }, [sharedReference])
+  }, [sharedReference, stableMatrixAccess])
   useEffect(() => {
     if (!sharedConversation) return
     // Reading uses Bob's WebID login, so a missing Matrix credential never hides

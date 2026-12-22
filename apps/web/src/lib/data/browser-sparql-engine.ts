@@ -246,6 +246,7 @@ async function fetchSparqlJson(
   const response = usePost
     ? await fetchFn(endpointUrl, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           Accept: 'application/sparql-results+json',
           'Content-Type': 'application/sparql-query',
@@ -254,6 +255,7 @@ async function fetchSparqlJson(
       })
     : await fetchFn(getEndpoint.toString(), {
         method: 'GET',
+        cache: 'no-store',
         headers: {
           Accept: 'application/sparql-results+json',
         },

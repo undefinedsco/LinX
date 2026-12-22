@@ -72,6 +72,11 @@ describe('browser-sparql-engine', () => {
 
     expect(loadFallbackEngine).not.toHaveBeenCalled()
     expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('https://pod.example/-/sparql?query='),
+      expect.objectContaining({ method: 'GET', cache: 'no-store' }),
+    )
   })
 
   it('switches to POST application/sparql-query for long queries on SPARQL endpoints', async () => {
@@ -91,6 +96,7 @@ describe('browser-sparql-engine', () => {
       'https://pod.example/-/sparql',
       expect.objectContaining({
         method: 'POST',
+        cache: 'no-store',
         headers: expect.objectContaining({
           'Content-Type': 'application/sparql-query',
           Accept: 'application/sparql-results+json',
