@@ -22,6 +22,8 @@ import { ConversationSurface } from '../features/conversation/ConversationSurfac
 import { InlineWelcomeHost, WelcomeConversation, type InlineWelcome } from '../features/conversation/welcome/WelcomeConversation'
 import { useSecretaryChatController } from '../features/secretary/useSecretaryChatController'
 import { isSharedRoomChatRow, sharedRoomReferenceFromChatRow } from '../data/shared-room-runtime'
+import { hasChatHistoryCache } from '../features/conversation/chat-history-cache'
+import { threadRepository } from '@undefineds.co/models'
 
 export { chatThreadRefsMatch, readActiveBranchSelections } from '../domain/thread-selection'
 
@@ -119,14 +121,21 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   const sharedRoomThreadId = activeChat && isSharedRoomChatRow(activeChat)
     ? sharedRoomReferenceFromChatRow(activeChat)?.threadIri ?? null
     : null
-  const effectiveThreadId = sharedRoomThreadId ?? selectedThreadId
+  const hasCachedSecretaryHistory = isSecretary
+    && !sharedRoomThreadId
+    && hasChatHistoryCache(session.info.webId, selectedChatId)
+  const fallbackCachedSecretaryThreadId = hasCachedSecretaryHistory && !selectedThreadId
+    ? threadRepository.idForChat(LINX_DEFAULT_SECRETARY.chatKey, LINX_DEFAULT_SECRETARY.threadKey)
+    : null
+  const effectiveThreadId = sharedRoomThreadId ?? selectedThreadId ?? fallbackCachedSecretaryThreadId
   // Shared rooms are read from the owner's Pod by their own conversation
-  // adapter; the local message collections are never the authority for them.
+  // adapter; only LinX助手 needs empty-chat detection for the inline welcome.
   const isSharedRoomChat = Boolean(sharedRoomThreadId)
-  const messagesQuery = useMessageList(isSharedRoomChat ? null : selectedChatId, effectiveThreadId)
+  const needsEmptyCheck = isSecretary && !isSharedRoomChat && !hasCachedSecretaryHistory
+  const messagesQuery = useMessageList(needsEmptyCheck ? selectedChatId : null, effectiveThreadId)
   // The chat is one timeline across its internal threads: it is "empty" only when all of them are.
-  const chatMessageRows = useChatMessageRows(isSharedRoomChat ? null : selectedChatId)
-  const isThreadEmpty = !messagesQuery.isLoading && messagesQuery.data.length === 0 && chatMessageRows.length === 0
+  const chatMessageRows = useChatMessageRows(needsEmptyCheck ? selectedChatId : null)
+  const isThreadEmpty = needsEmptyCheck && !messagesQuery.isLoading && messagesQuery.data.length === 0 && chatMessageRows.length === 0
   // The conversation surface is keyed by the thread it was opened on. When the
   // runtime itself moves new messages to a successor thread (too long / idle),
   // the surface stays mounted: composer draft and scroll position survive.

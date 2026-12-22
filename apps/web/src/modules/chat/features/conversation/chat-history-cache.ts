@@ -96,6 +96,14 @@ function recordToMap<V>(record: unknown): Map<string, V> {
   return map
 }
 
+export function hasChatHistoryCache(
+  webId: string | null | undefined,
+  chatId: string | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  return readChatHistoryCache(webId, chatId, now) !== null
+}
+
 export function readChatHistoryCache(
   webId: string | null | undefined,
   chatId: string | null | undefined,
