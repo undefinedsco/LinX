@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { WelcomeIntroStatic, type InlineWelcome } from './welcome/WelcomeConversation'
 import { useOptionalConversationIdentity } from './ConversationContext'
 import { ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react'
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, Loader2 } from 'lucide-react'
 import { useChatStore } from '../../store'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { TailDecisions } from './cards/TailDecisions'
@@ -30,6 +30,7 @@ export function ConversationThread({
   chatId,
   threadId,
   sendDisabled,
+  isLoadingHistory = false,
   pendingComposerDraft,
   onComposerDraftApplied,
   welcome,
@@ -37,6 +38,7 @@ export function ConversationThread({
   chatId: string
   threadId: string
   sendDisabled: boolean
+  isLoadingHistory?: boolean
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
   welcome?: InlineWelcome
@@ -44,11 +46,25 @@ export function ConversationThread({
   const aui = useAui()
   const identity = useOptionalConversationIdentity()
   const messageCount = useAuiState((state) => state.thread.messages.length)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const prevMessageCountRef = useRef(0)
   const welcomeActive = Boolean(welcome) && messageCount === 0
   const welcomeStarted = welcome?.onStarted
   useEffect(() => {
     if (welcomeStarted && messageCount > 0) welcomeStarted()
   }, [welcomeStarted, messageCount])
+  useEffect(() => {
+    const previous = prevMessageCountRef.current
+    prevMessageCountRef.current = messageCount
+    // When historical messages first populate an empty thread, jump directly
+    // to the latest messages at the bottom rather than staying at the top intro.
+    if (previous === 0 && messageCount > 0) {
+      window.requestAnimationFrame(() => {
+        const viewport = viewportRef.current
+        if (viewport) viewport.scrollTop = viewport.scrollHeight
+      })
+    }
+  }, [messageCount])
   useMessageAnchor()
   const citation = useAskLinxIntoComposer(chatId)
   const handledDraft = useRef<PendingComposerDraft | null>(null)
@@ -63,9 +79,14 @@ export function ConversationThread({
 
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col bg-background" data-testid="conversation-surface">
-      <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto">
+      <ThreadPrimitive.Viewport ref={viewportRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-5">
-          {welcome && welcomeActive ? welcome.content((prompt) => {
+          {isLoadingHistory && messageCount === 0 ? (
+            <div role="status" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <span>正在读取历史消息…</span>
+            </div>
+          ) : welcome && welcomeActive ? welcome.content((prompt) => {
             if (sendDisabled) return
             aui.composer().setText(prompt)
             aui.composer().send()

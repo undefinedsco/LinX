@@ -623,6 +623,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   private completeThreadItemLoadPromises: Map<string, Promise<void>>
   private messageRowIdByItemId: Map<string, string>
   private threadItemsLoadedAt: Map<string, number>
+  private seededThreadIdsByChat = new Map<string, string[]>()
   private onAttachmentsChange?: (attachments: Attachment[]) => void
   private onThreadItemsChange?: (items: ThreadItem[]) => void
   private onChatSummaryChange?: (summary: {
@@ -674,6 +675,41 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       const chatId = getChatIdFromMetadata(initialThread.metadata)
       this.threadChatIdCache.set(initialThread.id, chatId)
     }
+  }
+
+  /**
+   * Pre-populate thread caches from rows already loaded by `threadCollection`
+   * so opening a chat avoids redundant full-Pod `Thread` SPARQL scans and
+   * per-thread `findById` round-trips.
+   */
+  seedKnownThreads(chatId: string, threads: readonly Record<string, unknown>[]): void {
+    const normalizedChatId = extractChatId(chatId)
+    const ids: string[] = []
+    for (const record of threads) {
+      if (typeof record?.id !== 'string' || !record.id) continue
+      const metadata = threadRecordToMetadata(record)
+      const recordChatId = getChatIdFromMetadata(metadata.metadata)
+      if (recordChatId === DEFAULT_CHAT_ID && normalizedChatId !== DEFAULT_CHAT_ID) {
+        metadata.metadata = { ...(metadata.metadata ?? {}), chat_id: normalizedChatId }
+      }
+      const effectiveChatId = getChatIdFromMetadata(metadata.metadata)
+      this.threadRecordCache.set(record.id, record)
+      this.threadMetadataCache.set(record.id, metadata)
+      this.threadChatIdCache.set(record.id, effectiveChatId)
+      this.provisionalThreadIds.delete(record.id)
+      if (effectiveChatId === normalizedChatId && !ids.includes(record.id)) {
+        ids.push(record.id)
+      }
+    }
+    if (ids.length > 0) {
+      this.seededThreadIdsByChat.set(normalizedChatId, ids)
+    }
+  }
+
+  getSeededThreadIdsForChat(chatId: string): string[] | null {
+    const normalizedChatId = extractChatId(chatId)
+    const ids = this.seededThreadIdsByChat.get(normalizedChatId)
+    return ids && ids.length > 0 ? [...ids] : null
   }
 
   // -----------------------------------------------------------------------
@@ -1287,7 +1323,19 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         const idx = threads.findIndex((t: any) => t.id === after)
         if (idx !== -1) startIndex = idx + 1
       }
-      const slice = threads.slice(startIndex, startIndex + limit).map((t: any) => threadRecordToMetadata(t))
+      const slice = threads.slice(startIndex, startIndex + limit).map((t: any) => {
+        const metadata = threadRecordToMetadata(t)
+        if (typeof t?.id === 'string' && t.id) {
+          this.threadRecordCache.set(t.id, t)
+          this.threadMetadataCache.set(t.id, metadata)
+          this.provisionalThreadIds.delete(t.id)
+          const recordChatId = getChatIdFromMetadata(metadata.metadata)
+          if (recordChatId) {
+            this.threadChatIdCache.set(t.id, recordChatId)
+          }
+        }
+        return metadata
+      })
       return {
         data: slice,
         has_more: startIndex + limit < threads.length,

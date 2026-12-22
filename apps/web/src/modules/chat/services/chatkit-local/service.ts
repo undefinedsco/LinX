@@ -69,9 +69,12 @@ import {
 import { classifyRuntimeTool } from '../../domain/runtime-tool-category'
 import { THREAD_HANDOFF_METADATA, mergeThreadTimelines } from '../../domain/chat-threads'
 import { readProjectContext, renderProjectSystemContext } from '../project-context'
+import { getLocalChatKitRuntimeCache, type LocalChatKitRuntimeCache } from './runtime-cache'
 
 const LINX_PLATFORM_PROVIDER_ID = 'undefineds'
 const DEFAULT_LINX_PLATFORM_MODEL_ID = 'linx-lite'
+const PREFLIGHT_CACHE_TTL_MS = 60_000
+const PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS = 4_000
 
 function readChatIdFromThread(thread: ThreadMetadata): string | null {
   if (typeof thread.metadata?.chat_id !== 'string') {
@@ -96,6 +99,7 @@ type LocalChatKitStorePort = ChatKitStore<StoreContext> & {
   loadAttachmentObjectUrl?: (attachmentId: string) => Promise<string>
   resolveItemUri?: (itemId: string) => string | null
   resolveThreadUri?: (threadId: string) => Promise<string>
+  getSeededThreadIdsForChat?: (chatId: string) => string[] | null
 }
 
 type ModelMessage = { role: string; content: string | ModelContentPart[] }
@@ -532,6 +536,7 @@ export class LocalChatKitService {
   private matrixAccess?: MatrixInterfaceAccess
   private onMatrixAuthorizationRequired?: LocalServiceOptions['onMatrixAuthorizationRequired']
   private attachmentThreadId?: string
+  private runtimeCache: LocalChatKitRuntimeCache
   private readonly attachmentModelPartCache = new Map<string, Promise<ModelContentPart[]>>()
 
   constructor(options: LocalServiceOptions) {
@@ -544,6 +549,7 @@ export class LocalChatKitService {
     this.matrixAccess = options.matrixAccess
     this.onMatrixAuthorizationRequired = options.onMatrixAuthorizationRequired
     this.attachmentThreadId = options.attachmentThreadId
+    this.runtimeCache = getLocalChatKitRuntimeCache(this.db, this.webId)
     this.runtimeSidecar = new RuntimeSidecarSink(this.db, this.webId)
   }
 
@@ -622,8 +628,10 @@ export class LocalChatKitService {
     /** Items of the versions that are not shown (edits, regenerated answers), for the branch picker. */
     alternates: Array<{ item: ThreadItem; uri: string }>
   }> {
-    const thread = await this.store.loadThread(threadId, context)
-    const all = await this.loadAllThreadItems(threadId, context)
+    const [thread, all] = await Promise.all([
+      this.store.loadThread(threadId, context),
+      this.loadAllThreadItems(threadId, context),
+    ])
     const active = projectActiveBranchItems({ data: all }, thread.metadata?.active_branch_by_parent).data
     const shown = new Set(active.map((item) => item.id))
     const threadUri = (await this.store.resolveThreadUri?.(threadId)) ?? threadId
@@ -636,11 +644,36 @@ export class LocalChatKitService {
     }
   }
 
+  /**
+   * Best-effort background warmup when a chat opens so the first message turn
+   * does not wait on Pod/gateway config lookups before starting the AI stream.
+   */
+  async warmup(threadId: string, context: StoreContext = {}): Promise<void> {
+    try {
+      const thread = await this.store.loadThread(threadId, context)
+      const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
+      const turnCache: TurnLookupCache = {}
+      await Promise.allSettled([
+        this.resolveThreadAgentConfig(thread, turnCache),
+        this.readWithdrawnCardsContext(),
+        workspaceUri ? this.readProjectContextCached(workspaceUri) : Promise.resolve(''),
+      ])
+    } catch {
+      // Warmup is strictly best-effort; never surface errors to the user.
+    }
+  }
+
   /** Ids of every thread of a chat; `currentThreadId` (where new messages go) is always included. */
   private async chatThreadIds(chatId: string, currentThreadId: string, context: StoreContext): Promise<string[]> {
+    const normalizedChatId = extractChatIdFromChatRef(chatId) ?? chatId
+    const seeded = this.store.getSeededThreadIdsForChat?.(normalizedChatId)
+    if (seeded && seeded.length > 0) {
+      if (!seeded.includes(currentThreadId)) seeded.push(currentThreadId)
+      return seeded
+    }
     const listed = await this.store.loadThreads(1000, undefined, 'asc', context)
     const ids = listed.data
-      .filter((thread) => thread.metadata?.chat_id === chatId)
+      .filter((thread) => readChatIdFromThread(thread) === normalizedChatId)
       .map((thread) => thread.id)
     if (!ids.includes(currentThreadId)) ids.push(currentThreadId)
     return ids
@@ -1139,23 +1172,37 @@ export class LocalChatKitService {
     const assistantItemId = assistantItem.id
     const webSearchRequested = isWebSearchRequested(inferenceOptions)
     const explicitImageRequested = isImageGenerationRequested(inferenceOptions)
+    const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
     const turnCache: TurnLookupCache = {}
-    // Start independent read lookups in parallel with persisting the assistant
-    // placeholder row, but await them inside the try/catch below so any lookup
-    // failure still produces a clean failed assistant item.
+    // Start independent read lookups and assistant placeholder persistence in
+    // parallel so the LLM HTTP request is never blocked waiting on an empty
+    // placeholder write to the remote Pod.
     const withdrawnContextPromise = this.readWithdrawnCardsContext()
+    const projectContextPromise = workspaceUri
+      ? this.readProjectContextCached(workspaceUri)
+      : Promise.resolve('')
     const userTextPromise = this.buildRuntimeUserText(userMessage, withdrawnContextPromise)
     const agentConfigPromise = this.resolveThreadAgentConfig(thread, turnCache)
     const candidateRuntimeThreadPromise = webSearchRequested || explicitImageRequested
       ? Promise.resolve(null)
       : this.getRuntimeThread(thread.id)
-    // Suppress unhandled rejection warnings if addThreadItem/saveThread throws first.
+    const persistAssistantPromise = this.store.addThreadItem(thread.id, assistantItem, context)
+    // Suppress unhandled rejection warnings if another operation throws first.
     void withdrawnContextPromise.catch(() => undefined)
+    void projectContextPromise.catch(() => undefined)
     void userTextPromise.catch(() => undefined)
     void agentConfigPromise.catch(() => undefined)
     void candidateRuntimeThreadPromise.catch(() => undefined)
+    void persistAssistantPromise.catch(() => undefined)
 
-    await this.store.addThreadItem(thread.id, assistantItem, context)
+    const ensureAssistantPersisted = async () => {
+      try {
+        await persistAssistantPromise
+      } catch (persistError) {
+        console.warn('[LocalChatKitService] Deferred assistant placeholder insert failed; saveItem will recover:', persistError)
+      }
+    }
+
     if (responseOptions.selectResponseBranch) {
       const active = { ...(thread.metadata?.active_branch_by_parent as Record<string, string> | undefined) }
       active[userMessage.id] = assistantItem.id
@@ -1181,6 +1228,7 @@ export class LocalChatKitService {
         userMessage.id,
         responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
         withdrawnContextPromise,
+        projectContextPromise,
       )
       const originalUserText = userMessage.type === 'user_message'
         ? extractUserMessageText(userMessage.content)
@@ -1203,6 +1251,7 @@ export class LocalChatKitService {
       const runtimeThread = webSearchRequested || imageGenerationRequested ? null : candidateRuntimeThread
 
       if (runtimeThread) {
+        await ensureAssistantPersisted()
         const chatId = readChatIdFromThread(thread) ?? 'default'
         for await (const event of this.streamRuntimeResponse(
           runtimeThread,
@@ -1277,6 +1326,7 @@ export class LocalChatKitService {
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations: [] }]
           assistantItem.attachments = [attachment]
           assistantItem.status = 'completed'
+          await ensureAssistantPersisted()
           await this.store.saveItem(thread.id, assistantItem, context)
           yield { type: 'thread.item.done', item: assistantItem }
 
@@ -1352,6 +1402,7 @@ export class LocalChatKitService {
           if (annotations.length === 0) annotations = inferMarkdownLinkAnnotations(fullText)
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
+          await ensureAssistantPersisted()
           await this.store.saveItem(thread.id, assistantItem, context)
           yield { type: 'thread.item.done', item: assistantItem }
           return
@@ -1381,6 +1432,7 @@ export class LocalChatKitService {
           }
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
+          await ensureAssistantPersisted()
           await this.store.saveItem(thread.id, assistantItem, context)
           yield { type: 'thread.item.done', item: assistantItem }
           return
@@ -1410,6 +1462,7 @@ export class LocalChatKitService {
           }
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
+          await ensureAssistantPersisted()
           await this.store.saveItem(thread.id, assistantItem, context)
           yield { type: 'thread.item.done', item: assistantItem }
           return
@@ -1449,6 +1502,7 @@ export class LocalChatKitService {
 
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'
+        await ensureAssistantPersisted()
         await this.store.saveItem(thread.id, assistantItem, context)
         yield { type: 'thread.item.done', item: assistantItem }
       }
@@ -1495,6 +1549,7 @@ export class LocalChatKitService {
       // A stop keeps its partial text as 'incomplete'; a failure is marked
       // 'failed' so a reloaded conversation can still offer 重试.
       assistantItem.status = isAbortError(error) ? 'incomplete' : 'failed'
+      await ensureAssistantPersisted()
       await this.store.saveItem(thread.id, assistantItem, context)
       // ChatKit owns the UI transition for a cancelled request. Sending a
       // terminal item event after its fetch was aborted makes the embedded
@@ -2034,6 +2089,23 @@ export class LocalChatKitService {
     const chatId = readChatIdFromThread(thread)
     if (!chatId) return null
 
+    const cached = this.runtimeCache.agentConfigByChatId.get(chatId)
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as ThreadAgentConfig | null
+    }
+
+    const resolved = await this.resolveThreadAgentConfigUncached(chatId, turnCache)
+    this.runtimeCache.agentConfigByChatId.set(chatId, {
+      value: resolved,
+      expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS,
+    })
+    return resolved
+  }
+
+  private async resolveThreadAgentConfigUncached(
+    chatId: string,
+    turnCache?: TurnLookupCache,
+  ): Promise<ThreadAgentConfig | null> {
     const chat = await this.findChatById(chatId)
     const participantRefs = Array.isArray(chat?.participants)
       ? chat.participants.filter((participant: unknown): participant is string => typeof participant === 'string' && participant.length > 0)
@@ -2516,6 +2588,10 @@ export class LocalChatKitService {
   }
 
   private async loadGatewayModels(turnCache?: TurnLookupCache): Promise<GatewayModelEntry[]> {
+    const cached = this.runtimeCache.gatewayModels
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as GatewayModelEntry[]
+    }
     if (turnCache?.gatewayModelsPromise) {
       return turnCache.gatewayModelsPromise
     }
@@ -2526,7 +2602,7 @@ export class LocalChatKitService {
       })
       if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
       const payload = await response.json() as { data?: Array<Record<string, unknown>> }
-      return (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
+      const entries = (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
         const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''
         const ownedBy = normalizeAIConfigProviderId(String(entry.provider ?? entry.owned_by ?? ''))
         const separator = rawId.indexOf('/')
@@ -2558,6 +2634,11 @@ export class LocalChatKitService {
         }
         return [{ provider, model, capabilities: [...capabilities] }]
       })
+      this.runtimeCache.gatewayModels = {
+        value: entries,
+        expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS,
+      }
+      return entries
     }
     const promise = fetchModels()
     if (turnCache) {
@@ -2786,6 +2867,7 @@ export class LocalChatKitService {
     anchoredUserItemId?: string,
     preloaded?: { items: ThreadItem[]; thread: ThreadMetadata },
     withdrawnContextPromise?: Promise<string | null>,
+    projectContextPromise?: Promise<string>,
   ): Promise<ModelMessage[]> {
     const conversation: ModelMessage[] = []
 
@@ -2858,15 +2940,8 @@ export class LocalChatKitService {
     }
     const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
     if (workspaceUri) {
-      try {
-        const projectContext = renderProjectSystemContext(await readProjectContext({
-          db: this.db,
-          workspaceUri,
-        }))
-        if (projectContext) systemPrompt = `${systemPrompt}\n\n${projectContext}`
-      } catch (error) {
-        console.warn('[LocalChatKitService] Project context unavailable:', error)
-      }
+      const projectContext = await (projectContextPromise ?? this.readProjectContextCached(workspaceUri))
+      if (projectContext) systemPrompt = `${systemPrompt}\n\n${projectContext}`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
@@ -2878,8 +2953,40 @@ export class LocalChatKitService {
     ]
   }
 
+  private async readProjectContextCached(workspaceUri: string): Promise<string> {
+    const cached = this.runtimeCache.projectContextByWorkspace.get(workspaceUri)
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const snapshot = await Promise.race([
+        readProjectContext({ db: this.db, workspaceUri }),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS)
+        }),
+      ])
+      if (!snapshot) return ''
+      const rendered = renderProjectSystemContext(snapshot)
+      this.runtimeCache.projectContextByWorkspace.set(workspaceUri, {
+        value: rendered,
+        expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS,
+      })
+      return rendered
+    } catch (error) {
+      console.warn('[LocalChatKitService] Project context unavailable:', error)
+      return ''
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
   /** K2b 撤回: cards the person withdrew stay out of new work. Null when none or unreadable. */
   private async readWithdrawnCardsContext(): Promise<string | null> {
+    const cached = this.runtimeCache.withdrawnCardsContext
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value
+    }
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)
     if (!podBaseUrl) return null
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -2887,10 +2994,17 @@ export class LocalChatKitService {
       const cards = await Promise.race([
         readWithdrawnCards(podBaseUrl, this.authFetch),
         new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), 4000)
+          timer = setTimeout(() => resolve(null), PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS)
         }),
       ])
-      return cards ? renderWithdrawnCardsContext(cards) : null
+      const rendered = cards ? renderWithdrawnCardsContext(cards) : null
+      if (cards !== null) {
+        this.runtimeCache.withdrawnCardsContext = {
+          value: rendered,
+          expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS,
+        }
+      }
+      return rendered
     } catch (error) {
       console.warn('[LocalChatKitService] Withdrawn cards unavailable:', error)
       return null

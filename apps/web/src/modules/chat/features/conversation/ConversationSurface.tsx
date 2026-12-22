@@ -27,6 +27,7 @@ import { usePersistVersionChoice } from './usePersistVersionChoice'
 import { useWorkbenchDialogs } from './workbench-dialogs'
 import { ComposerToolsContext } from './ui/composer-tools'
 import { StopStateContext } from './ui/run-state'
+import { readChatHistoryCache, writeChatHistoryCache } from './chat-history-cache'
 
 export interface ConversationSurfaceProps {
   session: Session
@@ -101,11 +102,40 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const toRepository = loadedToRepository
 
   const [firstLoadDone, setFirstLoadDone] = useState(false)
+  const webId = props.session.info.webId
+  const selectedChatId = props.selectedChatId
+  // assistant-ui loads the history once; later Pod updates merge in place without remounting.
+  const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
+  const refreshFromPod = useCallback(async () => {
+    try {
+      const loaded = await agent.loadSettled()
+      setThreadUri(agent.threadId)
+      runtimeRef.current?.thread.import(toRepository(loaded))
+      if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId)
+      setLoadError(false)
+      setLoadErrorMessage(null)
+    } catch (error) {
+      setLoadError(true)
+      setLoadErrorMessage(describeConversationLoadError(error))
+      throw error
+    }
+  }, [agent, isSharedRoom, selectedChatId, toRepository, webId])
+  refreshFromPodRef.current = refreshFromPod
+
   const history = useMemo<ThreadHistoryAdapter>(() => ({
     load: async () => {
+      const cached = !isSharedRoom ? readChatHistoryCache(webId, selectedChatId) : null
+      if (cached) {
+        if (cached.threadUri) setThreadUri(cached.threadUri)
+        setLoadError(false)
+        setFirstLoadDone(true)
+        void refreshFromPodRef.current?.().catch(() => undefined)
+        return toRepository(cached.loaded)
+      }
       try {
         const loaded = await agent.loadSettled()
         setThreadUri(agent.threadId)
+        if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId)
         setLoadError(false)
         return toRepository(loaded)
       } catch (error) {
@@ -117,26 +147,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       }
     },
     append: async () => undefined,
-  }), [agent, toRepository])
-
-  // assistant-ui loads the history once. Later changes in the Pod (a reconnect,
-  // a "重试", messages other internal threads wrote) are merged into the running
-  // thread in place: no remount, so the composer draft and scroll stay.
-  const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
-  const refreshFromPod = useCallback(async () => {
-    try {
-      const loaded = await agent.loadSettled()
-      setThreadUri(agent.threadId)
-      runtimeRef.current?.thread.import(toRepository(loaded))
-      setLoadError(false)
-      setLoadErrorMessage(null)
-    } catch (error) {
-      setLoadError(true)
-      setLoadErrorMessage(describeConversationLoadError(error))
-      throw error
-    }
-  }, [agent, toRepository])
-  refreshFromPodRef.current = refreshFromPod
+  }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
 
   // Shared poll announces owner changes; import through the same repository
   // path the initial history uses (no remount, no second poll owner).
@@ -196,6 +207,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
               chatId={props.selectedChatId}
               threadId={props.selectedThreadId}
               sendDisabled={props.sendDisabled}
+              isLoadingHistory={!firstLoadDone}
               welcome={props.welcome}
               pendingComposerDraft={props.pendingComposerDraft}
               onComposerDraftApplied={props.onComposerDraftApplied}
