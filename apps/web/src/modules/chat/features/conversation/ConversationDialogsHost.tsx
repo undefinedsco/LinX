@@ -4,17 +4,20 @@
  * avoids pulling heavy artifact/markdown/capture/voice code and avoids per-token
  * streaming re-renders while no dialog is active.
  */
-import { useCallback, useMemo } from 'react'
+import { Suspense, lazy, useCallback, useMemo } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { threadRepository } from '@undefineds.co/models'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { projectChatArtifactVersions } from '@/modules/files/domain/list/chat-files-projection'
-import { ArtifactWorkspace } from '../../components/ArtifactWorkspace'
 import { ChatAssetLibraryDialog } from '../../components/ChatAssetLibraryDialog'
 import { ConversationShareDialog } from '../../components/ConversationShareDialog'
 import { MultimodalCaptureDialog } from '../../components/MultimodalCaptureDialog'
 import { ProjectContextDialog } from '../../components/ProjectContextDialog'
 import { VoiceConversationDialog } from '../../components/VoiceConversationDialog'
+
+const LazyArtifactWorkspace = lazy(() =>
+  import('../../components/ArtifactWorkspace').then((mod) => ({ default: mod.ArtifactWorkspace })),
+)
 import { useMessageIndex, useMessageList, useThreadList } from '../../collections'
 import { projectChatAssets } from '../../domain/chat-asset-library'
 import { AttachmentWorkspaceDialogs } from '../../ui/AttachmentWorkspaceDialogs'
@@ -103,25 +106,29 @@ export function ConversationDialogsHost(props: ConversationDialogsProps) {
                 <DialogTitle>产物</DialogTitle>
                 <DialogDescription>预览生成的文件、切换历史版本，或把选中的版本带回聊天继续修改。</DialogDescription>
               </DialogHeader>
-              <ArtifactWorkspace
-                versions={artifactVersions}
-                authFetch={authFetch}
-                onSaveVersion={async (version, content) => {
-                  await localFetch.saveArtifactVersion({
-                    threadId,
-                    uri: version.uri,
-                    name: version.name,
-                    mimeType: version.mimeType,
-                    content,
-                  })
-                  await Promise.allSettled([refetchMessages(), localFetch.refreshThreadItems(threadId)])
-                  props.refresh()
-                }}
-                onContinue={async (version) => {
-                  aui.composer().setText(`请继续修改产物「${version.name}」。当前版本位于 ${version.uri}，请保留原文件并生成一个新版本。`)
-                  close()
-                }}
-              />
+              {active === 'artifacts' ? (
+                <Suspense fallback={null}>
+                  <LazyArtifactWorkspace
+                    versions={artifactVersions}
+                    authFetch={authFetch}
+                    onSaveVersion={async (version, content) => {
+                      await localFetch.saveArtifactVersion({
+                        threadId,
+                        uri: version.uri,
+                        name: version.name,
+                        mimeType: version.mimeType,
+                        content,
+                      })
+                      await Promise.allSettled([refetchMessages(), localFetch.refreshThreadItems(threadId)])
+                      props.refresh()
+                    }}
+                    onContinue={async (version) => {
+                      aui.composer().setText(`请继续修改产物「${version.name}」。当前版本位于 ${version.uri}，请保留原文件并生成一个新版本。`)
+                      close()
+                    }}
+                  />
+                </Suspense>
+              ) : null}
             </DialogContent>
           </Dialog>
           {sessionWebId && active === 'share' ? (
