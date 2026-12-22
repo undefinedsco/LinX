@@ -368,6 +368,10 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     await expect(acceptInvitation).toHaveCount(1)
     await acceptInvitation.click()
     await expect(
+      invitations.getByText('已加入群聊', { exact: true }),
+      'Accepting the invitation must finish persisting the shared conversation to Bob\'s Pod before reloading',
+    ).toBeVisible({ timeout: 60_000 })
+    await expect(
       chatRow(bob, groupName),
       'Accepting the invitation must make the shared conversation available to Bob',
     ).toBeVisible({ timeout: 60_000 })
@@ -377,8 +381,8 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     await chatRow(bob, groupName).click()
     await expect(bob.locator('[data-role="user"]').filter({ hasText: aliceMessage })).toBeVisible({ timeout: 60_000 })
     await bob.reload({ waitUntil: 'domcontentloaded' })
-    await expect(bob.getByTestId('chat-list-header')).toBeVisible({ timeout: 30_000 })
-    await expect(chatRow(bob, groupName)).toBeVisible({ timeout: 30_000 })
+    await expect(bob.getByTestId('chat-list-header')).toBeVisible({ timeout: 60_000 })
+    await expect(chatRow(bob, groupName)).toBeVisible({ timeout: 60_000 })
     await chatRow(bob, groupName).click()
     await expectMessageAfterReload(bob, aliceMessage, 'Bob must read Alice\'s message from the persisted group after a reload')
     await sendInSharedGroupAfterReload(bob, bobReply)
