@@ -26,10 +26,12 @@ interface ResolveUpdateOptions {
 
 declare const __LINX_RELEASE_REPO__: string | undefined
 declare const __LINX_APP_VERSION__: string | undefined
+declare const __LINX_SOURCE_SHA__: string | undefined
 
 const globalScope = globalThis as typeof globalThis & {
   __LINX_RELEASE_REPO__?: unknown
   __LINX_APP_VERSION__?: unknown
+  __LINX_SOURCE_SHA__?: unknown
 }
 
 const compiledReleaseRepo = typeof __LINX_RELEASE_REPO__ === 'string'
@@ -43,6 +45,12 @@ const compiledAppVersion = typeof __LINX_APP_VERSION__ === 'string'
   : typeof globalScope.__LINX_APP_VERSION__ === 'string'
     ? globalScope.__LINX_APP_VERSION__
     : '0.0.0'
+
+const compiledSourceSha = typeof __LINX_SOURCE_SHA__ === 'string'
+  ? __LINX_SOURCE_SHA__.trim()
+  : typeof globalScope.__LINX_SOURCE_SHA__ === 'string'
+    ? globalScope.__LINX_SOURCE_SHA__.trim()
+    : ''
 
 const DEFAULT_RELEASE_REPO = compiledReleaseRepo
 const DEFAULT_APP_VERSION = normalizeVersion(compiledAppVersion) || '0.0.0'
@@ -131,6 +139,10 @@ export function parseLatestReleaseFeed(payload: unknown): ReleaseDescriptor | nu
 
 export function getBuiltAppVersion(): string {
   return DEFAULT_APP_VERSION
+}
+
+export function getBuiltSourceSha(): string | undefined {
+  return compiledSourceSha || undefined
 }
 
 function getReleaseFeedUrl(repo: string, explicitUrl?: string): string {

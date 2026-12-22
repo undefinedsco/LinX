@@ -11,6 +11,7 @@ import type { ThreadItem, ThreadMetadata } from '@/lib/vendor/xpod-chatkit'
 export interface LocalChatKitRuntimeCache {
   recentlyCreatedIds: Set<string>
   initializedMessageDocuments: Set<string>
+  counterpartMakerByChatId: Map<string, string>
   threadChatIdByThreadId: Map<string, string>
   threadMetadataByThreadId: Map<string, ThreadMetadata>
   threadRecordByThreadId: Map<string, Record<string, unknown>>
@@ -30,6 +31,7 @@ function createRuntimeCache(): LocalChatKitRuntimeCache {
   return {
     recentlyCreatedIds: new Set(),
     initializedMessageDocuments: new Set(),
+    counterpartMakerByChatId: new Map(),
     threadChatIdByThreadId: new Map(),
     threadMetadataByThreadId: new Map(),
     threadRecordByThreadId: new Map(),

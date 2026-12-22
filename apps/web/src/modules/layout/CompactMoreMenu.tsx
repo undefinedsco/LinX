@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
+import { formatShortVersion, getRunningBuildVersionInfo } from '@/lib/pwa/version-update'
 import type { MicroAppId } from './micro-app-registry'
 
 export interface CompactMoreMenuProps {
@@ -44,6 +45,7 @@ export function CompactMoreMenu({
   onSignOut,
 }: CompactMoreMenuProps) {
   const { env } = usePwaEnvironment()
+  const runningVersionLabel = formatShortVersion(getRunningBuildVersionInfo()?.version)
 
   return (
     <DropdownMenu>
@@ -101,6 +103,14 @@ export function CompactMoreMenu({
           <LogOut className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>退出登录</span>
         </DropdownMenuItem>
+        {runningVersionLabel ? (
+          <>
+            <DropdownMenuSeparator />
+            <div className="px-2 py-1 text-[11px] text-muted-foreground">
+              LinX {runningVersionLabel}
+            </div>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

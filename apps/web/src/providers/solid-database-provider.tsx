@@ -493,6 +493,50 @@ function matchesStoredAccountWebId(storedAccount: StoredAccount, webId: string):
   return !storedAccount.webId || storedAccount.webId === webId
 }
 
+const POD_URL_CACHE_STORAGE_KEY = 'linx:pod-url-cache:v1'
+const POD_URL_CACHE_REVALIDATE_MS = 10 * 60 * 1000
+
+function readCachedProfilePodUrl(
+  webId: string,
+  storageProviderUrl?: string | null,
+): { podUrl: string; cachedAt: number } | null {
+  if (typeof window === 'undefined' || import.meta.env.MODE === 'test') return null
+  try {
+    const raw = window.localStorage.getItem(POD_URL_CACHE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Record<string, { podUrl?: unknown; cachedAt?: unknown }>
+    const cacheKey = `${webId}::${storageProviderUrl ?? ''}`
+    const entry = parsed?.[cacheKey]
+    if (!entry || typeof entry.podUrl !== 'string') return null
+    const podUrl = normalizePodUrl(entry.podUrl)
+    if (!podUrl) return null
+    const cachedAt = typeof entry.cachedAt === 'number' && Number.isFinite(entry.cachedAt) ? entry.cachedAt : 0
+    return { podUrl, cachedAt }
+  } catch {
+    return null
+  }
+}
+
+function writeCachedProfilePodUrl(webId: string, storageProviderUrl: string | null | undefined, podUrl: string): void {
+  if (typeof window === 'undefined' || import.meta.env.MODE === 'test') return
+  try {
+    const raw = window.localStorage.getItem(POD_URL_CACHE_STORAGE_KEY)
+    const parsed = raw ? (JSON.parse(raw) as Record<string, { podUrl: string; cachedAt: number }>) : {}
+    const next = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : {}
+    const cacheKey = `${webId}::${storageProviderUrl ?? ''}`
+    next[cacheKey] = { podUrl, cachedAt: Date.now() }
+    const keys = Object.keys(next)
+    if (keys.length > 10) {
+      for (const oldKey of keys.slice(0, keys.length - 10)) {
+        delete next[oldKey]
+      }
+    }
+    window.localStorage.setItem(POD_URL_CACHE_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
+}
+
 async function resolveRuntimePodContext(
   webId: string,
   resolution: LoginPodContextResolution,
@@ -502,10 +546,44 @@ async function resolveRuntimePodContext(
     return resolution
   }
 
+  const providerBaseUrl = normalizePodUrl(resolution.profileStorageProvider.storageProviderUrl ?? undefined)
+  const cachedEntry = readCachedProfilePodUrl(webId, resolution.profileStorageProvider.storageProviderUrl)
+  const cachedPodUrl = cachedEntry?.podUrl ?? null
+  if (
+    cachedEntry
+    && cachedPodUrl
+    && (
+      resolution.profileStorageProvider.enforceProviderBase === false
+      || (providerBaseUrl && isStorageUrlWithinProviderBase(cachedPodUrl, providerBaseUrl))
+    )
+  ) {
+    // Revalidate in the background only after the cache ages so rapid reloads do not
+    // contend with initial collection queries on the same Pod.
+    if (Date.now() - cachedEntry.cachedAt >= POD_URL_CACHE_REVALIDATE_MS) {
+      void fetchProfileStorageUrl(webId, fetcher, {
+        storageProviderUrl: resolution.profileStorageProvider.storageProviderUrl,
+      })
+        .then((fresh) => {
+          const normalizedFresh = normalizePodUrl(fresh ?? undefined)
+          if (normalizedFresh) {
+            writeCachedProfilePodUrl(webId, resolution.profileStorageProvider?.storageProviderUrl, normalizedFresh)
+          }
+        })
+        .catch(() => undefined)
+    }
+
+    return {
+      context: {
+        podUrl: cachedPodUrl,
+        ...(providerBaseUrl ? { storageProviderUrl: providerBaseUrl } : {}),
+        storageProviderLabel: resolution.profileStorageProvider.storageProviderLabel,
+      },
+    }
+  }
+
   const profileStorageUrl = await fetchProfileStorageUrl(webId, fetcher, {
     storageProviderUrl: resolution.profileStorageProvider.storageProviderUrl,
   })
-  const providerBaseUrl = normalizePodUrl(resolution.profileStorageProvider.storageProviderUrl ?? undefined)
   if (!profileStorageUrl) {
     return {
       context: null,
@@ -530,6 +608,8 @@ async function resolveRuntimePodContext(
       error: new Error('当前空间不可用。请换一个空间，或联系空间管理员。'),
     }
   }
+
+  writeCachedProfilePodUrl(webId, resolution.profileStorageProvider.storageProviderUrl, podUrl)
 
   return {
     context: {
