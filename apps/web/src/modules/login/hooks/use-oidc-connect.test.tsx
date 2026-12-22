@@ -7,7 +7,7 @@ import {
   getPendingLoginTransaction,
 } from '../login-utils'
 import * as loginUtils from '../login-utils'
-import { useOidcConnect } from './use-oidc-connect'
+import { resolveFirstPartyWebClientId, useOidcConnect } from './use-oidc-connect'
 
 const loginMock = vi.fn()
 const fetchMock = vi.fn()
@@ -944,5 +944,16 @@ describe('useOidcConnect', () => {
     fireEvent.click(screen.getByRole('button', { name: 'connect' }))
 
     await waitFor(() => expect(loginMock).toHaveBeenCalledTimes(1))
+  })
+
+  it('resolves stable Solid-OIDC Client ID Documents only for first-party LinX web callbacks', () => {
+    expect(resolveFirstPartyWebClientId('https://linx.undefineds.cn/auth/callback'))
+      .toBe('https://linx.undefineds.cn/clientid.jsonld')
+    expect(resolveFirstPartyWebClientId('https://linx.undefineds.co/auth/callback'))
+      .toBe('https://linx.undefineds.co/clientid.jsonld')
+    expect(resolveFirstPartyWebClientId('https://rc.linx.undefineds.cn/auth/callback')).toBeNull()
+    expect(resolveFirstPartyWebClientId('http://localhost:5173/auth/callback')).toBeNull()
+    expect(resolveFirstPartyWebClientId('http://127.0.0.1:43123/auth/callback')).toBeNull()
+    expect(resolveFirstPartyWebClientId('https://attacker.example/auth/callback')).toBeNull()
   })
 })
