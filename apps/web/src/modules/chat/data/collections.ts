@@ -729,9 +729,20 @@ async function loadDefaultSecretaryThread(
   if (!existing) return null
 
   const normalized = normalizeCollectionRow(existing, threadId, threadIri)
+  const podBaseUrl = getPodBaseUrl(db)
+  const withWorkspace = !normalized.workspace && podBaseUrl
+    ? { ...normalized, workspace: resolveWorkspaceContainerUri(podBaseUrl, threadId) }
+    : normalized
   threadChatIdCache.set(threadId, LINX_DEFAULT_SECRETARY.chatId)
   threadChatIdCache.set(LINX_DEFAULT_SECRETARY.threadKey, LINX_DEFAULT_SECRETARY.chatId)
-  writeCollectionRow(threadCollection, normalized, threadId)
+  writeCollectionRow(threadCollection, withWorkspace, threadId)
+  if (!normalized.workspace && withWorkspace.workspace) {
+    void chatOps.ensureThreadWorkspace({
+      threadId,
+      workspaceUri: withWorkspace.workspace,
+      title: normalized.title || LINX_DEFAULT_SECRETARY.threadTitle,
+    }).catch(() => undefined)
+  }
   return threadId
 }
 
@@ -1102,11 +1113,14 @@ function stageDefaultSecretaryThread(db: SolidDatabase, chatIri: string): Thread
   if (!threadIri) return null
 
   const now = new Date()
+  const podBaseUrl = getPodBaseUrl(db)
+  const workspace = podBaseUrl ? resolveWorkspaceContainerUri(podBaseUrl, threadId) : undefined
   const thread = {
     id: threadId,
     '@id': threadIri,
     parent: chatIri,
     title: LINX_DEFAULT_SECRETARY.threadTitle,
+    ...(workspace ? { workspace } : {}),
     createdAt: now,
     updatedAt: now,
   } as ThreadRow
@@ -1591,6 +1605,11 @@ export const messageCollection = createPodCollection<typeof messageResource, Mes
   getDb,
   columns: messageListColumns,
   orderBy: { column: 'createdAt', direction: 'asc' },
+  window: {
+    limit: 150,
+    orderBy: [{ column: 'createdAt', direction: 'desc' }],
+    maxResidentPages: 3,
+  },
   getKey: (item) => {
     if (!item.id) throw new Error('Message item is missing id.')
     return item.id

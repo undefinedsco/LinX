@@ -322,4 +322,116 @@ describe('LocalChatKitService pre-flight latency optimization', () => {
     expect(requestedUrls.filter((u) => u.endsWith('/settings/linx/withdrawn-cards.ttl'))).toHaveLength(1)
     expect(requestedUrls.filter((u) => u.endsWith('/agents/__secretary__/.meta'))).toHaveLength(1)
   })
+
+  it('executes mounted Pod disk tools during Cloud chat completions and falls back if tools are rejected', async () => {
+    const completionBodies: any[] = []
+    let completionCall = 0
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/settings/linx/withdrawn-cards.ttl')) {
+        return new Response('', { status: 404 })
+      }
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(
+          '<https://id.undefineds.cn/alice/agents/__secretary__/> <https://undefineds.co/ns#provider> <https://undefineds.co/ns#undefineds> ; <https://undefineds.co/ns#model> <https://undefineds.co/ns#linx-lite> .',
+          { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+        )
+      }
+      if (url === 'https://id.undefineds.cn/alice/') {
+        return new Response(
+          '@prefix ldp: <http://www.w3.org/ns/ldp#>.\n<> ldp:contains <readme.md>.',
+          { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+        )
+      }
+      if (url === 'https://id.undefineds.cn/alice/readme.md') {
+        return new Response('欢迎来到我的个人空间', {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown' },
+        })
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}'))
+        completionBodies.push(parsed)
+        completionCall += 1
+        if (completionCall === 1) {
+          const encoder = new TextEncoder()
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+                choices: [{
+                  delta: {
+                    tool_calls: [{
+                      index: 0,
+                      id: 'call_list_1',
+                      type: 'function',
+                      function: { name: 'pod_list_files', arguments: '{"path":"/"}' },
+                    }],
+                  },
+                }],
+              })}\n\n`))
+              controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+              controller.close()
+            },
+          })
+          return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        return createSseResponse('你的个人空间根目录里有 readme.md。')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const thread = {
+      id: 'thread-disk',
+      status: { type: 'active' as const },
+      created_at: 1,
+      updated_at: 1,
+      metadata: { chat_id: '__secretary__' },
+    }
+    const items: any[] = []
+    const store = {
+      loadThread: vi.fn(async () => thread),
+      saveThread: vi.fn(async () => undefined),
+      loadThreads: vi.fn(async () => ({ data: [thread], has_more: false })),
+      deleteThread: vi.fn(async () => undefined),
+      loadThreadItems: vi.fn(async () => ({ data: [...items], has_more: false })),
+      addThreadItem: vi.fn(async (_threadId: string, item: any) => { items.push(item) }),
+      saveItem: vi.fn(async () => undefined),
+      loadItem: vi.fn(async (_threadId: string, itemId: string) => items.find((item) => item.id === itemId)),
+      deleteThreadItem: vi.fn(async () => undefined),
+      generateThreadId: () => 'thread-gen',
+      generateItemId: (kind: string) => `${kind}-${items.length + 1}`,
+      saveAttachment: vi.fn(async () => undefined),
+      loadAttachment: vi.fn(async () => { throw new Error('unused') }),
+      deleteAttachment: vi.fn(async () => undefined),
+    }
+    const db = {
+      findById: vi.fn(async () => null),
+      findByIri: vi.fn(async () => null),
+      select: () => ({ from: () => ({ execute: async () => [] }) }),
+      getDialect: () => ({ getPodUrl: () => 'https://id.undefineds.cn/alice/' }),
+    }
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: authFetch as any,
+    })
+
+    const sse = await drainStreamingResult(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: 'thread-disk',
+        input: {
+          content: [{ type: 'input_text', text: '看看我的空间根目录有什么文件' }],
+          attachments: [],
+        },
+      },
+    })
+
+    expect(completionBodies).toHaveLength(2)
+    expect(completionBodies[0].tools.map((t: any) => t.function.name)).toContain('pod_list_files')
+    expect(completionBodies[0].messages[0].content).toContain('https://id.undefineds.cn/alice/')
+    expect(completionBodies[1].messages.some((m: any) => m.role === 'tool' && String(m.content).includes('/readme.md'))).toBe(true)
+    expect(sse).toContain('readme.md')
+  })
 })
