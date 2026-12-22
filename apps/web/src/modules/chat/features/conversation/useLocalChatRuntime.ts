@@ -3,7 +3,7 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { Attachment, ThreadItem } from '@/lib/vendor/xpod-chatkit'
 import { requestSessionRecovery } from '@/modules/login/login-utils'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
-import { projectChatSummary } from '../../collections'
+import { projectChatSummary, useThreadList } from '../../collections'
 import {
   createLocalChatKitFetch,
   unavailableResponse,
@@ -17,7 +17,7 @@ import {
   createSharedRoomConversation,
   SharedRoomAuthorizationRequiredError,
 } from './shared-room-conversation'
-import { MatrixInterfaceAuthorizeUnavailableError } from '@/lib/matrix/pod-interface-access'
+import { MatrixInterfaceAuthorizeUnavailableError, type MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 
 export type ReconnectStatus = 'idle' | 'syncing' | 'error'
 
@@ -35,6 +35,7 @@ interface UseLocalChatRuntimeOptions {
 function createUnavailableFetch(): LocalChatKitFetch {
   const unavailableFetch = (async () => unavailableResponse()) as unknown as LocalChatKitFetch
   unavailableFetch.refreshThreadItems = async () => undefined
+  unavailableFetch.seedKnownThreads = () => undefined
   unavailableFetch.interrupt = () => undefined
   unavailableFetch.ensureAiServiceAccess = async () => { throw new Error('当前空间连接尚未恢复') }
   unavailableFetch.loadAttachmentObjectUrl = async () => { throw new Error('当前空间连接尚未恢复') }
@@ -80,9 +81,20 @@ export function useLocalChatRuntime({
     (chat: { id: string }) => chat.id === selectedChatId,
   ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
+  const threadsQuery = useThreadList(selectedChatId, { enabled: Boolean(selectedChatId) && !isSharedRoom })
+  const knownThreadsRef = useRef(threadsQuery.data)
+  knownThreadsRef.current = threadsQuery.data
+  const rawSharedReference = sharedRoomReferenceForSelection(selectedChatRow)
   const sharedReference = useMemo(
-    () => sharedRoomReferenceForSelection(selectedChatRow),
-    [selectedChatRow],
+    () => (rawSharedReference ? { ...rawSharedReference } : null),
+    [
+      rawSharedReference?.roomId,
+      rawSharedReference?.roomContainer,
+      rawSharedReference?.chatIri,
+      rawSharedReference?.threadIri,
+      rawSharedReference?.storageBinding,
+      rawSharedReference?.name,
+    ],
   )
   // Session/credential objects can be recreated by their providers; hold them
   // in refs so the conversation (and its polling timer) is not rebuilt every
@@ -91,13 +103,30 @@ export function useLocalChatRuntime({
   sharedSessionRef.current = session
   const matrixAccessRef = useRef(matrixAccess)
   matrixAccessRef.current = matrixAccess
+  // Stable delegating facade so OIDC/DPoP session refreshes that recreate the
+  // matrixAccess object never rebuild `localFetch` and abort an active AI stream.
+  const stableMatrixAccess = useMemo<MatrixInterfaceAccess>(() => ({
+    get: () => matrixAccessRef.current?.get() ?? null,
+    authorize: () => {
+      const current = matrixAccessRef.current
+      if (!current) return Promise.reject(new Error('当前空间或账号尚未就绪，请稍后重试。'))
+      return current.authorize()
+    },
+    importAuthorization: (input) => {
+      const current = matrixAccessRef.current
+      if (!current) return Promise.reject(new Error('当前空间或账号尚未就绪，请稍后重试。'))
+      return current.importAuthorization(input)
+    },
+    accountOrigin: () => matrixAccessRef.current?.accountOrigin() ?? '',
+    release: () => matrixAccessRef.current?.release() ?? Promise.resolve(),
+  }), [])
+  const hasMatrixAccess = Boolean(matrixAccess)
   const sharedConversation = useMemo(() => {
-    const activeAccess = matrixAccessRef.current
-    if (!sharedReference || !activeAccess) return null
+    if (!sharedReference) return null
     return createSharedRoomConversation({
       session: sharedSessionRef.current,
       reference: sharedReference,
-      matrixAccess: activeAccess,
+      matrixAccess: stableMatrixAccess,
       onError: (error) => {
         if (error instanceof SharedRoomAuthorizationRequiredError) {
           setMatrixAuthorizationRequired(true)
@@ -111,7 +140,7 @@ export function useLocalChatRuntime({
         }
       },
     })
-  }, [sharedReference])
+  }, [sharedReference, stableMatrixAccess])
   useEffect(() => {
     if (!sharedConversation) return
     // Reading uses Bob's WebID login, so a missing Matrix credential never hides
@@ -188,6 +217,7 @@ export function useLocalChatRuntime({
             : {}),
         },
       },
+      knownThreads: knownThreadsRef.current as unknown as readonly Record<string, unknown>[],
       isAvailable: () => sendAvailableRef.current && !isSharedRoom,
       // The 附件 dialog lists the whole chat itself (ConversationDialogs); the
       // store only ever reports the last thread it happened to load.
@@ -197,7 +227,7 @@ export function useLocalChatRuntime({
         setIsGenerating(active)
       },
       onThreadItemsChange: setThreadItems,
-      ...(matrixAccess ? { matrixAccess } : {}),
+      ...(hasMatrixAccess ? { matrixAccess: stableMatrixAccess } : {}),
       onMatrixAuthorizationRequired: () => {
         setMatrixAuthorizationRequired(true)
         setMatrixAuthorizationError(null)
@@ -210,14 +240,29 @@ export function useLocalChatRuntime({
         setServiceAccessRequired(false)
         setServiceAccessError(null)
       },
-      onChatSummaryChange: ({ messageId, content, createdAt }) => projectChatSummary(selectedChatId, {
-        lastMessageId: messageId,
-        lastMessagePreview: content.slice(0, 100),
-        lastActiveAt: createdAt,
-        updatedAt: createdAt,
-      }),
+      onChatSummaryChange: ({ messageId, content, createdAt }) => {
+        // Optimistically updates chatCollection synchronously; do not block
+        // sending the message to the AI while waiting for the secondary Pod PATCH.
+        void projectChatSummary(selectedChatId, {
+          lastMessageId: messageId,
+          lastMessagePreview: content.slice(0, 100),
+          lastActiveAt: createdAt,
+          updatedAt: createdAt,
+        }).catch(() => undefined)
+      },
     })
-  }, [authFetch, db, hasSessionFetch, isSharedRoom, matrixAccess, selectedChatId, selectedThreadId, sessionWebId])
+  }, [authFetch, db, hasMatrixAccess, hasSessionFetch, isSharedRoom, selectedChatId, selectedThreadId, sessionWebId, stableMatrixAccess])
+
+  useEffect(() => {
+    if (threadsQuery.data.length > 0) {
+      localFetch.seedKnownThreads?.(selectedChatId, threadsQuery.data as unknown as readonly Record<string, unknown>[])
+    }
+  }, [localFetch, selectedChatId, threadsQuery.data])
+
+  useEffect(() => {
+    if (!db || !sessionWebId || !hasSessionFetch || isSharedRoom) return
+    void localFetch.conversation.warmup?.(selectedThreadId)
+  }, [db, hasSessionFetch, isSharedRoom, localFetch, selectedThreadId, sessionWebId])
 
   useEffect(() => {
     setThreadAttachments([])

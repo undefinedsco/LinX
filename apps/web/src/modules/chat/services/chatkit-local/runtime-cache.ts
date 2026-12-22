@@ -1,7 +1,12 @@
 import type { ThreadItem, ThreadMetadata } from '@/lib/vendor/xpod-chatkit'
 
+export interface TimedCacheEntry<T> {
+  value: T
+  expiresAt: number
+}
+
 /**
- * Ephemeral ChatKit state shared by store instances in the current page.
+ * Ephemeral ChatKit state shared by store and service instances in the current page.
  *
  * The Solid Pod remains the only durable source of truth. This cache is keyed
  * by the active database connection and WebID so switching threads does not
@@ -23,6 +28,11 @@ export interface LocalChatKitRuntimeCache {
   messageRowIdByItemId: Map<string, string>
   threadItemsLoadedAt: Map<string, number>
   aiServiceAccessBlocked: boolean
+  /** Short-TTL pre-flight caches to avoid re-querying Pod/gateway on every turn. */
+  agentConfigByChatId: Map<string, TimedCacheEntry<unknown>>
+  gatewayModels: TimedCacheEntry<unknown[]> | null
+  withdrawnCardsContext: TimedCacheEntry<string | null> | null
+  projectContextByWorkspace: Map<string, TimedCacheEntry<string>>
 }
 
 const cacheByDatabase = new WeakMap<object, Map<string, LocalChatKitRuntimeCache>>()
@@ -43,6 +53,10 @@ function createRuntimeCache(): LocalChatKitRuntimeCache {
     messageRowIdByItemId: new Map(),
     threadItemsLoadedAt: new Map(),
     aiServiceAccessBlocked: false,
+    agentConfigByChatId: new Map(),
+    gatewayModels: null,
+    withdrawnCardsContext: null,
+    projectContextByWorkspace: new Map(),
   }
 }
 
