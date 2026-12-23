@@ -40,7 +40,12 @@ describe('Task management tools', () => {
             deviceId: 'mac-mini',
             piWorkspace: '/Users/gbb/develop/LinX',
             acceptsManagedSchedules: true,
-            executors: [{ runner: 'acp:agy', available: true }],
+            executors: [
+              { runner: 'acp:claude', label: 'Claude Code', installed: true, availability: 'unverified' },
+              { runner: 'acp:codex', label: 'Codex', installed: true, availability: 'unverified' },
+              { runner: 'acp:dsh', label: 'DeepSeek Harness', installed: true, availability: 'unverified' },
+              { runner: 'acp:agy', label: 'AGY', installed: true, availability: 'unverified' },
+            ],
           },
         })
       }
@@ -84,7 +89,10 @@ describe('Task management tools', () => {
 
     const devices = await executeTaskManagementTool('list_devices', {}, ctx)
     expect(devices).toContain('Mac mini')
-    expect(devices).toContain('acp:agy')
+    expect(devices).toContain('Claude Code (acp:claude)')
+    expect(devices).toContain('Codex (acp:codex)')
+    expect(devices).toContain('DeepSeek Harness (acp:dsh)')
+    expect(devices).toContain('AGY (acp:agy)')
 
     const dispatched = await executeTaskManagementTool('dispatch_task', { title: '自举任务', instruction: '加新功能' }, ctx)
     expect(dispatched).toContain('task_id: t1')

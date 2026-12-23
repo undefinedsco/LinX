@@ -28,6 +28,7 @@ import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useChatStore } from '@/modules/chat/store'
 import { LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
 import {
+  DEFAULT_RUNNER_LABELS,
   resolveXpodApiOrigin,
   XpodTasksClient,
   type DiscoveredExecutionNode,
@@ -44,15 +45,9 @@ interface TaskDetailState {
   error?: string
 }
 
-const RUNNER_LABELS: Record<string, string> = {
-  'acp:agy': 'AGY',
-  'acp:claude': 'Claude Code',
-  'acp:codex': 'Codex',
-  'pi:pi': 'Pi 内置执行器',
-}
-
-function formatRunnerLabel(runner: string): string {
-  return RUNNER_LABELS[runner.toLowerCase()] ?? runner
+function formatRunnerLabel(runner: string, runnerLabels?: Record<string, string>): string {
+  const key = runner.toLowerCase()
+  return runnerLabels?.[key] ?? DEFAULT_RUNNER_LABELS[key] ?? runner
 }
 
 function formatTaskStatus(status: string, waiting?: boolean): { label: string; className: string } {
@@ -266,7 +261,7 @@ export function TasksWorkspacePage() {
         role: selectedRole,
       })
       setInstruction('')
-      setNotice(`已派发到 ${result.deviceId}（${formatRunnerLabel(result.runner)}），Run ${result.run.id.slice(0, 8)} 正在执行。`)
+      setNotice(`已派发到 ${result.deviceId}（${formatRunnerLabel(result.runner, activeNode?.runnerLabels)}），Run ${result.run.id.slice(0, 8)} 正在执行。`)
       await refreshAll(true)
       setExpandedTaskId(result.task.id)
       void loadTaskDetails(result.task)
@@ -464,7 +459,7 @@ export function TasksWorkspacePage() {
                             className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground"
                           >
                             <Cpu className="h-3 w-3" aria-hidden="true" />
-                            {formatRunnerLabel(runner)}
+                            {formatRunnerLabel(runner, node.runnerLabels)}
                           </span>
                         ))}
                       </div>
@@ -565,7 +560,7 @@ export function TasksWorkspacePage() {
                     {!activeNode || activeNode.runners.length === 0 ? (
                       <option value="">无可用执行器</option>
                     ) : activeNode.runners.map((runner) => (
-                      <option key={runner} value={runner}>{formatRunnerLabel(runner)}</option>
+                      <option key={runner} value={runner}>{formatRunnerLabel(runner, activeNode.runnerLabels)}</option>
                     ))}
                   </select>
                 </div>

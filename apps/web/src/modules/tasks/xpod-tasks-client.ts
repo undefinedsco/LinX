@@ -33,11 +33,16 @@ export interface XpodDevicePairingsResponse {
 
 export interface XpodTaskExecutorEntry {
   runner?: string
+  label?: string
+  version?: string
   protocol?: string
   type?: string
+  installed?: boolean
+  probed?: boolean
+  availability?: 'unavailable' | 'update-required' | 'unverified' | 'available' | string
   available?: boolean
   enabled?: boolean
-  reason?: string
+  reason?: string | { code?: string }
   reasonCode?: string
   workspace?: string
 }
@@ -47,6 +52,7 @@ export interface XpodDeviceTaskExecutors {
   piWorkspace?: string
   acceptsManagedSchedules?: boolean
   executors?: XpodTaskExecutorEntry[]
+  workspaces?: Array<{ workspace: string; runner: string }>
   reason?: string
   reasonCode?: string
 }
@@ -62,6 +68,8 @@ export interface DiscoveredExecutionNode {
   workspace?: string
   acceptsManagedSchedules: boolean
   runners: string[]
+  runnerLabels?: Record<string, string>
+  executorWorkspaces?: Array<{ workspace: string; runner: string }>
   error?: string
 }
 
@@ -194,28 +202,74 @@ export function resolveXpodApiOrigin(podUrl?: string | null, webId?: string | nu
   }
 }
 
+export const DEFAULT_RUNNER_LABELS: Readonly<Record<string, string>> = {
+  'acp:agy': 'AGY',
+  'acp:claude': 'Claude Code',
+  'acp:codex': 'Codex',
+  'acp:codebuddy': 'CodeBuddy',
+  'acp:dsh': 'DeepSeek Harness',
+  'pi:pi': 'Pi 内置执行器',
+}
+
+function isExecutorEntrySelectable(entry: XpodTaskExecutorEntry): boolean {
+  if (entry.available === false || entry.enabled === false || entry.installed === false) {
+    return false
+  }
+  const availability = entry.availability?.trim().toLowerCase()
+  if (availability === 'unavailable' || availability === 'update-required') {
+    return false
+  }
+  return true
+}
+
+function resolveExecutorRunnerId(entry: XpodTaskExecutorEntry): string | null {
+  const explicit = entry.runner?.trim()
+  if (explicit) return explicit
+  if (entry.protocol?.trim() && entry.type?.trim()) {
+    return `${entry.protocol.trim()}:${entry.type.trim()}`
+  }
+  return null
+}
+
+export function extractRunnerLabels(execution?: XpodDeviceTaskExecutors | null): Record<string, string> {
+  const labels: Record<string, string> = { ...DEFAULT_RUNNER_LABELS }
+  const entries = Array.isArray(execution?.executors) ? execution.executors : []
+  for (const entry of entries) {
+    const runner = resolveExecutorRunnerId(entry)
+    const label = entry.label?.trim()
+    if (runner && label) {
+      labels[runner.toLowerCase()] = label
+    }
+  }
+  return labels
+}
+
 export function extractAvailableRunners(execution?: XpodDeviceTaskExecutors | null): string[] {
   if (!execution) return []
   const runners = new Set<string>()
+  const unavailable = new Set<string>()
+  const entries = Array.isArray(execution.executors) ? execution.executors : []
+  for (const entry of entries) {
+    const runner = resolveExecutorRunnerId(entry)
+    if (!runner) continue
+    if (!isExecutorEntrySelectable(entry)) {
+      unavailable.add(runner.toLowerCase())
+      continue
+    }
+    runners.add(runner)
+  }
+  const workspaces = Array.isArray(execution.workspaces) ? execution.workspaces : []
+  for (const item of workspaces) {
+    const runner = item.runner?.trim()
+    if (runner && !unavailable.has(runner.toLowerCase())) {
+      runners.add(runner)
+    }
+  }
   if (typeof execution.piWorkspace === 'string' && execution.piWorkspace.trim().length > 0) {
     runners.add('pi:pi')
   }
-  const entries = Array.isArray(execution.executors) ? execution.executors : []
-  for (const entry of entries) {
-    if (entry.available === false || entry.enabled === false) continue
-    const explicit = entry.runner?.trim()
-    if (explicit) {
-      runners.add(explicit)
-      continue
-    }
-    if (entry.protocol && entry.type) {
-      runners.add(`${entry.protocol.trim()}:${entry.type.trim()}`)
-    }
-  }
   return [...runners]
 }
-
-const PREFERRED_RUNNER_ORDER = ['acp:agy', 'acp:claude', 'acp:codex', 'pi:pi']
 
 export function pickPreferredRunner(runners: readonly string[], requested?: string): string | null {
   const trimmed = requested?.trim()
@@ -226,11 +280,7 @@ export function pickPreferredRunner(runners: readonly string[], requested?: stri
     if (bySuffix) return bySuffix
     return trimmed
   }
-  for (const preferred of PREFERRED_RUNNER_ORDER) {
-    const match = runners.find((item) => item.toLowerCase() === preferred)
-    if (match) return match
-  }
-  return runners[0] ?? null
+  return runners.find((item) => item.toLowerCase() !== 'pi:pi') ?? runners[0] ?? null
 }
 
 function summarizeErrorBody(status: number, rawBody: string): string {
@@ -393,6 +443,8 @@ export class XpodTasksClient {
         )
         const execution = payload.execution
         const runners = extractAvailableRunners(execution)
+        const runnerLabels = extractRunnerLabels(execution)
+        const executorWorkspaces = Array.isArray(execution?.workspaces) ? execution.workspaces : undefined
         return {
           deviceId: execution?.deviceId || pairing.deviceId,
           label: pairing.label?.trim() || pairing.deviceId,
@@ -400,9 +452,11 @@ export class XpodTasksClient {
           isCloud: false,
           confirmed: true,
           online: true,
-          workspace: execution?.piWorkspace,
+          workspace: execution?.piWorkspace || executorWorkspaces?.[0]?.workspace,
           acceptsManagedSchedules: Boolean(execution?.acceptsManagedSchedules || runners.length > 0),
           runners,
+          runnerLabels,
+          ...(executorWorkspaces ? { executorWorkspaces } : {}),
         }
       } catch (error) {
         return {
@@ -427,6 +481,8 @@ export class XpodTasksClient {
       const primaryExec = await this.getExecutionCatalog(this.apiOrigin, 4_000)
       if (primaryExec?.deviceId) {
         const runners = extractAvailableRunners(primaryExec)
+        const runnerLabels = extractRunnerLabels(primaryExec)
+        const executorWorkspaces = Array.isArray(primaryExec.workspaces) ? primaryExec.workspaces : undefined
         nodes.push({
           deviceId: primaryExec.deviceId,
           label: primaryExec.deviceId === 'cloud' ? 'Xpod 云端' : `当前节点 (${primaryExec.deviceId})`,
@@ -434,9 +490,11 @@ export class XpodTasksClient {
           isCloud: true,
           confirmed: true,
           online: true,
-          workspace: primaryExec.piWorkspace,
+          workspace: primaryExec.piWorkspace || executorWorkspaces?.[0]?.workspace,
           acceptsManagedSchedules: Boolean(primaryExec.acceptsManagedSchedules || runners.length > 0),
           runners,
+          runnerLabels,
+          ...(executorWorkspaces ? { executorWorkspaces } : {}),
         })
       }
     }
@@ -584,10 +642,13 @@ export class XpodTasksClient {
 
     const runner = pickPreferredRunner(targetNode.runners, input.runner)
     if (!runner) {
-      throw new Error(`设备 ${targetNode.label} 未检测到可用的执行器（pi / agy / claude / codex）。`)
+      throw new Error(`设备 ${targetNode.label} 未检测到可用的执行器。`)
     }
 
-    const workspace = input.workspace?.trim() || targetNode.workspace || this.podUrl || '/'
+    const runnerWorkspace = targetNode.executorWorkspaces?.find(
+      (item) => item.runner.toLowerCase() === runner.toLowerCase(),
+    )?.workspace
+    const workspace = input.workspace?.trim() || runnerWorkspace || targetNode.workspace || this.podUrl || '/'
     const role: 'superagent' | 'worker' = input.role === 'worker' ? 'worker' : 'superagent'
     const title = input.title?.trim() || instruction.slice(0, 60)
 
