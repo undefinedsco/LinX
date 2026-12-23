@@ -10,6 +10,7 @@
  * run of our own is in flight.
  */
 import { useEffect, useRef } from 'react'
+import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import type { LinxConversationAgent } from './ag-ui/agent'
 
 interface LiveRow { id?: string | null }
@@ -49,4 +50,30 @@ export function useLiveChatSync({ agent, rows, ready, refresh }: {
     })()
     return () => { cancelled = true }
   }, [agent, ready, rows])
+}
+
+/** A room or secretary subscription can deliver a reply while the surface
+ * is streaming. Keep the subscription through initial history hydration. */
+export function useConversationUpdates(
+  conversation: Pick<LocalConversationApi, 'subscribe'>,
+  agent: Pick<LinxConversationAgent, 'whenIdle'>,
+  refresh: () => Promise<void>,
+  refreshOnAttach: boolean,
+) {
+  const onAttach = useRef(refreshOnAttach)
+  onAttach.current = refreshOnAttach
+  useEffect(() => {
+    if (!conversation.subscribe) return
+    let active = true
+    const importWhenIdle = async () => {
+      await agent.whenIdle()
+      if (active) await refresh().catch(() => undefined)
+    }
+    if (onAttach.current) void importWhenIdle()
+    const unsubscribe = conversation.subscribe(() => { void importWhenIdle() })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [agent, conversation, refresh])
 }

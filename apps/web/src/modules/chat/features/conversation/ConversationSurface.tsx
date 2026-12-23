@@ -12,8 +12,7 @@ import { useToast } from '@/components/ui/use-toast'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
-import { useLiveChatSync } from './useLiveChatSync'
-import { useConversationUpdates } from './useConversationUpdates'
+import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 import { usePodWorkerResults } from './usePodWorkerResults'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
@@ -105,8 +104,6 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const toRepository = loadedToRepository
 
   const [firstLoadDone, setFirstLoadDone] = useState(() => Boolean(initialCached))
-  const firstLoadDoneRef = useRef(firstLoadDone)
-  firstLoadDoneRef.current = firstLoadDone
   // assistant-ui loads the history once; later Pod updates merge in place without remounting.
   const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
   const refreshFromPod = useCallback(async () => {
@@ -152,7 +149,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     append: async () => undefined,
   }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
 
-  useConversationUpdates({ agent, conversation: runtime.conversation, isSharedRoom, loadedRef: firstLoadDoneRef, refresh: refreshFromPod })
+  useConversationUpdates(runtime.conversation, agent, refreshFromPod, isSharedRoom && firstLoadDone)
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
     sessionFetch,
