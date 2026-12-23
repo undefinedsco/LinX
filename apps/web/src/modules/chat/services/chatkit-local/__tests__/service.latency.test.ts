@@ -457,6 +457,9 @@ it('keeps the order of secretary relay messages sent in the same second', async 
       })
     }
     expect(addThreadItem.mock.calls.map(([, item]) => item.created_at)).toEqual([1700000000.1, 1700000000.2])
+    clock.mockReturnValue(1700000000350)
+    const reply = (service as any).createAssistantItem(thread, {}, addThreadItem.mock.calls[1][1])
+    expect(reply.created_at).toBe(1700000000.35)
     expect(store.saveThread).toHaveBeenCalledTimes(1)
   } finally {
     clock.mockRestore()

@@ -1850,7 +1850,7 @@ export class LocalChatKitService {
         parent_item_id: parentItem.id,
         branch_id: readBranchId(parentItem) ?? `branch:${parentItem.id}`,
       } : {}),
-      created_at: nowTimestamp(),
+      created_at: readChatIdFromThread(thread) === '__secretary__' ? Date.now() / 1000 : nowTimestamp(),
     } as ThreadItem
   }
 
@@ -3245,7 +3245,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和可用执行器（acp:agy / acp:claude / acp:codex / pi:pi）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户需要管理设备、派发或查询后台任务、推进代码迭代时，直接使用这些管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户需要管理设备、派发或查询后台任务、推进代码迭代时，直接使用这些管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())

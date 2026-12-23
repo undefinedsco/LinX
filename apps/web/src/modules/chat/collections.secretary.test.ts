@@ -113,6 +113,7 @@ vi.mock('@/providers/solid-database-provider', () => ({
 import {
   chatCollection,
   chatOps,
+  projectChatSummary,
   configureChatContactsPort,
   initializeChatCollections,
   isLinxDefaultSecretaryBootstrapSettling,
@@ -424,6 +425,23 @@ describe('AI Secretary bootstrap', () => {
     })
   })
 
+  it('defers a phone summary until the optimistic Secretary has been persisted', async () => {
+    const { db, insertedRows } = createSecretaryDb()
+    initializeChatCollections(db as any)
+    const welcome = chatOps.ensureLinxWelcome()
+    const id = LINX_DEFAULT_SECRETARY.chatId
+    expect(chatCollection.get(id)).toBeDefined()
+    const now = new Date()
+    const summary = projectChatSummary(id, {
+      lastMessageId: 'second', lastMessagePreview: '第二句', lastActiveAt: now, updatedAt: now,
+    })
+    const earlyWrites = vi.mocked(chatCollection.update).mock.calls.length
+    await Promise.all([welcome, summary])
+    expect(earlyWrites).toBe(0)
+    expect(insertedRows.some(({ resource }) => resource === chatResource)).toBe(true)
+    expect(chatCollection.get(id)?.lastMessagePreview).toBe('第二句')
+  })
+
   it('persists Secretary rows when an optimistic row is already staged locally', async () => {
     const { db, findByIdMock, insertedRows, rows } = createSecretaryDb()
     initializeChatCollections(db as any)
@@ -494,6 +512,20 @@ describe('AI Secretary bootstrap', () => {
       created: false,
     })
     expect(db.select).not.toHaveBeenCalled()
+    expect(insertedRows).toEqual([])
+  })
+
+  it('keeps previews writable after verifying an existing Secretary without a new insert', async () => {
+    const { db, insertedRows } = createSecretaryDb({ existingResources: true })
+    await initializeChatCollections(db as any)
+    await chatOps.ensureLinxWelcome()
+    const id = LINX_DEFAULT_SECRETARY.chatId
+    const now = new Date()
+    await projectChatSummary(id, {
+      lastMessageId: 'existing', lastMessagePreview: '已有会话', lastActiveAt: now, updatedAt: now,
+    })
+    expect(chatCollection.get(id)?.lastMessagePreview).toBe('已有会话')
+    expect(chatCollection.update).toHaveBeenCalledTimes(1)
     expect(insertedRows).toEqual([])
   })
 
@@ -595,6 +627,11 @@ describe('AI Secretary bootstrap', () => {
       chatId: LINX_DEFAULT_SECRETARY.chatId,
       created: false,
     })
+    const now = new Date()
+    await projectChatSummary(LINX_DEFAULT_SECRETARY.chatId, {
+      lastMessageId: 'followup', lastMessagePreview: '第二句', lastActiveAt: now, updatedAt: now,
+    })
+    expect(chatCollection.update).not.toHaveBeenCalled()
     expect(insertedRows).toEqual([])
   })
 
@@ -628,8 +665,14 @@ describe('AI Secretary bootstrap', () => {
       }),
     ])
 
+    const now = new Date()
+    const pendingSummary = expect(projectChatSummary(LINX_DEFAULT_SECRETARY.chatId, {
+      lastMessageId: 'pending', lastMessagePreview: 'pending', lastActiveAt: now, updatedAt: now,
+    })).rejects.toMatchObject({ kind: 'timeout' })
     await vi.advanceTimersByTimeAsync(SECRETARY_BOOTSTRAP_TIMEOUT_MS)
 
+    await pendingSummary
+    expect(chatCollection.update).not.toHaveBeenCalled()
     await timeoutResult
     expect(isLinxDefaultSecretaryBootstrapSettling()).toBe(false)
     await expect(chatCollection.fetch()).resolves.toEqual([
