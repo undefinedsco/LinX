@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ExportedMessageRepository, ThreadPrimitive } from '@assistant-ui/react'
-import { fromAgUiMessages, useAgUiRuntime } from '@assistant-ui/react-ag-ui'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../../services/chatkit-local/fetch-handler'
 import { LinxConversationAgent } from '../../ag-ui/agent'
+import { fromAgUiMessages, useLinxConversationRuntime } from '../../ag-ui/runtime'
 import { AssistantMessage, UserMessage } from '../Messages'
 import { createFeedbackAdapter, withSavedFeedback } from './feedback'
 import { stopReadAloud } from './read-aloud'
@@ -52,8 +52,8 @@ function backend(requests: StreamingReq[], feedback: ReturnType<typeof vi.fn>, s
 }
 
 function Harness({ agent }: { agent: LinxConversationAgent }) {
-  const runtime = useAgUiRuntime({
-    agent: agent as never,
+  const runtime = useLinxConversationRuntime({
+    agent,
     onError: () => undefined,
     adapters: {
       feedback: createFeedbackAdapter(agent),

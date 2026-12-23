@@ -4,8 +4,6 @@
  * travel through here as actions: they write their Pod resource and the
  * runtime follows the resource.
  */
-import { AbstractAgent, type BaseEvent, type RunAgentInput } from '@ag-ui/client'
-import { Observable } from 'rxjs'
 import type { AgUiEvent } from '@linx/agent-runtime/ag-ui'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../services/chatkit-local/fetch-handler'
@@ -13,6 +11,18 @@ import { takeComposerCitation } from '../../../domain/message-citation'
 import { ThreadEventTranslator } from './thread-events'
 import { itemsToAgUiMessages, type AgUiHistoryMessage } from './history'
 import { alternateParents, branchParentOf, canonicalBranchRef } from './branches'
+
+export interface ConversationRunMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system' | 'tool' | 'activity'
+  content?: unknown
+}
+
+export interface ConversationRunInput {
+  threadId: string
+  runId?: string
+  messages: readonly ConversationRunMessage[]
+}
 
 export interface LinxConversationAgentOptions {
   /** ChatKit-store thread id of the topic. */
@@ -81,7 +91,9 @@ export function userFiles(content: UserContent): Array<{ name: string; mimeType:
 
 const ROOT = 'root'
 
-export class LinxConversationAgent extends AbstractAgent {
+export class LinxConversationAgent {
+  /** Topic resource URI: the AG-UI threadId. */
+  threadId: string
   /** Where new messages go. Mutable: the runtime can move it to a successor thread. */
   private localThreadId: string
   private readonly chatId: string | undefined
@@ -107,7 +119,7 @@ export class LinxConversationAgent extends AbstractAgent {
   private stopListeners = new Set<(state: 'idle' | 'stopping') => void>()
 
   constructor(options: LinxConversationAgentOptions) {
-    super({ threadId: options.threadUri })
+    this.threadId = options.threadUri
     this.localThreadId = options.localThreadId
     this.chatId = options.chatId
     this.backend = options.backend
@@ -217,12 +229,11 @@ export class LinxConversationAgent extends AbstractAgent {
     return () => this.stopListeners.delete(listener)
   }
 
-  override abortRun(): void {
+  abortRun(): void {
     if (this.controller && !this.controller.signal.aborted) {
       for (const listener of this.stopListeners) listener('stopping')
       this.controller.abort(new DOMException('Generation stopped by user', 'AbortError'))
     }
-    super.abortRun()
   }
 
   /** 👍 / 👎 on a saved answer; persisted with the message in the Pod. */
@@ -252,7 +263,7 @@ export class LinxConversationAgent extends AbstractAgent {
   }
 
   /** The message just before the new one, as the history stored it. */
-  private predecessorOf(messages: RunAgentInput['messages']): string {
+  private predecessorOf(messages: ConversationRunInput['messages']): string {
     for (let index = messages.length - 2; index >= 0; index -= 1) {
       const message = messages[index]
       if (message.role === 'activity' || message.role === 'tool' || message.role === 'system') continue
@@ -261,7 +272,7 @@ export class LinxConversationAgent extends AbstractAgent {
     return ROOT
   }
 
-  private async buildRequest(input: RunAgentInput, signal: AbortSignal): Promise<StreamingReq | null> {
+  private async buildRequest(input: ConversationRunInput, signal: AbortSignal): Promise<StreamingReq | null> {
     const last = input.messages[input.messages.length - 1]
     if (!last) return null
     if (last.role === 'user') {
@@ -315,74 +326,65 @@ export class LinxConversationAgent extends AbstractAgent {
     return null
   }
 
-  override run(input: RunAgentInput): Observable<BaseEvent> {
-    return new Observable<BaseEvent>((subscriber) => {
-      const controller = new AbortController()
-      this.controller = controller
-      this.runsStartedCount += 1
-      const runId = `${this.threadId}-run-${crypto.randomUUID()}`
-      const translator = new ThreadEventTranslator({
-        threadUri: this.threadId,
-        runId,
-        resolveItemUri: (itemId) => this.backend.resolveItemUri(itemId),
-      })
-      const emit = (events: AgUiEvent[]) => {
-        for (const event of events) subscriber.next(event as unknown as BaseEvent)
-      }
-      const lastUser = [...input.messages].reverse().find((message) => message.role === 'user')
-
-      void (async () => {
-        emit(translator.start())
-        try {
-          const request = await this.buildRequest(input, controller.signal)
-          if (!request) {
-            emit(translator.end())
-            return
-          }
-          for await (const event of this.backend.run(request, controller.signal) as AsyncIterable<ThreadStreamEvent>) {
-            if (event.type === 'thread.item.added') {
-              // The service already shows what it just created (an edit, a new answer).
-              const added = (event as { item: ThreadItem }).item
-              const addedUri = this.backend.resolveItemUri(added.id)
-              this.itemIdByMessageId.set(addedUri, added.id)
-              if (added.thread_id) this.threadIdByMessageId.set(addedUri, added.thread_id)
-              const addedParent = branchParentOf(added)
-              if (addedParent) {
-                this.branchParentByMessageId.set(addedUri, addedParent)
-                this.shownVersionByParent.set(canonicalBranchRef(addedParent), added.id)
-              }
-            }
-            if (event.type === 'thread.item.added' && lastUser) {
-              const item = (event as { item: ThreadItem }).item
-              if (item.type === 'user_message') {
-                this.itemIdByMessageId.set(lastUser.id, item.id)
-                const parent = branchParentOf(item)
-                if (parent) this.branchParentByMessageId.set(lastUser.id, parent)
-                if (item.thread_id) this.threadIdByMessageId.set(lastUser.id, item.thread_id)
-                this.userFollowerOf.set(this.predecessorOf(input.messages), lastUser.id)
-              }
-            }
-            emit(translator.push(event))
-          }
-          emit(controller.signal.aborted ? translator.stop() : translator.end())
-        } catch (error) {
-          if (controller.signal.aborted) emit(translator.stop())
-          else emit(translator.fail(error instanceof Error ? error.message : '这次没有完成'))
-        } finally {
-          if (this.controller === controller) this.controller = null
-          for (const listener of this.stopListeners) listener('idle')
-          if (!this.controller) {
-            const waiters = [...this.idleWaiters]
-            this.idleWaiters.clear()
-            for (const resolve of waiters) resolve()
-          }
-          subscriber.complete()
-        }
-      })()
-
-      return () => {
-        if (!controller.signal.aborted) controller.abort()
-      }
+  async *stream(input: ConversationRunInput): AsyncGenerator<AgUiEvent, void, void> {
+    const controller = new AbortController()
+    this.controller = controller
+    this.runsStartedCount += 1
+    const runId = input.runId ?? `${this.threadId}-run-${crypto.randomUUID()}`
+    const translator = new ThreadEventTranslator({
+      threadUri: this.threadId,
+      runId,
+      resolveItemUri: (itemId) => this.backend.resolveItemUri(itemId),
     })
+    const lastUser = [...input.messages].reverse().find((message) => message.role === 'user')
+
+    try {
+      for (const event of translator.start()) yield event
+      const request = await this.buildRequest(input, controller.signal)
+      if (!request) {
+        for (const event of translator.end()) yield event
+        return
+      }
+      for await (const event of this.backend.run(request, controller.signal) as AsyncIterable<ThreadStreamEvent>) {
+        if (event.type === 'thread.item.added') {
+          // The service already shows what it just created (an edit, a new answer).
+          const added = (event as { item: ThreadItem }).item
+          const addedUri = this.backend.resolveItemUri(added.id)
+          this.itemIdByMessageId.set(addedUri, added.id)
+          if (added.thread_id) this.threadIdByMessageId.set(addedUri, added.thread_id)
+          const addedParent = branchParentOf(added)
+          if (addedParent) {
+            this.branchParentByMessageId.set(addedUri, addedParent)
+            this.shownVersionByParent.set(canonicalBranchRef(addedParent), added.id)
+          }
+        }
+        if (event.type === 'thread.item.added' && lastUser) {
+          const item = (event as { item: ThreadItem }).item
+          if (item.type === 'user_message') {
+            this.itemIdByMessageId.set(lastUser.id, item.id)
+            const parent = branchParentOf(item)
+            if (parent) this.branchParentByMessageId.set(lastUser.id, parent)
+            if (item.thread_id) this.threadIdByMessageId.set(lastUser.id, item.thread_id)
+            this.userFollowerOf.set(this.predecessorOf(input.messages), lastUser.id)
+          }
+        }
+        for (const translated of translator.push(event)) yield translated
+      }
+      const tail = controller.signal.aborted ? translator.stop() : translator.end()
+      for (const event of tail) yield event
+    } catch (error) {
+      const tail = controller.signal.aborted
+        ? translator.stop()
+        : translator.fail(error instanceof Error ? error.message : '这次没有完成')
+      for (const event of tail) yield event
+    } finally {
+      if (this.controller === controller) this.controller = null
+      for (const listener of this.stopListeners) listener('idle')
+      if (!this.controller) {
+        const waiters = [...this.idleWaiters]
+        this.idleWaiters.clear()
+        for (const resolve of waiters) resolve()
+      }
+    }
   }
 }
