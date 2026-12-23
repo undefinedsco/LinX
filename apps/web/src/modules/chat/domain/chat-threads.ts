@@ -94,6 +94,7 @@ export function threadRolloverReason(thread: ThreadActivity, load: ThreadLoad, n
 
 export interface HandoffMessage {
   role?: string | null
+  status?: string | null
   text?: string | null
   createdAt?: unknown
 }
@@ -106,7 +107,14 @@ export interface HandoffMessage {
  */
 export function buildHandoffSummary(messages: readonly HandoffMessage[]): string {
   return [...messages]
-    .filter((message) => (message.text ?? '').trim().length > 0)
+    .filter((message) => {
+      if (message.role === 'system') return false
+      if (message.status === 'failed' || message.status === 'in_progress') return false
+      const trimmed = (message.text ?? '').trim()
+      if (trimmed.length === 0) return false
+      if (message.status === 'incomplete' && trimmed === '已停止生成。') return false
+      return true
+    })
     .sort((left, right) => timeOf(left.createdAt) - timeOf(right.createdAt))
     .slice(-THREAD_HANDOFF_MESSAGES)
     .map((message) => {

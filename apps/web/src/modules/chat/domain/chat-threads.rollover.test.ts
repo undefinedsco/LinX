@@ -50,4 +50,16 @@ describe('thread rollover policy', () => {
     expect(lines.every((line) => line.length <= THREAD_HANDOFF_MESSAGE_CHARS + 4)).toBe(true)
     expect(buildHandoffSummary([{ role: 'user', text: '  ' }])).toBe('')
   })
+
+  it('skips system, failed, and in_progress rows in handoff summaries', () => {
+    const summary = buildHandoffSummary([
+      { role: 'user', text: '真实提问', createdAt: 1 },
+      { role: 'system', text: '系统通知', createdAt: 2 },
+      { role: 'assistant', status: 'failed', text: '网络失败', createdAt: 3 },
+      { role: 'assistant', status: 'in_progress', text: '生成中', createdAt: 4 },
+      { role: 'assistant', status: 'incomplete', text: '已停止生成。', createdAt: 5 },
+      { role: 'assistant', status: 'completed', text: '真实回答', createdAt: 6 },
+    ])
+    expect(summary).toBe('用户：真实提问\n助手：真实回答')
+  })
 })

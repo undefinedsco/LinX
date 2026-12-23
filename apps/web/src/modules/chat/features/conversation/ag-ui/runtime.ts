@@ -37,7 +37,7 @@ export interface UseLinxConversationRuntimeOptions {
     dictation?: DictationAdapter
     feedback?: FeedbackAdapter
   }
-  onError?: (error: Error) => void
+  onError?: (error: Error, meta?: { inlineRendered?: boolean }) => void
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -172,6 +172,17 @@ export function fromAgUiMessages(messages: readonly AgUiHistoryMessage[]): Threa
         role: 'assistant',
         content: parts.length > 0 ? parts : '',
       })
+      continue
+    }
+
+    if (raw.role === 'system') {
+      if (raw.content.trim()) {
+        converted.push({
+          id: raw.id,
+          role: 'system',
+          content: raw.content,
+        })
+      }
       continue
     }
 
@@ -531,7 +542,7 @@ interface RuntimeSnapshot {
 class ConversationStore {
   private agent: UseLinxConversationRuntimeOptions['agent']
   private history: ThreadHistoryAdapter | undefined
-  private onError: ((error: Error) => void) | undefined
+  private onError: ((error: Error, meta?: { inlineRendered?: boolean }) => void) | undefined
   private readonly tree = new MessageTree()
   private readonly listeners = new Set<() => void>()
   private snapshot: RuntimeSnapshot | null = null
@@ -644,9 +655,9 @@ class ConversationStore {
     if (this.isRunning) this.agent.abortRun()
   }
 
-  private reportError(error: unknown): void {
+  private reportError(error: unknown, meta?: { inlineRendered?: boolean }): void {
     if (!this.onError) return
-    this.onError(error instanceof Error ? error : new Error(String(error)))
+    this.onError(error instanceof Error ? error : new Error(String(error)), meta)
   }
 
   private async startRun(parentId: string | null): Promise<void> {
@@ -855,7 +866,7 @@ class ConversationStore {
             terminalStatus = { type: 'incomplete', reason: 'error', error: event.message }
             commitAssistant(terminalStatus)
             this.publish()
-            this.reportError(new Error(event.message))
+            this.reportError(new Error(event.message), { inlineRendered: true })
             break
           }
           case 'RUN_FINISHED': {
@@ -876,7 +887,7 @@ class ConversationStore {
         ensureAssistant()
         terminalStatus = { type: 'incomplete', reason: 'error', error: message }
         commitAssistant(terminalStatus)
-        this.reportError(error)
+        this.reportError(error, { inlineRendered: true })
       }
     } finally {
       if (token === this.activeRunToken) {

@@ -23,8 +23,12 @@ it('preserves ordinary text, annotations and native calls', async () => {
 })
 it('marks stored assistant markup failed without changing user messages', () => {
   const item = { type: 'assistant_message', content: [{ type: 'output_text', text: raw }] }
-  expect(normalizeAssistantReplay(item as never)).toMatchObject({status:'failed',content:[{text:expect.stringContaining('工具调用')}]})
-  expect(normalizeAssistantReplay({...item,type:'user_message'} as never)).toMatchObject({ content: item.content })
+  expect(normalizeAssistantReplay(item as never)).toMatchObject({
+    status: 'failed',
+    content: [],
+    error: { message: expect.stringContaining('工具调用') },
+  })
+  expect(normalizeAssistantReplay({ ...item, type: 'user_message' } as never)).toMatchObject({ content: item.content })
 })
 it('flushes a literal less-than sign without duplicating a structured call', async () => {
   async function* stream() { yield { text: '<', toolCalls: [1] } }

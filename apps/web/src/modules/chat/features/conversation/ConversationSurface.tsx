@@ -68,9 +68,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   toolRef.current = tool
   const takeInferenceOptions = useCallback(() => {
     if (!toolRef.current) return undefined
-    const id = toolRef.current
-    setTool(null) // 联网搜索 / 生成图片 apply to one message
-    return { tool_choice: { id } }
+    return { tool_choice: { id: toolRef.current } }
   }, [])
   const composerTools = useMemo(() => ({
     webSearch: tool === 'web_search',
@@ -176,7 +174,10 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const assistantRuntime = useLinxConversationRuntime({
     agent,
     adapters: { history, attachments: localAttachmentAdapter, dictation, feedback: createFeedbackAdapter(agent) },
-    onError: (error) => toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' }),
+    onError: (error, meta) => {
+      if (meta?.inlineRendered) return
+      toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' })
+    },
   })
   runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
   useLiveChatSync({ agent, rows: chatRows, ready: firstLoadDone, refresh: refreshFromPod })
