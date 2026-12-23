@@ -12,13 +12,14 @@ export function createRelayReceipts(
   let changed: (() => void) | undefined
 
   function watch(iri: string) {
-    const pending = new Map<string, { thread: string; expires: number }>()
+    type Target = { thread: string; expires: number; due: number; delay: number }
+    const pending = new Map<string, Target>()
+    const inFlight = new Set<string>()
     const controller = new AbortController()
     let channel: { unsubscribe: () => void } | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
-    let busy = false
-    let dirty = false
-    let delay = 2_000
+    let scheduled = false
+    let updated = false
 
     function close() {
       controller.abort()
@@ -29,47 +30,75 @@ export function createRelayReceipts(
       documents.delete(iri)
     }
 
-    async function check() {
+    function check() {
+      // A notification during a read requests one fresh look after it settles.
+      for (const target of pending.values()) target.due = 0
+      schedule()
+    }
+
+    function schedule() {
+      if (scheduled || controller.signal.aborted) return
+      scheduled = true
+      queueMicrotask(pump)
+    }
+
+    function pump() {
+      scheduled = false
       if (controller.signal.aborted) return
-      if (busy) { dirty = true; return }
+      if (updated) {
+        updated = false
+        changed?.()
+        if (controller.signal.aborted) return
+      }
       clearTimeout(timer)
-      busy = true
-      let updated = false
-      try {
-        for (const [uri, { thread, expires }] of pending) {
-          if (controller.signal.aborted) break
-          if (Date.now() >= expires) {
-            pending.delete(uri)
-            continue
-          }
-          if (document.hidden || !navigator.onLine) continue
-          try {
-            if (await read(thread, uri, controller.signal)) {
-              pending.delete(uri)
-              updated = true
-            }
-          } catch {
-            if (!controller.signal.aborted) console.warn('[LinX] Could not read a pending relay reply')
-          }
+      const now = Date.now()
+      const paused = document.hidden || !navigator.onLine
+      let wake = Infinity
+      for (const [uri, target] of pending) {
+        if (now >= target.expires) {
+          pending.delete(uri)
+          continue
         }
-        if (updated && !controller.signal.aborted) changed?.()
-      } finally {
-        busy = false
-        if (!controller.signal.aborted) {
-          if (!pending.size) close()
-          else {
-            // Cover non-streaming HTTP Pods and changes lost while a phone
-            // sleeps. Only unresolved replyTo targets are checked, never a
-            // collection refetch. A healthy channel needs no rapid polling.
-            const paused = document.hidden || !navigator.onLine
-            const wait = paused ? Infinity : dirty ? 0 : channel ? 60_000 : delay
-            const nextExpiry = Math.min(...Array.from(pending.values(), item => item.expires))
-            timer = setTimeout(check, Math.min(wait, nextExpiry - Date.now()))
-            dirty = false
-            delay = Math.min(60_000, delay * 2)
+        wake = Math.min(wake, target.expires)
+        if (paused || inFlight.has(uri)) continue
+        if (target.due > now) {
+          wake = Math.min(wake, target.due)
+          continue
+        }
+        // One lookup can take the entire Pod query timeout. Keep a second
+        // slot for later answers without fanning out across the whole day.
+        if (inFlight.size >= 2) continue
+        inFlight.add(uri)
+        target.due = Infinity
+        void probe(uri, target)
+      }
+      if (!pending.size) close()
+      else timer = setTimeout(schedule, wake - now)
+    }
+
+    async function probe(uri: string, target: Target) {
+      let found = false
+      try {
+        found = await read(target.thread, uri, controller.signal)
+      } catch {
+        if (!controller.signal.aborted) console.warn('[LinX] Could not read a pending relay reply')
+      }
+      if (controller.signal.aborted) return
+      inFlight.delete(uri)
+      if (pending.get(uri) === target) {
+        pending.delete(uri)
+        if (found) {
+          if (Date.now() < target.expires) updated = true
+        } else {
+          if (target.due === Infinity) {
+            target.due = Date.now() + (channel ? 60_000 : target.delay)
+            target.delay = Math.min(60_000, target.delay * 2)
           }
+          // A repeatedly notified miss goes behind other ready commands.
+          pending.set(uri, target)
         }
       }
+      schedule()
     }
 
     document.addEventListener('visibilitychange', check)
@@ -81,18 +110,17 @@ export function createRelayReceipts(
           else {
             channel = subscription
             // Read once after the channel opens to cover the subscribe race.
-            void check()
+            check()
           }
         })
-        .catch(() => { void check() })
+        .catch(() => { check() })
     }
     return {
       add(thread: string, uri: string, expires: number) {
         if (pending.has(uri)) return
-        pending.set(uri, { thread, expires })
-        delay = 2_000
-        if (channel || typeof db.subscribe !== 'function') void check()
-        else if (!timer) timer = setTimeout(check, delay)
+        const opening = !channel && typeof db.subscribe === 'function'
+        pending.set(uri, { thread, expires, due: opening ? Date.now() + 2_000 : 0, delay: 2_000 })
+        schedule()
       },
       close,
     }

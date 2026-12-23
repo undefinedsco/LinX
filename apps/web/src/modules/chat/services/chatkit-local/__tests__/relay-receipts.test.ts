@@ -120,6 +120,86 @@ it('stops checking when the original 24-hour command window expires, including a
   x.stop()
 })
 
+it.each([true, false])('renders a later reply without waiting for an earlier lookup (stream %s)', async (stream) => {
+  const x = setup(stream)
+  let finish!: (result: boolean) => void
+  x.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue(true)
+  x.receipts.expectReply('t', doc + '#slow')
+  await flush()
+  x.receipts.expectReply('t', doc + '#fast')
+  await flush()
+  expect(x.changed).toHaveBeenCalledOnce()
+  expect(x.unsubscribe).not.toHaveBeenCalled()
+  expect(x.read.mock.calls.map(([, uri]) => uri)).toEqual([doc + '#slow', doc + '#fast'])
+  finish(true)
+  await flush()
+  expect(x.changed).toHaveBeenCalledTimes(2)
+  if (stream) expect(x.unsubscribe).toHaveBeenCalledOnce()
+  x.stop()
+})
+
+it('limits an unresolved burst to two lookups and discards queued work when the view closes', async () => {
+  const x = setup()
+  const finish: Array<(found: boolean) => void> = []
+  x.read.mockImplementation(() => new Promise(resolve => { finish.push(resolve) }))
+  for (const suffix of ['one', 'two', 'three', 'four']) x.receipts.expectReply('t', doc + '#' + suffix)
+  await flush()
+  x.notify()
+  x.notify()
+  expect(x.read).toHaveBeenCalledTimes(2)
+  finish[1](true)
+  await flush()
+  expect(x.read.mock.calls.map(([, uri]) => uri)).toEqual([doc + '#one', doc + '#two', doc + '#three'])
+  expect(x.changed).toHaveBeenCalledOnce()
+  x.stop()
+  finish[0](true)
+  finish[2](false)
+  await flush()
+  expect(x.read).toHaveBeenCalledTimes(3)
+  expect(x.changed).toHaveBeenCalledOnce()
+})
+
+it('keeps polling the available slot while an older read stalls without push', async () => {
+  const x = setup(false)
+  let finish!: (result: boolean) => void
+  x.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  x.receipts.expectReply('t', doc + '#slow')
+  x.receipts.expectReply('t', doc + '#fast')
+  await flush()
+  x.read.mockResolvedValue(true)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(x.read.mock.calls.map(([, uri]) => uri)).toEqual([doc + '#slow', doc + '#fast', doc + '#fast'])
+  expect(x.changed).toHaveBeenCalledOnce()
+  x.stop()
+  finish(false)
+  await flush()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not publish an answer after its original window expired during the lookup', async () => {
+  const x = setup()
+  let finish!: (result: boolean) => void
+  x.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  x.receipts.expectReply('t', doc + '#one', Date.now() / 1000 - 86_399)
+  await flush()
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(x.unsubscribe).toHaveBeenCalledOnce()
+  finish(true)
+  await flush()
+  expect(x.changed).not.toHaveBeenCalled()
+})
+
+it('coalesces simultaneous answers and closes their shared channel', async () => {
+  const x = setup()
+  x.read.mockResolvedValue(true)
+  x.receipts.expectReply('t', doc + '#one')
+  x.receipts.expectReply('t', doc + '#two')
+  await flush()
+  expect(x.changed).toHaveBeenCalledOnce()
+  expect(x.unsubscribe).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('discards an in-flight read on leaving the conversation', async () => {
   const x = setup()
   let finish!: (result: boolean) => void
