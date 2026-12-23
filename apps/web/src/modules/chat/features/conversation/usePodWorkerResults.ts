@@ -6,14 +6,14 @@
  * client was open when the Task ended.
  */
 import { useEffect, useRef } from 'react'
-import { extractChatThreadRef } from '@undefineds.co/models'
+import { extractChatIdFromChatRef, extractChatThreadRef } from '@undefineds.co/models'
 import { hashText } from '@/modules/files/domain/history/text-hash'
 import { refreshInboxRequests } from '@/modules/inbox/collections'
 import { PodWorkerTasksClient, type PodWorkerTask } from '@/modules/tasks/pod-worker-tasks'
 import type { ConversationNote, LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import type { LinxConversationAgent } from './ag-ui/agent'
 
-const POLL_MS = 15_000
+const POLL_MS = 5_000
 /** Older outcomes were read long ago; a message someone deleted must not come back either. */
 const DELIVER_WITHIN_MS = 7 * 24 * 60 * 60_000
 const REMEMBERED = 200
@@ -76,14 +76,14 @@ function rememberDelivered(webId: string | undefined, ids: readonly string[]): v
 }
 
 export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId, ready, messageCount, refresh }: {
-  agent: Pick<LinxConversationAgent, 'whenIdle' | 'sendThreadId'>
+  agent: Pick<LinxConversationAgent, 'whenIdle' | 'onRunEnded' | 'sendThreadId'>
   /** A shared room is not ours to write to, and has no `addNotes`. */
   runtime: { conversation: Pick<LocalConversationApi, 'addNotes'>; authFetch: typeof fetch }
   podBaseUrl: string | null
   chatId: string
   webId: string | undefined
   ready: boolean
-  /** A new message may have given a device something to do. */
+  /** A message from another client may have given a device something to do. */
   messageCount: number
   refresh: () => Promise<void>
 }) {
@@ -94,6 +94,8 @@ export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId,
   useEffect(() => {
     if (!ready || !addNotes || !podBaseUrl) return
     const client = new PodWorkerTasksClient({ podUrl: podBaseUrl, authFetch })
+    // The selected chat may be named by its resource (`c1/index.ttl#this`), a task's source gives the bare id.
+    const bareChatId = extractChatIdFromChatRef(chatId) ?? chatId
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const check = async (): Promise<boolean> => {
@@ -101,7 +103,7 @@ export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId,
       await agent.whenIdle()
       if (cancelled) return false
       const tasks = (await client.listTasks()).filter((task) => (
-        task.source && extractChatThreadRef(task.source).chatId === chatId
+        task.source && extractChatThreadRef(task.source).chatId === bareChatId
       ))
       const delivered = new Set(readDelivered(webId))
       const notes = tasks.flatMap((task) => describeWorkerOutcome(task) ?? []).filter((note) => !delivered.has(note.id))
@@ -120,20 +122,30 @@ export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId,
       return open
     }
     let checking = false
+    let again = false
     const poll = async () => {
-      if (checking) return
+      if (checking) {
+        again = true
+        return
+      }
       clearTimeout(timer)
       checking = true
+      again = false
       const open = document.hidden || await check().catch(() => true)
       checking = false
-      if (open && !cancelled) timer = setTimeout(() => { void poll() }, POLL_MS)
+      if (cancelled) return
+      if (again) void poll()
+      else if (open) timer = setTimeout(() => { void poll() }, POLL_MS)
     }
     // Someone coming back to the chat is looking for the outcome now.
     const onVisible = () => { if (!document.hidden) void poll() }
     document.addEventListener('visibilitychange', onVisible)
+    // Our own run may just have dispatched; its messages can reach `messageCount` late or not at all.
+    const stopListening = agent.onRunEnded(() => { void poll() })
     void poll()
     return () => {
       cancelled = true
+      stopListening()
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }

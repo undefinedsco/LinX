@@ -22,7 +22,12 @@ const task = (fields: Partial<PodWorkerTask> = {}): PodWorkerTask => ({
   ...fields,
 })
 
-const agent = { whenIdle: async () => undefined, sendThreadId: 't2' }
+const runEnded = new Set<() => void>()
+const agent = {
+  whenIdle: async () => undefined,
+  onRunEnded: (listener: () => void) => { runEnded.add(listener); return () => runEnded.delete(listener) },
+  sendThreadId: 't2',
+}
 const authFetch = vi.fn()
 
 type AddNotes = Parameters<typeof usePodWorkerResults>[0]['runtime']['conversation']['addNotes']
@@ -93,6 +98,15 @@ describe('usePodWorkerResults', () => {
     expect(again.addNotes).not.toHaveBeenCalled()
   })
 
+  it('finds the tasks of a chat that is named by its resource', async () => {
+    listTasks.mockResolvedValue([task()])
+    const { rerender, props, addNotes } = open()
+    await waitFor(() => expect(addNotes).toHaveBeenCalledTimes(1))
+    window.localStorage.clear()
+    rerender({ ...props, chatId: 'c1/index.ttl#this' })
+    await waitFor(() => expect(addNotes).toHaveBeenCalledTimes(2))
+  })
+
   it('leaves tasks of other chats and tasks without a chat alone', async () => {
     listTasks.mockResolvedValue([task({ source: `${POD}.data/chat/c2/index.ttl#t1` }), task({ source: undefined })])
     const { addNotes } = open()
@@ -116,6 +130,21 @@ describe('usePodWorkerResults', () => {
     await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(1))
     rerender({ ...props, messageCount: 2 })
     await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2))
+  })
+
+  it('looks again when a run of this chat ended, also while an earlier look is still going', async () => {
+    let answer: (tasks: PodWorkerTask[]) => void = () => undefined
+    listTasks.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    listTasks.mockResolvedValue([task({ status: 'active' })])
+    const { unmount } = open()
+    await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(1))
+    for (const listener of runEnded) listener()
+    answer([])
+    await waitFor(() => expect(refreshInboxRequests).toHaveBeenCalledTimes(1))
+    for (const listener of runEnded) listener()
+    await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(3))
+    unmount()
+    expect(runEnded.size).toBe(0)
   })
 
   it('looks at once when the person comes back to the chat', async () => {

@@ -7,6 +7,7 @@
  * proposal approval names the proposal resource and a runtime tool-call approval names the thread.
  * So a file-edit approval yields a `modify` grant on the file the change touches.
  */
+import { isDevicePermission } from './device-permission'
 import { ODRL } from '@undefineds.co/models'
 import { isAgentSignInAction } from './agent-sign-in'
 
@@ -37,7 +38,7 @@ export interface GrantShapeApproval {
 
 /** A device only takes the person's own answer, so a grant for its requests would never be used. */
 export function isGrantableApproval(approval: Pick<GrantShapeApproval, 'action'>): boolean {
-  return !isAgentSignInAction(approval.action) && !approval.action?.startsWith('urn:xpod:acp:permission:')
+  return !isAgentSignInAction(approval.action) && !isDevicePermission(approval.action)
 }
 
 export function isFileEditApproval(approval: GrantShapeApproval): boolean {

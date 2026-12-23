@@ -35,7 +35,8 @@ beforeEach(() => {
 describe('requests no message shows', () => {
   it('lists this topic\'s pending requests as cards and writes the answer', async () => {
     resetInbox([approvalItem(), inputItem(), approvalItem('pending', { id: 'approval:other', chatId: 'other', title: '别的聊天' })])
-    render(<TailDecisions chatId="c1" threadId="t1" />)
+    // The chat list selects chats by their resource id.
+    render(<TailDecisions chatId="c1/index.ttl#this" threadId="t1" />)
     expect(screen.getByRole('region', { name: '等你处理' })).toBeTruthy()
     expect(screen.getByText('发送周报给王芳？')).toBeTruthy()
     expect(screen.getByText('周报发给谁？')).toBeTruthy()
@@ -80,6 +81,18 @@ describe('requests no message shows', () => {
     resetInbox([inputItem('resolved')])
     view.rerender(<TailDecisions chatId="c1" threadId="t1" />)
     expect((await screen.findByRole('status')).textContent).toContain('周报发给谁？')
+  })
+
+  it('reads downwards: answered first, what still waits last', async () => {
+    const older = approvalItem('pending', { id: 'approval:old', title: '先来的' })
+    const newer = approvalItem('pending', { id: 'approval:new', title: '后来的', timestamp: '2026-10-16T09:00:00Z' })
+    const shows = (first: string, second: string) => expect(screen.getByRole('region').textContent).toMatch(new RegExp(`${first}.*${second}`, 'su'))
+    resetInbox([newer, older])
+    const view = render(<TailDecisions chatId="c1" threadId="t1" />)
+    shows('先来的', '后来的')
+    resetInbox([{ ...newer, status: 'approved', approval: { ...newer.approval, status: 'approved' } as never }, older])
+    view.rerender(<TailDecisions chatId="c1" threadId="t1" />)
+    await waitFor(() => shows('后来的', '先来的'))
   })
 
   it('lets a person interject into the running work from an input card', () => {

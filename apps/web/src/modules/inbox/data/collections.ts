@@ -53,6 +53,7 @@ import {
 import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-agent'
 import { grantShapeForApproval, isFileEditApproval, isGrantableApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
 import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
+import { DEVICE_PERMISSION_NOTICE, devicePermissionTitle, isDevicePermission } from '../domain/device-permission'
 import { approvalAutoPhase } from '../domain/auto-judge-view'
 import { isRequestExpired } from '../domain/request-state'
 import type { InboxItem, InboxItemCategory, InboxItemKind } from '../domain/inbox-item'
@@ -297,6 +298,7 @@ export function buildRuntimeToolResponse(decision: 'approved' | 'rejected', reas
 }
 
 function buildApprovalDescription(approval: ApprovalRow): string {
+  if (approval.status === 'pending' && isDevicePermission(approval.action)) return DEVICE_PERMISSION_NOTICE
   if (approval.status === 'approved') return `已批准 · ${approval.risk} 风险`
   if (approval.status === 'rejected') return `已拒绝 · ${approval.risk} 风险`
   return `等待授权 · ${approval.risk} 风险`
@@ -336,7 +338,7 @@ function buildApprovalItem(approval: ApprovalRow, approvals: ApprovalRow[], now:
     id: `approval:${approval.id}`,
     kind: 'approval',
     category: 'approval',
-    title: approval.toolName,
+    title: devicePermissionTitle(approval.action) ?? approval.toolName,
     description: buildApprovalDescription(approval),
     timestamp: String(approval.resolvedAt ?? approval.createdAt ?? ''),
     status: approval.status,

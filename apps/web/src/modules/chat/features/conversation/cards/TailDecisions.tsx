@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { extractChatIdFromChatRef } from '@undefineds.co/models'
 import { useInboxItems } from '@/modules/inbox/collections'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { decisionKind } from '@/modules/inbox/domain/decision-card'
@@ -16,6 +17,11 @@ function sameTopic(item: InboxItem, chatId: string, taskChats: ReadonlyMap<strin
   return (key ? taskChats.get(key) : item.chatId) === chatId && decisionKind(item) !== null
 }
 
+// The inbox lists the newest first; a conversation reads downwards, ending with what still waits.
+function byReadingOrder(a: InboxItem, b: InboxItem): number {
+  return Number(isActionableInboxItem(a)) - Number(isActionableInboxItem(b)) || Date.parse(a.timestamp) - Date.parse(b.timestamp)
+}
+
 function shownInMessages(item: InboxItem, shownUris: readonly string[]): boolean {
   return shownUris.some((uri) => (
     (item.approval && resourceMatches(item.approval.id, uri))
@@ -30,7 +36,9 @@ function shownInMessages(item: InboxItem, shownUris: readonly string[]): boolean
  */
 const NO_ITEMS: never[] = []
 
-export function TailDecisions({ chatId }: { chatId: string; threadId?: string }) {
+export function TailDecisions({ chatId: chatRef }: { chatId: string; threadId?: string }) {
+  // The selected chat may be named by its resource (`c1/index.ttl#this`), requests carry the bare id.
+  const chatId = extractChatIdFromChatRef(chatRef) ?? chatRef
   const { data: items = NO_ITEMS } = useInboxItems('all')
   const taskChats = useWorkerTaskChats(items)
   const aui = useAui()
@@ -56,7 +64,7 @@ export function TailDecisions({ chatId }: { chatId: string; threadId?: string })
 
   const visible = useMemo(
     () => topicItems.filter((item) => !shownInMessages(item, shownKey ? shownKey.split('\n') : [])
-      && (isActionableInboxItem(item) || seen.has(item.id))),
+      && (isActionableInboxItem(item) || seen.has(item.id))).sort(byReadingOrder),
     [seen, shownKey, topicItems],
   )
   if (visible.length === 0) return null

@@ -3360,7 +3360,12 @@ export class LocalChatKitService {
         method: 'GET',
         headers: { Accept: 'application/json' },
       })
-      if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      if (!response.ok) {
+        if (response.status === 403 && hasServiceAccessMissingCode(await response.text())) {
+          throw new ServiceAccessRequiredError()
+        }
+        throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      }
       const payload = await response.json() as { data?: Array<Record<string, unknown>> }
       const entries = (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
         const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''

@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { decisionKind, decisionOutcome, describeDecisionOutcome } from '@/modules/inbox/domain/decision-card'
+import { isDevicePermission } from '@/modules/inbox/domain/device-permission'
 import { isGrantableApproval } from '@/modules/inbox/domain/grant-shape'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { isSecretInputRequest, parseInputRequestOptions } from '@/modules/inbox/domain/input-request'
@@ -60,6 +61,8 @@ function useActionState() {
 }
 
 function plainDetail(item: InboxItem): Array<[string, string]> {
+  // Its context is a fixed notice for every request; the card already says it.
+  if (isDevicePermission(item.approval?.action)) return []
   const context = item.approval?.context ?? item.inputRequest?.context
   if (!context) return []
   try {

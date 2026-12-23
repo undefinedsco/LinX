@@ -1669,6 +1669,25 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(events.some((event) => event.type === 'error')).toBe(false)
   })
 
+  it('requests Xpod service access when the model list is refused for lack of it', async () => {
+    const authFetch = vi.fn(async () => new Response(JSON.stringify({
+      error: { code: 'service_access_missing', message: 'Pod service access is missing or has been revoked' },
+    }), { status: 403, headers: { 'Content-Type': 'application/json' } }))
+    const onServiceAccessRequired = vi.fn()
+    const service = new LocalChatKitService({
+      store: createMockStore() as any,
+      db: createMockDb({ provider: 'undefineds', model: 'linx-lite' }) as any,
+      webId: 'https://id.undefineds.co/profile/card#me',
+      authFetch: authFetch as any,
+      onServiceAccessRequired,
+    })
+
+    const events = await sendMessage(service, { model: 'linx-lite' })
+
+    expect(onServiceAccessRequired).toHaveBeenCalledOnce()
+    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toContain('授权后请重新发送')
+  })
+
   it('lets ChatKit platform model selection override the default LinX Lite model', async () => {
     const store = createMockStore()
     const db = createMockDb({
