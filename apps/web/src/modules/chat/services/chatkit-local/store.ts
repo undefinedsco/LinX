@@ -35,6 +35,7 @@ import { appendChatReconcilerMetadata, reconcileChatAppend } from '@linx/agent-r
 import { normalizeAssistantReplay, normalizeClientToolCallItem } from './tool-call-protocol'
 import { MAX_ATTACHMENT_BYTES } from './attachment-content'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
+import { notifyUserMessagePersisted } from '../../data/message-sync-events'
 
 const DEFAULT_CHAT_ID = 'default'
 // Managed Pods can take more than 30 seconds for a cold RDF lookup while the
@@ -1647,6 +1648,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     this.recentlyCreatedIds.add(item.id)
     this.upsertCachedThreadItem(threadId, item)
     this.locallyMutatedThreadIds.add(threadId)
+    if (item.type === 'user_message') {
+      notifyUserMessagePersisted()
+    }
     const shouldUpdateSummary = (
       (item.type === 'user_message' && content.trim().length > 0)
       || (
@@ -1677,6 +1681,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       await this.directPatchMessage(messageIri, content, richContent, status)
       this.upsertCachedThreadItem(threadId, item)
       this.locallyMutatedThreadIds.add(threadId)
+      if (item.type === 'user_message') {
+        notifyUserMessagePersisted()
+      }
       if (shouldUpdateAssistantSummary(item, cachedItem, nextRecord)) {
         const chatId = await this.getThreadChatId(threadId)
         await this.updateChatSummaryBestEffort(chatId, rowId, content, new Date(item.created_at * 1000))
@@ -1707,6 +1714,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       await this.directPatchMessage(messageIri, content, richContent, status)
       this.upsertCachedThreadItem(threadId, item)
       this.locallyMutatedThreadIds.add(threadId)
+      if (item.type === 'user_message') {
+        notifyUserMessagePersisted()
+      }
       if (shouldUpdateAssistantSummary(item, storedItem, nextRecord)) {
         const chatId = await this.getThreadChatId(threadId)
         await this.updateChatSummaryBestEffort(chatId, requireRecordId(existing, 'Message row'), content, new Date(item.created_at * 1000))
