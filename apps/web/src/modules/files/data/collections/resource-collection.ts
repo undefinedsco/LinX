@@ -3,6 +3,7 @@ import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { mergeChatFileEntries, projectChatFileEntries } from '../../domain/list/chat-files-projection'
 import { getParentContainerUri } from '../../domain/resource/resource-semantics'
 import type { ConfirmedEntryTransferOverlayStore } from '../cache/entry-transfer-overlays'
+import type { FilesListingPersistence } from '../cache/files-listing-persistence'
 import {
   buildRootNodes,
   copyFileResource,
@@ -35,12 +36,14 @@ import type { FilesEntryListInput } from './resource-query-collection'
 export interface ResourceCollectionDependencies {
   getDb: () => SolidDatabase | null
   confirmedEntryTransferOverlays: ConfirmedEntryTransferOverlayStore
+  listingPersistence?: FilesListingPersistence
 }
 
 export function createResourceCollection(dependencies: ResourceCollectionDependencies) {
   const {
     getDb,
     confirmedEntryTransferOverlays,
+    listingPersistence,
   } = dependencies
 
   function requireFilesDb(dbOverride?: SolidDatabase | null): SolidDatabase {
@@ -49,18 +52,30 @@ export function createResourceCollection(dependencies: ResourceCollectionDepende
     return db
   }
 
+  function resolveCurrentPodRootUri(dbOverride?: SolidDatabase | null): string | null {
+    const db = dbOverride ?? getDb()
+    return db ? resolveCurrentPodBaseUrl(db) : null
+  }
+
   /** Runs a write, then drops the listing cache so the refetch that follows sees it. */
-  async function afterListingWrite<T>(db: SolidDatabase, write: Promise<T>): Promise<T> {
+  async function afterListingWrite<T>(
+    db: SolidDatabase,
+    write: Promise<T>,
+    affectedContainerUris?: ReadonlyArray<string | null | undefined>,
+  ): Promise<T> {
     const result = await write
     await invalidateContainerListingCache(db)
+    if (listingPersistence) {
+      const podRootUri = resolveCurrentPodRootUri(db)
+      if (podRootUri) {
+        listingPersistence.invalidate(podRootUri, affectedContainerUris)
+      }
+    }
     return result
   }
 
   return {
-    resolveCurrentPodRootUri(dbOverride?: SolidDatabase | null): string | null {
-      const db = dbOverride ?? getDb()
-      return db ? resolveCurrentPodBaseUrl(db) : null
-    },
+    resolveCurrentPodRootUri,
 
     async buildRoots(workspaceUri?: string | null, dbOverride?: SolidDatabase | null): Promise<FilesRootData> {
       return buildRootNodes(requireFilesDb(dbOverride), workspaceUri)
@@ -163,7 +178,9 @@ export function createResourceCollection(dependencies: ResourceCollectionDepende
       dbOverride?: SolidDatabase | null,
     ): Promise<FilesRawTextResource> {
       const db = requireFilesDb(dbOverride)
-      return afterListingWrite(db, createRawTextResource(db, resource, content))
+      return afterListingWrite(db, createRawTextResource(db, resource, content), [
+        getParentContainerUri(resource.uri),
+      ])
     },
 
     async createBlob(
@@ -172,27 +189,36 @@ export function createResourceCollection(dependencies: ResourceCollectionDepende
       dbOverride?: SolidDatabase | null,
     ): Promise<FilesDetail> {
       const db = requireFilesDb(dbOverride)
-      return afterListingWrite(db, createBlobResource(db, resource, content))
+      return afterListingWrite(db, createBlobResource(db, resource, content), [
+        getParentContainerUri(resource.uri),
+      ])
     },
 
     async copy(input: FilesResourceTransferInput, dbOverride?: SolidDatabase | null): Promise<FilesDetail> {
       const db = requireFilesDb(dbOverride)
-      return afterListingWrite(db, copyFileResource(db, input))
+      return afterListingWrite(db, copyFileResource(db, input), [
+        getParentContainerUri(input.destinationUri),
+      ])
     },
 
     async move(input: FilesResourceTransferInput, dbOverride?: SolidDatabase | null): Promise<FilesDetail> {
       const db = requireFilesDb(dbOverride)
-      return afterListingWrite(db, moveFileResource(db, input))
+      return afterListingWrite(db, moveFileResource(db, input), [
+        getParentContainerUri(input.sourceUri),
+        getParentContainerUri(input.destinationUri),
+      ])
     },
 
     async delete(resourceUri: string, dbOverride?: SolidDatabase | null): Promise<void> {
       const db = requireFilesDb(dbOverride)
-      await afterListingWrite(db, deleteFileResource(db, resourceUri))
+      await afterListingWrite(db, deleteFileResource(db, resourceUri), [
+        getParentContainerUri(resourceUri),
+      ])
     },
 
     async createFolder(input: FilesFolderCreateInput, dbOverride?: SolidDatabase | null): Promise<FilesDetail> {
       const db = requireFilesDb(dbOverride)
-      return afterListingWrite(db, createFolderResource(db, input))
+      return afterListingWrite(db, createFolderResource(db, input), [input.containerUri])
     },
 
     getParentContainerUri,

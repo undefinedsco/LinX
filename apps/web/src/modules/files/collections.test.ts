@@ -1438,7 +1438,7 @@ describe('files collections', () => {
     })
     expect(roots.queryKey).toEqual(['files', 'roots', 'https://pod.example/public/'])
     expect(roots.enabled).toBe(true)
-    expect(roots.staleTime).toBe(30_000)
+    expect(roots.staleTime).toBe(180_000)
     await expect(roots.queryFn()).resolves.toEqual({ nodes: [], podRootUri: 'https://pod.example/' })
     expect(mocks.buildRootNodes).toHaveBeenCalledWith(db, 'https://pod.example/public/')
 
@@ -1449,7 +1449,7 @@ describe('files collections', () => {
     })
     expect(children.queryKey).toEqual(['files', 'children', 'container:https://pod.example/public/', 'https://pod.example/public/'])
     expect(children.enabled).toBe(true)
-    expect(children.staleTime).toBe(30_000)
+    expect(children.staleTime).toBe(180_000)
     await expect(children.queryFn()).resolves.toEqual([])
     expect(mocks.listContainerChildNodes).toHaveBeenCalledWith(db, 'https://pod.example/public/', 'container:https://pod.example/public/', 'https://pod.example/')
 
@@ -1474,14 +1474,14 @@ describe('files collections', () => {
       'messages-v1',
     ])
     expect(entries.enabled).toBe(true)
-    expect(entries.staleTime).toBe(30_000)
+    expect(entries.staleTime).toBe(180_000)
     await expect(entries.queryFn()).resolves.toEqual([])
 
     const detail = filesResourceQueryCollection.detail({
       fileUri: 'https://pod.example/public/report.md',
       db,
     })
-    expect(detail.staleTime).toBe(30_000)
+    expect(detail.staleTime).toBe(180_000)
     await expect(detail.queryFn()).resolves.toEqual(expect.objectContaining({ uri: 'https://pod.example/public/report.md' }))
     await expect(filesResourceQueryCollection.rawText({
       fileUri: 'https://pod.example/public/report.md',

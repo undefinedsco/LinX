@@ -126,11 +126,12 @@ const FavoriteContentPane = lazyPane(() =>
 const FavoritesLayoutConfigBridge = lazyBridge(() =>
   import('@/modules/favorites/features/shell/FavoriteThreePane').then((mod) => ({ default: mod.FavoritesLayoutConfigBridge })),
 )
+const loadFilesWorkspacePane = () => import('@/modules/files/app/FilesWorkspacePane')
 const FilesListPane = lazyPane(() =>
   import('@/modules/files/features/tree/FilesTreePane').then((mod) => ({ default: mod.FilesTreePane })),
 )
 const FilesWorkspacePane = lazyPane(() =>
-  import('@/modules/files/app/FilesWorkspacePane').then((mod) => ({ default: mod.FilesWorkspacePane })),
+  loadFilesWorkspacePane().then((mod) => ({ default: mod.FilesWorkspacePane })),
 )
 const ModelServicesListPane = lazyPane(() =>
   import('@/modules/model-services/features/list/ModelServicesListPane').then((mod) => ({ default: mod.ModelServicesListPane })),
@@ -284,3 +285,16 @@ export const defaultMicroAppId: MicroAppId = 'chat'
 
 export const isValidMicroAppId = (value: string | undefined): value is MicroAppId =>
   Boolean(value && microAppIds.includes(value as MicroAppId))
+
+const preloadedMicroApps = new Set<MicroAppId>()
+
+/** Warm lazy module chunks on pointer/hover intent before navigation click finishes. */
+export function preloadMicroApp(id: MicroAppId): void {
+  if (preloadedMicroApps.has(id)) return
+  if (id === 'files') {
+    preloadedMicroApps.add(id)
+    void loadFilesWorkspacePane().catch(() => {
+      preloadedMicroApps.delete(id)
+    })
+  }
+}

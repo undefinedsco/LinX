@@ -7,6 +7,7 @@ import { ArrowLeft, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import {
   microAppRegistry,
   MicroAppId,
+  preloadMicroApp,
   ThemeMode,
   type MicroAppLayoutConfig,
   type MicroAppNavigationIntent,
@@ -529,6 +530,8 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
                   variant="ghost"
                   size="icon"
                   className={railNavButtonClassName(isActive)}
+                  onPointerDown={() => preloadMicroApp(app.id)}
+                  onMouseEnter={() => preloadMicroApp(app.id)}
                   onClick={() => handleNavigate(app.id)}
                   aria-label={app.label}
                   aria-current={isActive ? 'page' : undefined}
