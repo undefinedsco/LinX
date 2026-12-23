@@ -56,6 +56,15 @@ describe('Composer tools', () => {
     fireEvent.click(screen.getByText('生成图片', { selector: '[cmdk-item]' }))
     expect(tools.setImageGeneration).toHaveBeenCalledWith(true)
   })
+
+  it('toggles the / command menu via the 1-tap 快捷命令 toolbar button', () => {
+    render(<Harness />)
+    const button = screen.getByLabelText('快捷命令')
+    fireEvent.click(button)
+    expect(screen.getByText('生成图片', { selector: '[cmdk-item]' })).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.queryByText('生成图片', { selector: '[cmdk-item]' })).not.toBeInTheDocument()
+  })
 })
 
 describe('Composer / menu 项目记忆', () => {
