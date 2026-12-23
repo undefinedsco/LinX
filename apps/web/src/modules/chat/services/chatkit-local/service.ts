@@ -1370,8 +1370,8 @@ export class LocalChatKitService {
         await ensureAssistantPersisted()
         yield {
           type: 'progress_update',
-          icon: 'bot',
-          text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '工作站'} 主脑…`,
+          icon: 'settings-slider',
+          text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '设备'}…`,
         } as ThreadStreamEvent
         const podUrl = resolveCurrentPodBaseUrl(this.db)
         const client = new XpodTasksClient({
@@ -1415,7 +1415,7 @@ export class LocalChatKitService {
             continue
           }
           if (remoteEvent.type === 'error') {
-            const message = (remoteEvent as any).error?.message || '工作站 SuperAgent 返回错误'
+            const message = (remoteEvent as any).error?.message || '设备对话返回错误'
             throw new Error(message)
           }
         }
@@ -1428,7 +1428,7 @@ export class LocalChatKitService {
           await this.store.saveThread(thread, context)
         }
         if (!fullText.trim()) {
-          throw new Error('工作站 SuperAgent 未返回文本回复，请检查设备在线状态。')
+          throw new Error('设备未返回文本回复，请检查设备在线状态。')
         }
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'

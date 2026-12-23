@@ -1998,7 +1998,11 @@ export const chatOps = {
   /**
    * Create a new thread
    */
-  async createThread(chatId: string, title?: string, options?: { threadId?: string }): Promise<ThreadRow> {
+  async createThread(
+    chatId: string,
+    title?: string,
+    options?: { threadId?: string; metadata?: Record<string, unknown> },
+  ): Promise<ThreadRow> {
     const db = getDb()
     const threadKey = options?.threadId?.trim() || crypto.randomUUID()
     const now = new Date()
@@ -2039,6 +2043,7 @@ export const chatOps = {
       parent: chatIri ?? chatId,
       title: title || `话题 ${now.toLocaleTimeString()}`,
       ...(initialWorkspace ? { workspace: initialWorkspace } : {}),
+      ...(options?.metadata ? { metadata: options.metadata } : {}),
       createdAt: now,
       updatedAt: now,
     } as ThreadInsert & { '@id'?: string }

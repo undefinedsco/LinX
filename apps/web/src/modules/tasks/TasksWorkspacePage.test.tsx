@@ -1,9 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
 import { TasksWorkspacePage } from './TasksWorkspacePage'
 
 const navigateMock = vi.fn()
 const selectChatMock = vi.fn()
+const selectThreadMock = vi.fn()
+const createThreadMock = vi.fn(async (_chatId: string, title?: string) => ({
+  id: 'thread-device-1',
+  title: title ?? '设备对话',
+}))
 const authFetchMock = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
@@ -29,9 +35,20 @@ vi.mock('@/lib/data/current-pod-base', () => ({
   resolveCurrentPodBaseUrl: () => 'https://id.undefineds.cn/gcloud/',
 }))
 
+vi.mock('@/modules/chat/collections', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/modules/chat/collections')>()
+  return {
+    ...actual,
+    chatOps: {
+      ...actual.chatOps,
+      createThread: (...args: Parameters<typeof createThreadMock>) => createThreadMock(...args),
+    },
+  }
+})
+
 vi.mock('@/modules/chat/store', () => ({
-  useChatStore: (selector: (s: { selectChat: typeof selectChatMock }) => unknown) =>
-    selector({ selectChat: selectChatMock }),
+  useChatStore: (selector: (s: { selectChat: typeof selectChatMock; selectThread: typeof selectThreadMock }) => unknown) =>
+    selector({ selectChat: selectChatMock, selectThread: selectThreadMock }),
 }))
 
 describe('TasksWorkspacePage', () => {
@@ -112,5 +129,23 @@ describe('TasksWorkspacePage', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '派发并立即执行' }))
     expect(await screen.findByText(/已派发到 mac-mini/)).toBeInTheDocument()
+
+    // Direct chat initiation from online workstation card
+    fireEvent.click(screen.getByRole('button', { name: '与 家里 Mac mini 发起对话' }))
+    await waitFor(() => expect(createThreadMock).toHaveBeenCalledWith(
+      LINX_DEFAULT_SECRETARY.chatId,
+      '家里 Mac mini 对话',
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          superagentRemote: expect.objectContaining({
+            origin: WORKSTATION,
+            deviceId: 'mac-mini',
+            label: '家里 Mac mini',
+          }),
+        }),
+      }),
+    ))
+    expect(selectThreadMock).toHaveBeenCalledWith('thread-device-1')
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
   })
 })
