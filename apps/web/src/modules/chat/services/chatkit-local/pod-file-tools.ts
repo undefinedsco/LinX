@@ -31,7 +31,9 @@ import {
   resolvePodScopedUri,
 } from './pod-afs-client'
 
-export { parseLdpContainsFromTurtle }
+import { isPodFileTool, podFileToolTarget } from './pod-file-tool-meta'
+
+export { isPodFileTool, parseLdpContainsFromTurtle, podFileToolTarget }
 
 /** The slice of the Files module this needs (`@/modules/files` root exports). */
 export interface PodFileToolFiles {
@@ -55,17 +57,6 @@ export interface PodFileToolContext {
   createdByLinx: Set<string>
   files: PodFileToolFiles
 }
-
-const FILE_TOOLS = [
-  'pod_list_files',
-  'pod_search_files',
-  'pod_read_file',
-  'files_create',
-  'files_edit',
-  'files_write',
-  'files_set_cell',
-  'files_add_column',
-] as const
 
 export const CLOUD_POD_DISK_TOOLS = [
   {
@@ -210,10 +201,6 @@ export function describePodFileToolProgress(name: string): string {
   }
 }
 
-export function isPodFileTool(name: string): boolean {
-  return (FILE_TOOLS as readonly string[]).includes(name)
-}
-
 export const resolveScopedPodUri = resolvePodScopedUri
 
 function str(value: unknown): string | undefined {
@@ -224,12 +211,6 @@ function strings(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((entry) => String(entry))
   if (value === undefined || value === null) return []
   return [String(value)]
-}
-
-/** The file a call touches; the chat shows it as a file message (with keep / undo). */
-export function podFileToolTarget(name: string, args: Record<string, unknown>): string | null {
-  if (!isPodFileTool(name)) return null
-  return str(name === 'files_set_cell' || name === 'files_add_column' ? args.document : args.uri) ?? null
 }
 
 /**

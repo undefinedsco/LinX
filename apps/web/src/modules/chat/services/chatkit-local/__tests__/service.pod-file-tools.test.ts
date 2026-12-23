@@ -10,10 +10,16 @@ vi.mock('../runtime-sidecar', () => ({
   },
 }))
 
-vi.mock('@/modules/files', () => ({
+vi.mock('@/modules/files/data/proposal/ai-draft-commands', () => ({
   stageAiDraft: mocked.stageAiDraft,
+}))
+vi.mock('@/modules/files/data/proposal/ai-cell-change-commands', () => ({
   writeAiCellChange: vi.fn(),
+}))
+vi.mock('@/modules/files/data/proposal/ai-column-change-commands', () => ({
   stageAiColumnChange: vi.fn(),
+}))
+vi.mock('@/modules/files/data/pod-adapter', () => ({
   readRawTextResource: vi.fn(),
   saveRawTextResource: vi.fn(),
   createRawTextResource: vi.fn(),

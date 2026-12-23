@@ -13,7 +13,7 @@ import {
   type LinxSource,
 } from '@linx/agent-runtime/ag-ui'
 import type { ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
-import { podFileToolTarget } from '../../../services/chatkit-local/pod-file-tools'
+import { podFileToolTarget } from '../../../services/chatkit-local/pod-file-tool-meta'
 
 export interface ThreadEventTranslatorOptions {
   threadUri: string

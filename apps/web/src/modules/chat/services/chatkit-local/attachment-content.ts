@@ -1,4 +1,3 @@
-import JSZip from 'jszip'
 import type { Attachment } from '@/lib/vendor/xpod-chatkit'
 
 const MAX_EXTRACTED_CHARACTERS = 120_000
@@ -51,6 +50,7 @@ function assertSafeOfficeArchive(bytes: Uint8Array): void {
 
 async function extractOfficeText(bytes: Uint8Array, mimeType: string, name: string): Promise<string> {
   assertSafeOfficeArchive(bytes)
+  const { default: JSZip } = await import('jszip')
   const zip = await JSZip.loadAsync(bytes)
   const extension = name.toLowerCase().split('.').pop()
   let entries: string[]

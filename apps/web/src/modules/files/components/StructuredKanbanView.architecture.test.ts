@@ -243,7 +243,7 @@ describe('StructuredKanbanView architecture boundary', () => {
     const whiteboardRelationModelSource = readFileSync(whiteboardRelationModelPath, 'utf8')
     const whiteboardShimSource = readFileSync(whiteboardShimPath, 'utf8')
 
-    expect(previewSource).toContain("from './StructuredWhiteboardView'")
+    expect(previewSource).toContain("import('./StructuredWhiteboardView')")
     expect(previewSource).toContain('className="relative min-h-full w-full min-w-0 max-w-full overflow-hidden p-2 space-y-2"')
     expect(previewSource).toContain('className="max-h-full w-full min-w-0 max-w-full overflow-y-auto overflow-x-hidden bg-background px-2 py-2"')
     expect(previewSource).not.toMatch(/\nfunction StructuredWhiteboardView\(/)

@@ -657,7 +657,7 @@ describe('FileDetailPane', () => {
 
     fireEvent.doubleClick(preview)
     expect(await screen.findByRole('button', { name: '完成编辑' })).toBeInTheDocument()
-    expect(screen.getByTestId('rich-text-file-editor')).toBeInTheDocument()
+    expect(await screen.findByTestId('rich-text-file-editor')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Hello' })).not.toBeInTheDocument()
     expect(mockUseFilesMetaSidecar).not.toHaveBeenCalledWith(expect.anything(), true)
     fireEvent.click(screen.getByRole('button', { name: '完成编辑' }))
@@ -699,7 +699,7 @@ describe('FileDetailPane', () => {
     const dialogTitle = within(sheetHeader).getByText('Hello')
     expect(dialogTitle.tagName.toLowerCase()).toBe('h2')
     expect(screen.queryByLabelText('笔记标题')).not.toBeInTheDocument()
-    expect(within(editorSheet).getByRole('heading', { name: 'Hello', level: 1 })).toBeInTheDocument()
+    expect(await within(editorSheet).findByRole('heading', { name: 'Hello', level: 1 })).toBeInTheDocument()
     expect(within(sheetHeader).queryByText('text/markdown')).not.toBeInTheDocument()
     expect(within(sheetHeader).getByText('README')).toBeInTheDocument()
     expect(within(sheetHeader).getByText('README')).toHaveAttribute('data-document-editor-file-title', 'true')
@@ -1397,7 +1397,7 @@ describe('FileDetailPane', () => {
     expect(screen.queryByText('内容更新需要确认')).not.toBeInTheDocument()
     expect(screen.queryByText('来源卡片')).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Quarterly report' })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'source' })).toHaveAttribute('href', 'https://example.com/report.pdf')
     expect(screen.getByText('ingest draft').tagName.toLowerCase()).toBe('strong')
     expect(screen.queryByText(/linx-source-block/)).not.toBeInTheDocument()
@@ -5217,7 +5217,7 @@ describe('FileDetailPane', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.getByRole('button', { name: '看板' })).toBeInTheDocument()
 
-    expect(screen.getByText('新白板')).toBeInTheDocument()
+    expect(await screen.findByText('新白板')).toBeInTheDocument()
 
     fireEvent.pointerDown(screen.getByRole('button', { name: '+ 视图' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '原文' }))
