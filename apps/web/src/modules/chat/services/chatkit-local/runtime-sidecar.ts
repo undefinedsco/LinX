@@ -8,7 +8,7 @@ import {
   type SolidDatabase,
 } from '@undefineds.co/models'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
-import { isPodFileTool } from './pod-file-tools'
+import { isPodFileTool } from './pod-file-tool-meta'
 import { queryClient } from '@/providers/query-provider'
 
 const POLICY_VERSION = 'phase4-inbox-v1'

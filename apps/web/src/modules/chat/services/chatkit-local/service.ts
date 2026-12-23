@@ -41,25 +41,8 @@ import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
 import { pairingMarker, relayNotice } from './relay-commands'
 import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
-import {
-  CLOUD_POD_DISK_TOOLS,
-  describePodFileToolProgress,
-  executePodFileTool,
-  isPodFileTool,
-} from './pod-file-tools'
-import {
-  createTurnDispatcher,
-  describeTaskManagementToolProgress,
-  executeTaskManagementTool,
-  isTaskManagementTool,
-  TASK_MANAGEMENT_TOOLS,
-} from './task-management-tools'
-import {
-  XpodTasksClient,
-  type RemoteSuperAgentChatConfig,
-} from '@/modules/tasks/xpod-tasks-client'
-import { toAutoJudgeGrant } from '@linx/agent-runtime/auto-judge'
-import { grantAppliesToAgent } from '@/modules/inbox/domain/grant-agent'
+import { isPodFileTool } from './pod-file-tool-meta'
+import type { RemoteSuperAgentChatConfig } from '@/modules/tasks/xpod-tasks-client'
 import { normalizeMessageCitation, withCitedSource } from '../../domain/message-citation'
 import {
   inferMarkdownLinkAnnotations,
@@ -1380,6 +1363,7 @@ export class LocalChatKitService {
           text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '设备'}…`,
         } as ThreadStreamEvent
         const podUrl = resolveCurrentPodBaseUrl(this.db)
+        const { XpodTasksClient } = await import('@/modules/tasks/xpod-tasks-client')
         const client = new XpodTasksClient({
           apiOrigin: remoteSuperAgent.origin,
           podUrl,
@@ -1941,6 +1925,7 @@ export class LocalChatKitService {
     toolItem: { name: string; arguments: Record<string, unknown> },
     context: StoreContext,
   ): Promise<string> {
+    const { executePodFileTool } = await import('./pod-file-tools')
     const isReadOnlyTool = toolItem.name === 'pod_list_files'
       || toolItem.name === 'pod_search_files'
       || toolItem.name === 'pod_read_file'
@@ -1956,7 +1941,29 @@ export class LocalChatKitService {
         files: {} as any,
       })
     }
-    const files = await import('@/modules/files')
+    const [
+      { stageAiDraft },
+      { writeAiCellChange },
+      { stageAiColumnChange },
+      { createRawTextResource, readRawTextResource, saveRawTextResource },
+      { toAutoJudgeGrant },
+      { grantAppliesToAgent },
+    ] = await Promise.all([
+      import('@/modules/files/data/proposal/ai-draft-commands'),
+      import('@/modules/files/data/proposal/ai-cell-change-commands'),
+      import('@/modules/files/data/proposal/ai-column-change-commands'),
+      import('@/modules/files/data/pod-adapter'),
+      import('@linx/agent-runtime/auto-judge'),
+      import('@/modules/inbox/domain/grant-agent'),
+    ])
+    const files = {
+      stageAiDraft,
+      writeAiCellChange,
+      stageAiColumnChange,
+      createRawTextResource,
+      readRawTextResource,
+      saveRawTextResource,
+    }
     const chatId = readChatIdFromThread(thread)
     const chat = chatId ? await this.findChatById(chatId).catch(() => null) : null
     const agentIds: string[] = Array.isArray(chat?.participants)
@@ -2500,10 +2507,19 @@ export class LocalChatKitService {
     ) => AsyncIterable<ModelStreamChunk>
   }): AsyncGenerator<ThreadStreamEvent, void> {
     const MAX_TOOL_ROUNDS = 5
-    const dispatch = createTurnDispatcher()
     const loopMessages: ModelMessage[] = [...input.messages]
-    const tools = input.enablePodDiskTools
-      ? [...CLOUD_POD_DISK_TOOLS, ...TASK_MANAGEMENT_TOOLS]
+    let podFileTools: typeof import('./pod-file-tools') | null = null
+    let taskManagementTools: typeof import('./task-management-tools') | null = null
+    let dispatch: ReturnType<typeof import('./task-management-tools').createTurnDispatcher> | undefined
+    if (input.enablePodDiskTools) {
+      ;[podFileTools, taskManagementTools] = await Promise.all([
+        import('./pod-file-tools'),
+        import('./task-management-tools'),
+      ])
+      dispatch = taskManagementTools.createTurnDispatcher()
+    }
+    const tools = podFileTools && taskManagementTools
+      ? [...podFileTools.CLOUD_POD_DISK_TOOLS, ...taskManagementTools.TASK_MANAGEMENT_TOOLS]
       : undefined
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
@@ -2562,18 +2578,28 @@ export class LocalChatKitService {
         })),
       })
 
+      if (!podFileTools || !taskManagementTools) {
+        ;[podFileTools, taskManagementTools] = await Promise.all([
+          import('./pod-file-tools'),
+          import('./task-management-tools'),
+        ])
+      }
+      if (!dispatch) {
+        dispatch = taskManagementTools.createTurnDispatcher()
+      }
+
       for (const call of calls) {
-        const isTaskManagement = isTaskManagementTool(call.name)
+        const isTaskManagement = taskManagementTools.isTaskManagementTool(call.name)
         yield {
           type: 'progress_update',
           icon: isTaskManagement ? 'settings-slider' : 'folder',
           text: isTaskManagement
-            ? describeTaskManagementToolProgress(call.name)
-            : describePodFileToolProgress(call.name),
+            ? taskManagementTools.describeTaskManagementToolProgress(call.name)
+            : podFileTools.describePodFileToolProgress(call.name),
         } as ThreadStreamEvent
         const parsedArgs = parseJsonToolArguments(call.argumentsText)
         const output = isTaskManagement
-          ? await executeTaskManagementTool(call.name, parsedArgs, {
+          ? await taskManagementTools.executeTaskManagementTool(call.name, parsedArgs, {
               dispatch,
               webId: this.webId,
               podRootUri: resolveCurrentPodBaseUrl(this.db),
