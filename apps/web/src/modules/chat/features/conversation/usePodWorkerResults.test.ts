@@ -118,6 +118,21 @@ describe('usePodWorkerResults', () => {
     await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2))
   })
 
+  it('looks at once when the person comes back to the chat', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    try {
+      listTasks.mockResolvedValue([task()])
+      const { refresh } = open()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(listTasks).not.toHaveBeenCalled()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    } finally {
+      hidden.mockRestore()
+    }
+  })
+
   it('looks for questions of the device while a task of this chat is open', async () => {
     listTasks.mockResolvedValue([task()])
     const { rerender, props, refresh } = open()

@@ -119,14 +119,23 @@ export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId,
       if (open) refreshInboxRequests()
       return open
     }
+    let checking = false
     const poll = async () => {
+      if (checking) return
+      clearTimeout(timer)
+      checking = true
       const open = document.hidden || await check().catch(() => true)
+      checking = false
       if (open && !cancelled) timer = setTimeout(() => { void poll() }, POLL_MS)
     }
+    // Someone coming back to the chat is looking for the outcome now.
+    const onVisible = () => { if (!document.hidden) void poll() }
+    document.addEventListener('visibilitychange', onVisible)
     void poll()
     return () => {
       cancelled = true
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [addNotes, agent, authFetch, chatId, messageCount, podBaseUrl, ready, webId])
 }
