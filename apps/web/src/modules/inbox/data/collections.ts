@@ -54,6 +54,7 @@ import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-age
 import { grantShapeForApproval, isFileEditApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
 import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
 import { approvalAutoPhase } from '../domain/auto-judge-view'
+import { isRequestExpired } from '../domain/request-state'
 import type { InboxItem, InboxItemCategory, InboxItemKind } from '../domain/inbox-item'
 
 export type { InboxItem, InboxItemCategory, InboxItemKind }
@@ -348,7 +349,8 @@ function buildApprovalItem(approval: ApprovalRow, approvals: ApprovalRow[], now:
     approvalId: approval.id,
   }
   const signIn = readAgentSignIn(approval)
-  if (!signIn) return item
+  // The device stops waiting at the deadline and need not come back to say so.
+  if (!signIn) return isRequestExpired(approval, new Date(now)) ? { ...item, status: 'expired' } : item
   const status = signInStatus(approval, approvals, now)
   return {
     ...item,
@@ -805,13 +807,13 @@ export const inboxOps = {
   },
 }
 
-/** The current time, renewed whenever a pending sign-in runs out. */
-function useSignInClock(approvals: readonly ApprovalRow[] | undefined, enabled: boolean): number {
+/** The current time, renewed whenever a pending approval or sign-in runs out. */
+function useApprovalClock(approvals: readonly ApprovalRow[] | undefined, enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!enabled) return
     const expiries = (approvals ?? []).flatMap((approval) => {
-      if (approval.status !== 'pending' || !isAgentSignInAction(approval.action)) return []
+      if (approval.status !== 'pending') return []
       const expiresAt = signInExpiry(approval)
       return expiresAt !== null && expiresAt > now ? [expiresAt] : []
     })
@@ -830,7 +832,7 @@ export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?:
   const notifications = useLiveQuery(inboxNotificationCollection)
   const inputRequests = useLiveQuery(inputRequestCollection)
   const enabled = options?.enabled ?? true
-  const now = useSignInClock(approvals.data as ApprovalRow[] | undefined, enabled)
+  const now = useApprovalClock(approvals.data as ApprovalRow[] | undefined, enabled)
   const data = useMemo(() => {
     if (!enabled) return []
     return filterInboxItems(buildInboxItems(

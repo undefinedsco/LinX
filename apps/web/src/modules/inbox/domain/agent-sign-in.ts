@@ -144,7 +144,7 @@ export function describeSignInStatus(status: string | null | undefined): string 
     case 'expired':
       return '登录已过期，任务没有继续'
     case 'cancelled':
-      return '已换成新的登录请求'
+      return '这个登录请求已作废，不用再处理'
     default:
       return null
   }
@@ -159,7 +159,7 @@ export function signInStatusLabel(status: string | null | undefined): string {
     case 'expired':
       return '已过期'
     case 'cancelled':
-      return '已替换'
+      return '已作废'
     default:
       return '待登录'
   }
