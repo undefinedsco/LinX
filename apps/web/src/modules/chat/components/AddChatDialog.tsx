@@ -414,7 +414,7 @@ export function AddChatDialog({ onCreated }: AddChatDialogProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && closeAddDialog()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{getTitle()}</DialogTitle>
           <DialogDescription>{getDescription()}</DialogDescription>

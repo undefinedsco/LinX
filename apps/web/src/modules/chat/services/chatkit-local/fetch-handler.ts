@@ -21,6 +21,7 @@ import {
 import { nowTimestamp, type Attachment, type StreamingReq, type ThreadItem, type ThreadMetadata, type ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { createRelayReceipts } from './relay-receipts'
 import { LocalChatKitStore } from './store'
 import { LocalChatKitService } from './service'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
@@ -83,7 +84,9 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     store.seedKnownThreads(initialThread.metadata.chat_id, knownThreads)
   }
   const runtimeCache = getLocalChatKitRuntimeCache(db, webId)
+  const receipts = createRelayReceipts(db, (thread, uri, signal) => store.readRelayReply(thread, uri, signal))
   const service = new LocalChatKitService({
+    onRelaySaved: receipts.expectReply,
     store,
     db,
     webId,
@@ -284,6 +287,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     return { uri: sourceUrl.href, name: versionName, createdAt }
   }
   const conversation: LocalConversationApi = {
+    subscribe: receipts.subscribe,
     load: (threadId, chatId) => (chatId
       ? service.loadChatConversation(chatId, threadId, {})
       : service.loadConversation(threadId, {})),
@@ -307,6 +311,21 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
       if (created.type !== 'non_streaming') throw new Error('附件创建失败')
       const attachment = JSON.parse(created.json) as Attachment
       return service.uploadAttachment(attachment.id, file.blob, file.mimeType, signal)
+    },
+    async addNotes(chatId, threadId, notes) {
+      if (!isAvailable()) throw new Error('当前空间连接尚未恢复，请稍后重试。')
+      const { items, alternates } = await service.loadChatConversation(chatId, threadId, {})
+      const saved = new Set([...items, ...alternates].map(({ item }) => item.id))
+      for (const note of notes.filter(({ id }) => !saved.has(id))) {
+        await store.addThreadItem(threadId, {
+          id: note.id,
+          thread_id: threadId,
+          type: 'assistant_message',
+          content: [{ type: 'output_text', text: note.text }],
+          status: 'completed',
+          created_at: note.createdAt,
+        } as ThreadItem, {})
+      }
     },
     async feedback(threadId, itemIds, kind) {
       if (!isAvailable()) throw new Error('当前空间连接尚未恢复，请稍后重试。')
@@ -338,6 +357,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
   }
   localFetch.conversation = conversation
   localFetch.dispose = () => {
+    receipts.dispose()
     interruptActiveStreams()
     store.dispose()
   }
@@ -549,7 +569,16 @@ export type LocalChatKitFetch = typeof fetch & {
   dispose: () => void
 }
 
+export interface ConversationNote {
+  id: string
+  text: string
+  /** Seconds, like every ChatKit item. */
+  createdAt: number
+}
+
 export interface LocalConversationApi {
+  /** Signals when a remote writer has delivered new conversation items. */
+  subscribe?: (listener: () => void) => () => void
   /** With `chatId`, every thread of the chat merged into one timeline. */
   load: (threadId: string, chatId?: string) => Promise<{
     thread: ThreadMetadata
@@ -568,6 +597,8 @@ export interface LocalConversationApi {
   /** Two-phase upload collapsed into one call; returns the stored attachment. */
   uploadAttachment: (file: { name: string; mimeType: string; blob: Blob }, signal?: AbortSignal) => Promise<Attachment>
   run: (request: StreamingReq, signal?: AbortSignal) => AsyncIterable<ThreadStreamEvent>
+  /** Saves messages the assistant did not generate in a run; one the chat already has is left alone. */
+  addNotes?: (chatId: string, threadId: string, notes: readonly ConversationNote[]) => Promise<void>
   /** 👍 / 👎 on saved items; written to the item's rich content in the Pod. */
   feedback?: (threadId: string, itemIds: string[], kind: 'positive' | 'negative') => Promise<void>
 }

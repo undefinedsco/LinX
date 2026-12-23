@@ -197,7 +197,7 @@ export function WelcomeConversation(props: SecretaryWelcomeProps & { chatId: str
           </div>
         </div>
         <div className="border-t border-border px-4 py-3">
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-lg border border-border bg-card px-2 py-1.5">
+          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-lg border border-border bg-card px-2 py-1.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
             <textarea
               aria-label="消息"
               rows={1}
@@ -211,7 +211,7 @@ export function WelcomeConversation(props: SecretaryWelcomeProps & { chatId: str
                   props.onSubmit()
                 }
               }}
-              className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none"
+              className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
             />
             <Button size="sm" disabled={!canSend} onClick={() => { finish(true); props.onSubmit() }}>
               <Send className="mr-1 h-3.5 w-3.5" aria-hidden="true" />发送

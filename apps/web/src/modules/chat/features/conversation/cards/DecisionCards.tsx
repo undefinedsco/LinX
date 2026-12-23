@@ -5,6 +5,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { decisionKind, decisionOutcome, describeDecisionOutcome } from '@/modules/inbox/domain/decision-card'
+import { isDevicePermission } from '@/modules/inbox/domain/device-permission'
+import { isGrantableApproval } from '@/modules/inbox/domain/grant-shape'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { isSecretInputRequest, parseInputRequestOptions } from '@/modules/inbox/domain/input-request'
 import { AgentSignInForm } from '@/modules/inbox/ui/AgentSignInForm'
@@ -59,6 +61,8 @@ function useActionState() {
 }
 
 function plainDetail(item: InboxItem): Array<[string, string]> {
+  // Its context is a fixed notice for every request; the card already says it.
+  if (isDevicePermission(item.approval?.action)) return []
   const context = item.approval?.context ?? item.inputRequest?.context
   if (!context) return []
   try {
@@ -168,6 +172,7 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
 
   const busy = state.busy
   const detail = plainDetail(item)
+  const grantable = isGrantableApproval(approval)
   const command = variant === 'command' ? readPermissionCommand(approval) : null
 
   const decide = (withDelegate: boolean) => {
@@ -228,7 +233,9 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
           <Button size="sm" disabled={busy !== null} onClick={() => askApprove(false)}>
             {busy === 'approve' ? '正在允许…' : '允许这一次'}
           </Button>
-          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => askApprove(true)}>以后交给 LinX 判断</Button>
+          {grantable ? (
+            <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => askApprove(true)}>以后交给 LinX 判断</Button>
+          ) : null}
         </div>
       ) : (
         <>
@@ -240,16 +247,18 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
               {busy === 'approve' ? '正在批准…' : state.error ? '再试一次' : '批准这一次'}
             </Button>
           </div>
-          <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              className="h-3.5 w-3.5 accent-primary"
-              checked={delegate}
-              disabled={busy !== null}
-              onChange={(event) => setDelegate(event.target.checked)}
-            />
-            以后这类交给 LinX 判断（授权）
-          </label>
+          {grantable ? (
+            <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={delegate}
+                disabled={busy !== null}
+                onChange={(event) => setDelegate(event.target.checked)}
+              />
+              以后这类交给 LinX 判断（授权）
+            </label>
+          ) : null}
         </>
       )}
       <ConfirmDialog
@@ -319,7 +328,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
       <button
         type="button"
         onClick={() => setDeferred(false)}
-        className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted/40"
+        className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
       >
         <span className="truncate">稍后处理：<span className="text-foreground">{question}</span></span>
         <span className="shrink-0 text-primary">展开</span>
@@ -345,7 +354,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
                 aria-checked={answer === option.value}
                 onClick={() => setAnswer(option.value)}
                 className={cn(
-                  'rounded-md border px-2.5 py-1 text-xs',
+                  'rounded-md border px-2.5 py-1 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0',
                   answer === option.value ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted/50',
                 )}
               >
@@ -361,7 +370,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
             aria-label={question}
             value={answer}
             onChange={(event) => setAnswer(event.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
           />
         ) : (
           <Textarea

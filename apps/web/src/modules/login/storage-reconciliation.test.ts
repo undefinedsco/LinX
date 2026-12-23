@@ -409,4 +409,28 @@ describe('storage-reconciliation', () => {
       managementUrl: 'https://solid.example.net/.account/account/',
     })
   })
+
+  it('times out a hung WebID profile fetch after 5 seconds', async () => {
+    vi.useFakeTimers()
+    let aborted = false
+    const hangingFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => (
+      new Promise<Response>((_resolve, _reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+        })
+      })
+    ))
+    vi.stubGlobal('fetch', hangingFetch)
+
+    const resultPromise = detectStorageConflict({
+      webId: 'https://id.undefineds.co/alice/profile/card#me',
+      storageProviderUrl: 'https://id.undefineds.co',
+      storageProviderPublicUrl: 'https://id.undefineds.co/',
+    })
+    const assertion = expect(resultPromise).rejects.toThrow(/timed out after 5000 ms/i)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    await assertion
+    expect(aborted).toBe(true)
+  })
 })

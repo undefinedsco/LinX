@@ -324,7 +324,7 @@ function FieldRow({
           id={`profile-field-${spec.key}`}
           autoFocus
           value={draft}
-          className="h-[30px] flex-1 rounded-md border border-primary bg-background px-2 text-[13px] shadow-[0_0_0_3px_hsl(var(--primary)/0.14)] outline-none"
+          className="h-[30px] flex-1 rounded-md border border-ring bg-background px-2 text-[13px] outline-none ring-1 ring-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
           onChange={(event) => onFinish('save', event.target.value)}
           onBlur={() => onFinish('cancel')}
           onKeyDown={(event) => {
@@ -346,14 +346,14 @@ function FieldRow({
     return (
       <div className="flex min-h-11 items-center gap-2.5 px-3.5 text-sm">
         <label htmlFor={`profile-field-${spec.key}`} className="w-[72px] shrink-0">{spec.label}</label>
-        <span className="flex h-[30px] flex-1 items-center gap-2 rounded-md border border-primary bg-background px-2.5 shadow-[0_0_0_3px_hsl(var(--primary)/0.14)]">
+        <span className="flex h-[30px] flex-1 items-center gap-2 rounded-md border border-ring bg-background px-2.5 ring-1 ring-ring">
           <input
             id={`profile-field-${spec.key}`}
             autoFocus
             type={spec.inputType ?? 'text'}
             value={draft}
             maxLength={spec.maxLength}
-            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
             onChange={(event) => onDraftChange(event.target.value)}
             onBlur={() => onFinish('save')}
             onKeyDown={(event) => {
@@ -382,7 +382,7 @@ function FieldRow({
       type="button"
       disabled={disabled}
       aria-label={`${spec.label}，${text || '不填'}`}
-      className="flex min-h-11 w-full items-center gap-2.5 px-3.5 text-left text-sm hover:bg-layout-list-hover disabled:cursor-default disabled:hover:bg-transparent"
+      className="flex min-h-11 w-full items-center gap-2.5 px-3.5 text-left text-sm outline-none hover:bg-layout-list-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-default disabled:hover:bg-transparent"
       onClick={onStart}
     >
       <span className="w-[72px] shrink-0">{spec.label}</span>

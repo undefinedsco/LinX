@@ -61,26 +61,20 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* In the shell dialog the close button sits top-right; keep the actions clear of it. */}
-      <div className={cn('flex h-12 shrink-0 items-center gap-3 border-b border-border px-5', inDialog && 'pr-14')}>
-        <h1 className="text-sm font-semibold">{inDialog ? `${agent.name} · 做事的方法` : agent.name}</h1>
-        <span className="text-xs text-muted-foreground">
-          {agent.isDefault ? '默认方法 · 这个助手的所有会话都会用' : '这个助手的所有会话都会用'}
-        </span>
-        <span className="flex-1" />
-        {changed ? (
-          <>
-            <span className="text-xs text-muted-foreground">有改动</span>
-            <Button variant="outline" size="sm" onClick={discard}>放弃</Button>
-            <Button size="sm" onClick={() => setIsReviewOpen(true)}>保存…</Button>
-          </>
-        ) : (
-          <span className="text-xs text-muted-foreground">已保存</span>
-        )}
+      {/* In the shell dialog the close button sits top-right; keep the heading clear of it. */}
+      <div className="shrink-0 border-b border-border px-4 py-3 sm:px-6">
+        <div className={cn('flex min-w-0 flex-col gap-0.5', inDialog && 'pr-9')}>
+          <h1 className="truncate text-sm font-semibold leading-5">
+            {inDialog ? `${agent.name} · 做事的方法` : agent.name}
+          </h1>
+          <span className="truncate text-xs leading-4 text-muted-foreground">
+            {agent.isDefault ? '默认方法 · 这个助手的所有会话都会用' : '这个助手的所有会话都会用'}
+          </span>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto flex w-full max-w-[640px] flex-col gap-3 px-6 py-6">
+        <div className="mx-auto flex w-full max-w-[640px] flex-col gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-6">
           <p className="text-xs text-muted-foreground">助手每次做事都会按这里来。没写的部分按通用方式做。</p>
 
           <MethodField label="目标" htmlFor="my-ai-method-goal">
@@ -89,7 +83,7 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
               value={sections.goal}
               onChange={(event) => update({ goal: event.target.value })}
               placeholder="例如：帮书店两个人把活动和日常运营做好，省时间、少维护。"
-              className="min-h-[64px] bg-card text-sm leading-6"
+              className="min-h-[84px] bg-card text-sm leading-6 sm:min-h-[72px]"
             />
           </MethodField>
 
@@ -103,12 +97,12 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
                     onChange={(event) => update({
                       criteria: sections.criteria.map((item, itemIndex) => (itemIndex === index ? event.target.value : item)),
                     })}
-                    className="bg-card text-sm"
+                    className="min-w-0 flex-1 bg-card text-sm"
                   />
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 shrink-0"
+                    className="h-9 w-9 shrink-0 sm:h-8 sm:w-8"
                     aria-label={`删除判断标准 ${index + 1}`}
                     onClick={() => update({ criteria: sections.criteria.filter((_, itemIndex) => itemIndex !== index) })}
                   >
@@ -134,7 +128,7 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
               value={sections.exceptions}
               onChange={(event) => update({ exceptions: event.target.value })}
               placeholder="例如：活动前一天的紧急变化，可以直接在群里通知，不用等我。"
-              className="min-h-[64px] bg-card text-sm leading-6"
+              className="min-h-[84px] bg-card text-sm leading-6 sm:min-h-[72px]"
             />
           </MethodField>
 
@@ -159,9 +153,24 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
         </div>
       </div>
 
+      <div
+        data-testid="method-editor-footer"
+        className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 border-t border-border bg-background px-4 py-3 sm:px-6"
+      >
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {changed ? '有改动' : '已保存'}
+        </span>
+        {changed ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" size="sm" onClick={discard}>放弃</Button>
+            <Button size="sm" onClick={() => setIsReviewOpen(true)}>保存…</Button>
+          </div>
+        ) : null}
+      </div>
+
       <Dialog open={isReviewOpen} onOpenChange={setIsReviewOpen}>
-        <DialogContent className="sm:max-w-[520px]">
-          <DialogHeader>
+        <DialogContent className="p-4 sm:max-w-[520px] sm:p-6">
+          <DialogHeader className="pr-6 text-left">
             <DialogTitle>保存“{agent.name}”的方法？</DialogTitle>
             <DialogDescription>以后的工作按新的方法；正在进行的那一次不受影响。</DialogDescription>
           </DialogHeader>

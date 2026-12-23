@@ -40,6 +40,7 @@ describe('decision cards', () => {
   it('maps every finished state to an outcome', () => {
     expect(decisionOutcome(approval('approved'))).toBe('approved')
     expect(decisionOutcome(approval('rejected'))).toBe('rejected')
+    expect(decisionOutcome({ ...approval('pending'), status: 'expired' })).toBe('expired')
     expect(decisionOutcome(input('resolved'))).toBe('answered')
     expect(decisionOutcome(input('expired'))).toBe('expired')
     expect(decisionOutcome(input('cancelled'))).toBe('withdrawn')

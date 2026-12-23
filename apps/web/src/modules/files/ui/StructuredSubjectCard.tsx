@@ -99,7 +99,7 @@ export function StructuredSubjectCard({
       aria-label={model.title}
       className={cn(
         'group relative min-h-28 rounded-md border border-border/50 bg-background px-3 py-2 text-left text-xs shadow-sm outline-none transition-colors',
-        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+        'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0',
         selected && 'border-primary/70 bg-primary/5',
         dragging && 'opacity-60',
       )}
@@ -122,7 +122,7 @@ export function StructuredSubjectCard({
           type="button"
           aria-label={`预览 ${model.title}`}
           title="预览"
-          className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0"
           data-structured-card-action="true"
           onClick={(event) => {
             event.stopPropagation()

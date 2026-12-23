@@ -35,6 +35,7 @@ import { appendChatReconcilerMetadata, reconcileChatAppend } from '@linx/agent-r
 import { normalizeAssistantReplay, normalizeClientToolCallItem } from './tool-call-protocol'
 import { MAX_ATTACHMENT_BYTES } from './attachment-content'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
+import { notifyUserMessagePersisted } from '../../data/message-sync-events'
 
 const DEFAULT_CHAT_ID = 'default'
 // Managed Pods can take more than 30 seconds for a cold RDF lookup while the
@@ -71,6 +72,8 @@ const MESSAGE_QUERY_COLUMNS = {
   metadata: (Message as any).metadata,
   createdAt: (Message as any).createdAt,
 }
+
+const RELAY_QUERY_COLUMNS = { ...MESSAGE_QUERY_COLUMNS, replyTo: messageResource.replyTo }
 
 function scopedMessageTableForChat(chatId: string): typeof Message {
   const endpoint = typeof (Message as any)?.getSparqlEndpoint === 'function'
@@ -452,10 +455,11 @@ function parseStoredThreadItem(value: unknown, fallbackThreadId: string, fallbac
       : parsedValue
     ) as Partial<ThreadItem> | null
     const isStoredMessage = parsed?.type === 'user_message' || parsed?.type === 'assistant_message'
+    const isStoredSystemNotice = parsed?.type === 'system_notice' && typeof (parsed as any).content === 'string'
     const isStoredToolCall = parsed?.type === 'client_tool_call' && typeof (parsed as any).call_id === 'string'
     const isStoredGeneratedImage = parsed?.type === 'generated_image'
       && ((parsed as any).image === null || typeof (parsed as any).image?.id === 'string')
-    if (!parsed || (!isStoredMessage && !isStoredToolCall && !isStoredGeneratedImage)) {
+    if (!parsed || (!isStoredMessage && !isStoredSystemNotice && !isStoredToolCall && !isStoredGeneratedImage)) {
       return null
     }
 
@@ -555,6 +559,7 @@ function threadItemToMessageRecord(item: ThreadItem): {
       ))
     const hasExtendedState = Array.isArray(item.attachments) && item.attachments.length > 0
       || typeof (item as ThreadItem & { feedback?: unknown }).feedback === 'string'
+      || Boolean(item.error)
       || hasConversationMetadata
       || hasAnnotations
       || Array.isArray((item as ThreadItem & { artifacts?: unknown }).artifacts)
@@ -574,16 +579,25 @@ function threadItemToMessageRecord(item: ThreadItem): {
       ? (item as any).name || item.type
       : item.type === 'generated_image'
         ? item.attachment?.name ?? item.image?.id ?? item.type
-        : JSON.stringify(item),
+        : item.type === 'system_notice'
+          ? item.content
+          : JSON.stringify(item),
     role: MessageRole.SYSTEM,
     status: typeof (item as any).status === 'string' ? (item as any).status : null,
     richContent: item.type === 'client_tool_call'
       ? createClientToolCallRichContent(item)
-      : JSON.stringify(item),
+      : JSON.stringify(storageItem),
   }
 }
 
-function messageRecordToItem(record: any, threadId: string): ThreadItem {
+function messageRecordToItem(record: any, threadId: string): ThreadItem & { replyTo?: string } {
+  const item = decodeMessageRecord(record, threadId)
+  return item.type === 'assistant_message' && typeof record.replyTo === 'string'
+    ? { ...item, replyTo: record.replyTo }
+    : item
+}
+
+function decodeMessageRecord(record: any, threadId: string): ThreadItem {
   const createdAt = record.createdAt
     ? Math.floor(new Date(record.createdAt).getTime() / 1000)
     : nowTimestamp()
@@ -607,12 +621,24 @@ function messageRecordToItem(record: any, threadId: string): ThreadItem {
       created_at: createdAt,
     } as ThreadItem
   }
+  if (record.role === MessageRole.SYSTEM) {
+    return {
+      id: itemId,
+      thread_id: threadId,
+      ...(maker ? { maker } : {}),
+      type: 'system_notice',
+      content: typeof record.content === 'string' ? record.content : '',
+      ...(typeof record.status === 'string' && record.status ? { status: record.status } : {}),
+      created_at: createdAt,
+    } as ThreadItem
+  }
+  const assistantText = typeof record.content === 'string' ? record.content : ''
   return normalizeAssistantReplay({
     id: itemId,
     thread_id: threadId,
     ...(maker ? { maker } : {}),
     type: 'assistant_message',
-    content: [{ type: 'output_text', text: record.content || '', annotations: [] } as any],
+    content: assistantText ? [{ type: 'output_text', text: assistantText, annotations: [] } as any] : [],
     attachments: [],
     status: record.status || 'completed',
     created_at: createdAt,
@@ -624,7 +650,14 @@ function shouldUpdateAssistantSummary(
   previousItem: ThreadItem | undefined,
   nextRecord: ReturnType<typeof threadItemToMessageRecord>,
 ): boolean {
-  if (item.type !== 'assistant_message' || nextRecord.status === 'in_progress') return false
+  if (
+    item.type !== 'assistant_message'
+    || nextRecord.status === MessageStatus.IN_PROGRESS
+    || nextRecord.status === MessageStatus.FAILED
+    || !nextRecord.content.trim()
+  ) {
+    return false
+  }
   if (!previousItem || previousItem.type !== 'assistant_message') return true
 
   const previousRecord = threadItemToMessageRecord(previousItem)
@@ -872,7 +905,8 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const normalizedOrder = normalizeThreadItemOrder(order)
     const scopedTable = scopedMessageTableForChat(chatId)
     const createOrderedQuery = (table: typeof Message) => {
-      let query: any = this.db.select(MESSAGE_QUERY_COLUMNS as any).from(table as any).where({ thread })
+      const columns = chatId === '__secretary__' ? RELAY_QUERY_COLUMNS : MESSAGE_QUERY_COLUMNS
+      let query: any = this.db.select(columns).from(table as any).where({ thread })
       if (typeof query.orderBy === 'function') {
         query = query.orderBy(
           normalizedOrder === 'desc' ? desc((Message as any).createdAt) : asc((Message as any).createdAt),
@@ -1530,6 +1564,30 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     }
   }
 
+  /** Read only the persisted answer to this command. Other items, including
+   * unsent edits and later sends, keep their existing cache entries. */
+  async readRelayReply(threadId: string, replyTo: string, signal: AbortSignal): Promise<boolean> {
+    const chatId = await this.getThreadChatId(threadId)
+    if (signal.aborted || chatId !== '__secretary__') return false
+    const thread = this.buildThreadUri(chatId, extractThreadId(threadId) ?? threadId)
+    const rows = await withTimeout(
+      this.db.select(RELAY_QUERY_COLUMNS)
+        .from(scopedMessageTableForChat(chatId))
+        .where({ thread, replyTo }).limit(2).execute(),
+      POD_MESSAGE_QUERY_TIMEOUT_MS,
+      'Timed out reading a relay reply',
+    )
+    if (signal.aborted || rows.length !== 1) return false
+    const [row] = rows
+    if (row.thread !== thread || row.replyTo !== replyTo || row.role !== MessageRole.ASSISTANT
+      || resourceUrlFromIri(this.resolveMessageIri(row)) !== resourceUrlFromIri(replyTo)) return false
+    const item = messageRecordToItem(row, threadId)
+    if (item.type !== 'assistant_message' || item.status !== 'completed') return false
+    this.cacheMessageRow(item.id, row)
+    this.upsertCachedThreadItem(threadId, item)
+    return true
+  }
+
   async refreshThreadItems(threadId: string, context: StoreContext): Promise<void> {
     await this.completeThreadItemLoadPromises.get(threadId)
     // Every local write updates the in-memory item cache synchronously. ChatKit
@@ -1624,7 +1682,19 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     this.recentlyCreatedIds.add(item.id)
     this.upsertCachedThreadItem(threadId, item)
     this.locallyMutatedThreadIds.add(threadId)
-    if (item.type === 'user_message' || (item.type === 'assistant_message' && status !== 'in_progress')) {
+    if (item.type === 'user_message') {
+      notifyUserMessagePersisted()
+    }
+    const shouldUpdateSummary = (
+      (item.type === 'user_message' && content.trim().length > 0)
+      || (
+        item.type === 'assistant_message'
+        && status !== MessageStatus.IN_PROGRESS
+        && status !== MessageStatus.FAILED
+        && content.trim().length > 0
+      )
+    )
+    if (shouldUpdateSummary) {
       await this.updateChatSummaryBestEffort(chatId, messageId, content, createdAt)
     }
   }
@@ -1645,6 +1715,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       await this.directPatchMessage(messageIri, content, richContent, status)
       this.upsertCachedThreadItem(threadId, item)
       this.locallyMutatedThreadIds.add(threadId)
+      if (item.type === 'user_message') {
+        notifyUserMessagePersisted()
+      }
       if (shouldUpdateAssistantSummary(item, cachedItem, nextRecord)) {
         const chatId = await this.getThreadChatId(threadId)
         await this.updateChatSummaryBestEffort(chatId, rowId, content, new Date(item.created_at * 1000))
@@ -1675,6 +1748,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       await this.directPatchMessage(messageIri, content, richContent, status)
       this.upsertCachedThreadItem(threadId, item)
       this.locallyMutatedThreadIds.add(threadId)
+      if (item.type === 'user_message') {
+        notifyUserMessagePersisted()
+      }
       if (shouldUpdateAssistantSummary(item, storedItem, nextRecord)) {
         const chatId = await this.getThreadChatId(threadId)
         await this.updateChatSummaryBestEffort(chatId, requireRecordId(existing, 'Message row'), content, new Date(item.created_at * 1000))

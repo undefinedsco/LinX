@@ -6,7 +6,7 @@ vi.mock('../../store', () => ({
   useChatStore: (select: (state: unknown) => unknown) => select({ messageAnchorId: null, clearMessageAnchor: () => undefined }),
 }))
 vi.mock('./cards/TailDecisions', () => ({ TailDecisions: () => null }))
-vi.mock('./ui/Messages', () => ({ UserMessage: () => null, AssistantMessage: () => null }))
+vi.mock('./ui/Messages', () => ({ UserMessage: () => null, AssistantMessage: () => null, SystemMessage: () => null }))
 vi.mock('../../collections', () => ({ useThreadList: () => ({ data: [] }), LINX_DEFAULT_SECRETARY: { chatId: 'linx-chat' } }))
 
 import { ConversationThread } from './ConversationThread'

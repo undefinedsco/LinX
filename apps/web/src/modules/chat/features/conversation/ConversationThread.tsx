@@ -7,7 +7,7 @@ import { useChatStore } from '../../store'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { TailDecisions } from './cards/TailDecisions'
 import { Composer } from './ui/Composer'
-import { AssistantMessage, UserMessage } from './ui/Messages'
+import { AssistantMessage, SystemMessage, UserMessage } from './ui/Messages'
 import { useAskLinxIntoComposer } from './useAskLinxIntoComposer'
 
 /** Scrolls to a message the person jumped to from search, then lets go of the anchor. */
@@ -108,7 +108,7 @@ export function ConversationThread({
             aui.composer().setText(prompt)
             aui.composer().send()
           }) : identity?.isSecretary ? <WelcomeIntroStatic name={identity.agentName} /> : null}
-          <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+          <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage, SystemMessage }} />
           <TailDecisions chatId={chatId} threadId={threadId} />
         </div>
       </ThreadPrimitive.Viewport>

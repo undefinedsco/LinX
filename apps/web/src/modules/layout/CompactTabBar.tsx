@@ -1,6 +1,6 @@
 import { FolderOpen, Inbox, MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { MicroAppId } from './micro-app-registry'
+import { preloadMicroApp, type MicroAppId } from './micro-app-registry'
 
 const TABS: Array<{ id: MicroAppId; label: string; icon: typeof MessageCircle }> = [
   { id: 'chat', label: '对话', icon: MessageCircle },
@@ -42,11 +42,13 @@ export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: C
             aria-label={accessibleName}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors',
+              'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
               active
                 ? 'font-semibold text-primary shadow-[inset_0_2px_0_hsl(var(--primary))]'
                 : 'text-muted-foreground hover:text-foreground',
             )}
+            onPointerDown={() => preloadMicroApp(tab.id)}
+            onMouseEnter={() => preloadMicroApp(tab.id)}
             onClick={() => onNavigate(tab.id)}
           >
             <span className="relative inline-flex items-center justify-center">

@@ -1,3 +1,4 @@
+import { getContainedResourceUrlAll, responseToSolidDataset } from '@inrupt/solid-client'
 import { configureSparqlEngine } from '@undefineds.co/drizzle-solid'
 
 type QueryEngineConstructor = new () => ComunicaEngineLike
@@ -75,6 +76,13 @@ export interface CreateBrowserSparqlEngineOptions {
 }
 
 const MAX_GET_QUERY_URL_LENGTH = 2048
+const LDP_NAMESPACE = 'http://www.w3.org/ns/ldp#'
+const LDP_CONTAINS_IRI = `${LDP_NAMESPACE}contains`
+
+interface LdpContainmentQueryMatch {
+  containerUrl: string
+  variableName: string
+}
 
 let installed = false
 let observersPatched = false
@@ -133,6 +141,19 @@ export function createBrowserSparqlEngine(
         const payload = await fetchSparqlJson(endpointUrl, query, context?.fetch ?? fetch)
         const bindings = parseSparqlBindings(payload)
         return createBindingsStream(bindings)
+      }
+
+      const ldpSourceUrl = resolveSingleLdpSourceUrl(context?.sources)
+      const ldpMatch = ldpSourceUrl ? matchLdpContainmentQuery(query) : null
+      if (ldpSourceUrl && ldpMatch && urlsMatchForContainer(ldpSourceUrl, ldpMatch.containerUrl)) {
+        const fastPathResult = await tryFetchLdpContainmentBindings(
+          ldpMatch.containerUrl,
+          ldpMatch.variableName,
+          context?.fetch ?? fetch,
+        )
+        if (fastPathResult) {
+          return fastPathResult
+        }
       }
 
       const engine = await getFallbackEngine()
@@ -231,6 +252,214 @@ function isSparqlEndpointUrl(candidate: string): boolean {
     return pathname.includes('/-/sparql') || pathname.endsWith('/sparql')
   } catch {
     return false
+  }
+}
+
+function resolveSingleLdpSourceUrl(sources?: SparqlSource[]): string | null {
+  if (!Array.isArray(sources) || sources.length !== 1) {
+    return null
+  }
+
+  const [source] = sources
+  if (!source) {
+    return null
+  }
+
+  const candidate = typeof source === 'string'
+    ? source.trim()
+    : typeof source === 'object' && source.type !== 'sparql' && typeof source.value === 'string'
+      ? source.value.trim()
+      : null
+
+  if (!candidate || !/^https?:\/\//i.test(candidate) || isSparqlEndpointUrl(candidate)) {
+    return null
+  }
+
+  return candidate
+}
+
+function urlsMatchForContainer(sourceUrl: string, queryContainerUrl: string): boolean {
+  if (sourceUrl === queryContainerUrl) {
+    return true
+  }
+  const normalize = (value: string) => (value.endsWith('/') ? value : `${value}/`)
+  return normalize(sourceUrl) === normalize(queryContainerUrl)
+}
+
+function matchLdpContainmentQuery(query: string): LdpContainmentQueryMatch | null {
+  let rest = query.trim()
+  const prefixes = new Map<string, string>()
+
+  const prefixPattern = /^PREFIX\s+([A-Za-z_][\w-]*)?:\s*<([^>\s]+)>\s*/i
+  for (;;) {
+    const prefixMatch = rest.match(prefixPattern)
+    if (!prefixMatch) {
+      break
+    }
+    prefixes.set(prefixMatch[1] ?? '', prefixMatch[2])
+    rest = rest.slice(prefixMatch[0].length)
+  }
+
+  const selectPattern = /^SELECT\s+(?:(?:DISTINCT|REDUCED)\s+)?([?$][A-Za-z_]\w*)\s+(?:WHERE\s*)?\{\s*<([^>\s]+)>\s+(<[^>\s]+>|(?:[A-Za-z_][\w-]*)?:contains)\s+([?$][A-Za-z_]\w*)\s*\.?\s*\}\s*$/i
+  const match = rest.match(selectPattern)
+  if (!match) {
+    return null
+  }
+
+  const [, selectVar, containerUrl, predicateToken, objectVar] = match
+  const selectVarName = selectVar.slice(1)
+  const objectVarName = objectVar.slice(1)
+  if (selectVarName !== objectVarName) {
+    return null
+  }
+
+  if (predicateToken.startsWith('<')) {
+    if (predicateToken.slice(1, -1) !== LDP_CONTAINS_IRI) {
+      return null
+    }
+  } else {
+    const prefixName = predicateToken.slice(0, predicateToken.indexOf(':'))
+    const declaredNamespace = prefixes.get(prefixName)
+    if (declaredNamespace !== undefined) {
+      if (declaredNamespace !== LDP_NAMESPACE) {
+        return null
+      }
+    } else if (prefixName !== 'ldp') {
+      return null
+    }
+  }
+
+  return {
+    containerUrl,
+    variableName: selectVarName,
+  }
+}
+
+async function tryFetchLdpContainmentBindings(
+  containerUrl: string,
+  variableName: string,
+  fetchFn: typeof fetch,
+): Promise<BindingsStreamLike | null> {
+  const response = await fetchFn(containerUrl, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      Accept: 'text/turtle, application/ld+json;q=0.5',
+    },
+  })
+
+  if (!response.ok) {
+    if (response.status === 406) {
+      return null
+    }
+    const responseBody = (await response.text().catch(() => '')).trim()
+    const detail = responseBody ? `: ${responseBody.slice(0, 500)}` : ''
+    throw new Error(`LDP container request returned HTTP ${response.status}${detail}`)
+  }
+
+  const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
+  let containedUrls: string[] | null = null
+
+  if (contentType === 'text/turtle' || contentType === '') {
+    containedUrls = await parseTurtleContainedUrls(response, containerUrl, contentType)
+  } else if (contentType === 'application/ld+json') {
+    containedUrls = await parseJsonLdContainedUrls(response, containerUrl)
+  }
+
+  if (!containedUrls) {
+    return null
+  }
+
+  const uniqueUrls = Array.from(new Set(containedUrls))
+  const bindings = uniqueUrls.map((url) => {
+    const row = new Map<string, RdfTermLike>()
+    row.set(variableName, { termType: 'NamedNode', value: url })
+    return row
+  })
+  return createBindingsStream(bindings)
+}
+
+async function parseTurtleContainedUrls(
+  response: Response,
+  containerUrl: string,
+  contentType: string,
+): Promise<string[] | null> {
+  try {
+    let parseResponse = response
+    if (!contentType) {
+      const headers = new Headers(response.headers)
+      headers.set('Content-Type', 'text/turtle')
+      parseResponse = new Response(await response.text(), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    }
+    if (!parseResponse.url) {
+      Object.defineProperty(parseResponse, 'url', {
+        value: containerUrl,
+        configurable: true,
+      })
+    }
+    const dataset = await responseToSolidDataset(parseResponse)
+    return getContainedResourceUrlAll(dataset)
+  } catch {
+    return null
+  }
+}
+
+async function parseJsonLdContainedUrls(
+  response: Response,
+  containerUrl: string,
+): Promise<string[] | null> {
+  try {
+    const payload = (await response.json()) as unknown
+    const nodes = Array.isArray(payload)
+      ? payload
+      : payload && typeof payload === 'object' && Array.isArray((payload as Record<string, unknown>)['@graph'])
+        ? ((payload as Record<string, unknown>)['@graph'] as unknown[])
+        : payload && typeof payload === 'object'
+          ? [payload]
+          : null
+
+    if (!nodes) {
+      return null
+    }
+
+    const resolveUrl = (value: string): string | null => {
+      try {
+        return new URL(value, containerUrl).toString()
+      } catch {
+        return null
+      }
+    }
+
+    const urls: string[] = []
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue
+      const record = node as Record<string, unknown>
+      const rawId = typeof record['@id'] === 'string' ? resolveUrl(record['@id']) : null
+      if (rawId && !urlsMatchForContainer(rawId, containerUrl)) continue
+
+      const rawContains = record[LDP_CONTAINS_IRI] ?? record['ldp:contains'] ?? record.contains
+      if (!rawContains) continue
+
+      const items = Array.isArray(rawContains) ? rawContains : [rawContains]
+      for (const item of items) {
+        const candidate = typeof item === 'string'
+          ? item
+          : item && typeof item === 'object' && typeof (item as Record<string, unknown>)['@id'] === 'string'
+            ? ((item as Record<string, unknown>)['@id'] as string)
+            : null
+        const resolved = candidate ? resolveUrl(candidate) : null
+        if (resolved) {
+          urls.push(resolved)
+        }
+      }
+    }
+    return urls
+  } catch {
+    return null
   }
 }
 

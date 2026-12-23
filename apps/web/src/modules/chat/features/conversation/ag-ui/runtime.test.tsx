@@ -98,6 +98,37 @@ describe('useLinxConversationRuntime', () => {
     expect(assistant.content.filter((part) => part.type === 'data')).toHaveLength(1)
   })
 
+  it('converts system messages in fromAgUiMessages and marks inline RUN_ERROR in onError', async () => {
+    const converted = fromAgUiMessages([
+      { id: 'sys-1', role: 'system', content: '已切换工作区' },
+      { id: 'sys-empty', role: 'system', content: '   ' },
+    ])
+    expect(converted).toEqual([{ id: 'sys-1', role: 'system', content: '已切换工作区' }])
+
+    const onError = vi.fn()
+    const agent = {
+      threadId: THREAD,
+      abortRun: vi.fn(),
+      async *stream(_input: ConversationRunInput): AsyncGenerator<AgUiEvent, void, void> {
+        yield { type: 'RUN_STARTED', threadId: THREAD, runId: 'r-err' }
+        yield { type: 'TEXT_MESSAGE_START', messageId: 'https://alice.example/a-err', role: 'assistant' }
+        yield { type: 'TEXT_MESSAGE_END', messageId: 'https://alice.example/a-err' }
+        yield { type: 'RUN_ERROR', message: '服务暂不可用' }
+      },
+    }
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent, onError }))
+    await act(async () => {
+      result.current.thread.append('你好')
+    })
+    await waitFor(() => expect(result.current.thread.getState().isRunning).toBe(false))
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { inlineRendered: true })
+    expect(result.current.thread.getState().messages[1]?.status).toEqual({
+      type: 'incomplete',
+      reason: 'error',
+      error: '服务暂不可用',
+    })
+  })
+
   it('creates a sibling branch on reload and delegates cancel to agent.abortRun', async () => {
     let releaseSecondRun: (() => void) | null = null
     const abortRun = vi.fn(() => { releaseSecondRun?.() })

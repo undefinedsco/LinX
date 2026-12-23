@@ -3,6 +3,7 @@ import { formatErrorForUser } from '@/lib/user-facing-errors'
 export interface ConversationExportMessage {
   id?: string | null
   role?: string | null
+  status?: string | null
   content?: string | null
   createdAt?: Date | string | null
   richContent?: string | null
@@ -34,6 +35,12 @@ function displayRole(role: string): string {
 function selectedMessages(messages: ConversationExportMessage[], options: ConversationExportOptions) {
   return messages.filter((message) => {
     if (message.id && options.excludedMessageIds?.has(message.id)) return false
+    if (message.role === 'system') return false
+    if (message.status === 'failed' || message.status === 'in_progress') return false
+    if (message.role === 'assistant') {
+      const trimmed = (message.content ?? '').trim()
+      if (!trimmed || (message.status === 'incomplete' && trimmed === '已停止生成。')) return false
+    }
     return message.role === 'user' || message.role === 'assistant' || options.includeToolDetails === true
   })
 }

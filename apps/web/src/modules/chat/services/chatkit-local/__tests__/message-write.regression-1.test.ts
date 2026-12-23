@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { subscribeUserMessagePersisted } from '../../../data/message-sync-events'
 import { LocalChatKitStore } from '../store'
 
 // Regression: ISSUE-CHAT-P0-WRITE — a successful Pod insert was followed by a hanging exact read.
@@ -138,5 +139,60 @@ describe('ChatKit message write path', () => {
 
     expect(findById).toHaveBeenCalledTimes(1)
     expect(findByIri).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies user message sync listeners after persisting a user_message and skips assistant_message', async () => {
+    const execute = vi.fn().mockResolvedValue(undefined)
+    const values = vi.fn(() => ({ execute }))
+    const authFetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }))
+    const onPersisted = vi.fn()
+    const unsubscribe = subscribeUserMessagePersisted(onPersisted)
+    try {
+      const store = new LocalChatKitStore(
+        {
+          findById: vi.fn().mockResolvedValue(null),
+          insert: () => ({ values }),
+          getDialect: () => ({ getPodUrl: () => 'https://pod.example/alice/' }),
+          resolveRowIri: (_resource: unknown, row: { id: string }) => new URL(`.data/${row.id}`, 'https://pod.example/alice/').toString(),
+        } as any,
+        'https://id.example/alice#me',
+        authFetch as any,
+        {
+          id: 'chat/test/index.ttl#thread-1',
+          status: { type: 'active' },
+          created_at: 1,
+          updated_at: 1,
+          metadata: { chat_id: 'test' },
+        },
+      )
+
+      await store.addThreadItem('chat/test/index.ttl#thread-1', {
+        id: 'user-cite-1',
+        thread_id: 'chat/test/index.ttl#thread-1',
+        type: 'user_message',
+        content: [{ type: 'input_text', text: '这条为什么不自己做？' }],
+        attachments: [],
+        citation: {
+          sourceUri: 'https://pod.example/alice/notes/meeting-notes.md',
+          locator: { quote: '维护成本太高，先不自己做。' },
+        },
+        created_at: 1,
+      } as any, {})
+
+      expect(onPersisted).toHaveBeenCalledTimes(1)
+
+      await store.addThreadItem('chat/test/index.ttl#thread-1', {
+        id: 'assistant-reply-1',
+        thread_id: 'chat/test/index.ttl#thread-1',
+        type: 'assistant_message',
+        content: [{ type: 'output_text', text: '因为维护成本太高。', annotations: [] }],
+        status: 'completed',
+        created_at: 2,
+      } as any, {})
+
+      expect(onPersisted).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
   })
 })

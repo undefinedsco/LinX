@@ -193,7 +193,7 @@ function GeneralSection({
                 role="radio"
                 aria-checked={selected}
                 className={cn(
-                  'h-8 flex-1 rounded-md text-sm transition-colors',
+                  'h-8 flex-1 rounded-md text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0',
                   selected ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:bg-muted/60',
                 )}
                 onClick={() => selectTheme(option.id)}
@@ -222,7 +222,7 @@ function GeneralSection({
             aria-label="启动时打开"
             value={startupView}
             onChange={(event) => setStartupView(event.target.value as StartupView)}
-            className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+            className="h-7 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
           >
             <option value="last">上次的位置</option>
             <option value="chat">聊天</option>

@@ -111,6 +111,20 @@ describe('agent sign-in items', () => {
     expect(items.map((item) => [item.id, item.status])).toEqual([['approval:a2', 'pending'], ['approval:a1', 'cancelled']])
   })
 
+  it('says in words what a device wants to do', () => {
+    const itemFor = (action: string) => buildInboxItems([], [row('a1', { action, toolName: 'request_approval' })], [], [], now)[0]
+    expect(itemFor('urn:xpod:acp:permission:execute')).toMatchObject({ title: '电脑请求运行命令', description: expect.stringContaining('只对这一次有效') })
+    expect(itemFor('urn:xpod:acp:permission:run-tool').title).toBe('电脑请求使用工具')
+    expect(itemFor('urn:other:tool').title).toBe('request_approval')
+  })
+
+  it('stops asking for an approval its device no longer waits for', () => {
+    const permission = { action: 'urn:xpod:acp:permission:edit', context: 'Edit' }
+    const statusAt = (time: number) => buildInboxItems([], [row('a1', permission)], [], [], time)[0].status
+    expect(statusAt(now)).toBe('pending')
+    expect(statusAt(now + 10 * 60_000)).toBe('expired')
+  })
+
   it('can never be granted', async () => {
     initializeInboxCollections({ id: 'inbox-db' } as any)
     await expect(inboxOps.createGrantFromApproval({ approval: row('a1'), userWebId: 'https://alice.example/profile/card#me', highImpactConfirmed: true }))

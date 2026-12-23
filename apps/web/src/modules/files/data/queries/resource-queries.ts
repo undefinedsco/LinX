@@ -104,12 +104,14 @@ export function useFilesEntries(selectedTreeNodeId: string | null, entryScope: F
       .join('|')
   }, [entryScope, messageQuery.data])
 
+  const isRootEntriesProjection = entryScope === 'all' && selection.kind === 'all'
   const isContainerProjection = entryScope !== 'chat-files'
     && selection.kind === 'container'
     && !!selection.containerUri
+  const normalizedContainerUri = isContainerProjection ? normalizeContainerUri(selection.containerUri!) : null
   const queryOptions = isContainerProjection
     ? filesResourceQueryCollection.containerEntries({
-        containerUri: normalizeContainerUri(selection.containerUri!),
+        containerUri: normalizedContainerUri,
         db,
       })
     : filesResourceQueryCollection.entries({
@@ -123,18 +125,31 @@ export function useFilesEntries(selectedTreeNodeId: string | null, entryScope: F
         messages: messageQuery.data ?? [],
         db,
       })
-  const rootEntries = entryScope === 'all' && selection.kind === 'all'
-    ? rootQuery.data?.entries
-    : undefined
 
-  return useQuery<FilesEntry[]>({
+  const fallbackPlaceholderEntries = useMemo(() => {
+    if (queryOptions.initialData) return undefined
+    if (queryOptions.placeholderData) return queryOptions.placeholderData
+    if (isContainerProjection && normalizedContainerUri && rootQuery.data?.podRootUri === normalizedContainerUri && rootQuery.data.entries) {
+      return rootQuery.data.entries.filter((entry) => entry.parentUri === normalizedContainerUri)
+    }
+    return undefined
+  }, [isContainerProjection, normalizedContainerUri, queryOptions.initialData, queryOptions.placeholderData, rootQuery.data])
+
+  const entriesQuery = useQuery<FilesEntry[]>({
     ...queryOptions,
-    initialData: rootEntries,
-    initialDataUpdatedAt: rootEntries ? rootQuery.dataUpdatedAt : undefined,
+    enabled: !isRootEntriesProjection && queryOptions.enabled,
+    placeholderData: fallbackPlaceholderEntries,
     select: isContainerProjection && selection.containerUri === workspaceUri
       ? (entries) => entries.map((entry) => ({ ...entry, sourceLabel: '当前话题' }))
       : undefined,
   })
+
+  const rootEntriesResult = useMemo(() => ({
+    ...rootQuery,
+    data: rootQuery.data?.entries,
+  }), [rootQuery])
+
+  return isRootEntriesProjection ? (rootEntriesResult as unknown as typeof entriesQuery) : entriesQuery
 }
 
 export function useFilesTreeSearchEntries(enabled: boolean) {

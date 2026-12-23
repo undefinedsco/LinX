@@ -51,9 +51,11 @@ import {
   type AutoJudgeWindows,
 } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-agent'
-import { grantShapeForApproval, isFileEditApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
+import { grantShapeForApproval, isFileEditApproval, isGrantableApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
 import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
+import { DEVICE_PERMISSION_NOTICE, devicePermissionTitle, isDevicePermission } from '../domain/device-permission'
 import { approvalAutoPhase } from '../domain/auto-judge-view'
+import { isRequestExpired } from '../domain/request-state'
 import type { InboxItem, InboxItemCategory, InboxItemKind } from '../domain/inbox-item'
 
 export type { InboxItem, InboxItemCategory, InboxItemKind }
@@ -296,6 +298,7 @@ export function buildRuntimeToolResponse(decision: 'approved' | 'rejected', reas
 }
 
 function buildApprovalDescription(approval: ApprovalRow): string {
+  if (approval.status === 'pending' && isDevicePermission(approval.action)) return DEVICE_PERMISSION_NOTICE
   if (approval.status === 'approved') return `已批准 · ${approval.risk} 风险`
   if (approval.status === 'rejected') return `已拒绝 · ${approval.risk} 风险`
   return `等待授权 · ${approval.risk} 风险`
@@ -335,7 +338,7 @@ function buildApprovalItem(approval: ApprovalRow, approvals: ApprovalRow[], now:
     id: `approval:${approval.id}`,
     kind: 'approval',
     category: 'approval',
-    title: approval.toolName,
+    title: devicePermissionTitle(approval.action) ?? approval.toolName,
     description: buildApprovalDescription(approval),
     timestamp: String(approval.resolvedAt ?? approval.createdAt ?? ''),
     status: approval.status,
@@ -348,7 +351,8 @@ function buildApprovalItem(approval: ApprovalRow, approvals: ApprovalRow[], now:
     approvalId: approval.id,
   }
   const signIn = readAgentSignIn(approval)
-  if (!signIn) return item
+  // The device stops waiting at the deadline and need not come back to say so.
+  if (!signIn) return isRequestExpired(approval, new Date(now)) ? { ...item, status: 'expired' } : item
   const status = signInStatus(approval, approvals, now)
   return {
     ...item,
@@ -721,7 +725,7 @@ export const inboxOps = {
   }): Promise<GrantRow> {
     const db = getDb()
     if (!db) throw new Error('Database not connected')
-    if (isAgentSignInAction(input.approval.action)) throw new Error('A sign-in cannot be granted')
+    if (!isGrantableApproval(input.approval)) throw new Error('This request cannot be granted')
     const now = new Date()
     const shape = grantShapeForApproval(input.approval, input.fileTarget)
     const target = shape.target.split('#', 1)[0] || shape.target
@@ -805,13 +809,13 @@ export const inboxOps = {
   },
 }
 
-/** The current time, renewed whenever a pending sign-in runs out. */
-function useSignInClock(approvals: readonly ApprovalRow[] | undefined, enabled: boolean): number {
+/** The current time, renewed whenever a pending approval or sign-in runs out. */
+function useApprovalClock(approvals: readonly ApprovalRow[] | undefined, enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!enabled) return
     const expiries = (approvals ?? []).flatMap((approval) => {
-      if (approval.status !== 'pending' || !isAgentSignInAction(approval.action)) return []
+      if (approval.status !== 'pending') return []
       const expiresAt = signInExpiry(approval)
       return expiresAt !== null && expiresAt > now ? [expiresAt] : []
     })
@@ -830,7 +834,7 @@ export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?:
   const notifications = useLiveQuery(inboxNotificationCollection)
   const inputRequests = useLiveQuery(inputRequestCollection)
   const enabled = options?.enabled ?? true
-  const now = useSignInClock(approvals.data as ApprovalRow[] | undefined, enabled)
+  const now = useApprovalClock(approvals.data as ApprovalRow[] | undefined, enabled)
   const data = useMemo(() => {
     if (!enabled) return []
     return filterInboxItems(buildInboxItems(

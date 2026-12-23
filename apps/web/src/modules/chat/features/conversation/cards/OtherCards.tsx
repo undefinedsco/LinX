@@ -88,7 +88,7 @@ export function FileCard({ uri, hints, onRetry }: { uri: string; hints?: Record<
       type="button"
       aria-label={`打开 ${name}`}
       onClick={() => open({ uri, from: 'chat' })}
-      className="flex w-full max-w-[320px] items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left hover:bg-muted/40"
+      className="flex w-full max-w-[320px] items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
     >
       <span className="text-primary" aria-hidden="true"><FileGlyph contentType={contentType} name={name} /></span>
       <span className="min-w-0 flex-1">
@@ -215,7 +215,7 @@ export function NamingCard({ uri, onNamed }: { uri: string | null; onNamed?: (na
         placeholder={currentName}
         maxLength={24}
         onChange={(event) => { setName(event.target.value); setMessage(null) }}
-        className="mt-2 h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+        className="mt-2 h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
       />
       {message ? <p role="alert" className="mt-1.5 text-xs text-destructive">{message}</p> : null}
       <div className="mt-3 flex items-center gap-2">

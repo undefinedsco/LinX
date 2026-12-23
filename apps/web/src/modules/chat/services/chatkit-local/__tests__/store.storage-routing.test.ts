@@ -897,4 +897,104 @@ describe('LocalChatKitStore storage routing', () => {
       }),
     ])
   })
+
+  it('never updates chat summary for failed, in_progress, or empty assistant items and persists error via richContent', async () => {
+    const authFetch = successfulAuthFetch()
+    const onChatSummaryChange = vi.fn()
+    const insertValues = vi.fn(() => ({ execute: vi.fn(async () => undefined) }))
+    const db = {
+      getDialect: () => ({ getPodUrl: () => 'https://node-0000.undefineds.co/alice/' }),
+      resolveRowIri: vi.fn((_resource: unknown, row: { id: string }) => (
+        new URL(`.data/${row.id}`, 'https://node-0000.undefineds.co/alice/').toString()
+      )),
+      findById: vi.fn(async () => ({})),
+      insert: vi.fn(() => ({ values: insertValues })),
+    }
+    const store = new LocalChatKitStore(
+      db as any,
+      'https://id.undefineds.co/alice/profile/card#me',
+      authFetch,
+      {
+        id: 'thread-1',
+        title: 'Thread',
+        status: { type: 'active' },
+        created_at: 1,
+        updated_at: 1,
+        metadata: { chat_id: 'default' },
+      },
+      undefined,
+      onChatSummaryChange,
+    )
+
+    const placeholder = {
+      id: 'assistant-fail-1',
+      thread_id: 'thread-1',
+      type: 'assistant_message' as const,
+      content: [],
+      status: 'in_progress',
+      created_at: 10,
+    }
+    await store.addThreadItem('thread-1', placeholder, {})
+    expect(onChatSummaryChange).not.toHaveBeenCalled()
+
+    await store.saveItem('thread-1', {
+      ...placeholder,
+      status: 'failed',
+      content: [],
+      error: { code: 'generation_error', message: '网络暂不可用', retryable: true },
+    }, {})
+    expect(onChatSummaryChange).not.toHaveBeenCalled()
+
+    const patchCall = authFetch.mock.calls.find(([, init]: [unknown, RequestInit | undefined]) => (
+      (init?.headers as Record<string, string> | undefined)?.['Content-Type'] === 'application/sparql-update'
+    ))
+    expect(String((patchCall?.[1] as RequestInit).body)).toContain('网络暂不可用')
+
+    await store.addThreadItem('thread-1', {
+      id: 'assistant-fail-direct',
+      thread_id: 'thread-1',
+      type: 'assistant_message',
+      content: [{ type: 'output_text', text: '部分内容', annotations: [] }],
+      status: 'failed',
+      error: { code: 'generation_error', message: '连接中断' },
+      created_at: 11,
+    }, {})
+    expect(onChatSummaryChange).not.toHaveBeenCalled()
+  })
+
+  it('maps plain system role Pod rows to system_notice instead of assistant_message', async () => {
+    const db = {
+      getDialect: () => ({ getPodUrl: () => 'https://node-0000.undefineds.co/alice/' }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute: vi.fn(async () => [{
+            id: 'chat/default/1970/01/01/messages.ttl#sys-1',
+            chat: 'https://node-0000.undefineds.co/alice/.data/chat/default/index.ttl#this',
+            thread: 'https://node-0000.undefineds.co/alice/.data/index.ttl#thread-1',
+            role: 'system',
+            content: '已切换到远程设备',
+            richContent: null,
+            metadata: { chatkitItemId: 'sys-1' },
+            createdAt: '1970-01-01T00:00:00.000Z',
+          }]),
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(
+      db as any,
+      'https://id.undefineds.co/alice/profile/card#me',
+      successfulAuthFetch(),
+    )
+
+    const result = await store.loadThreadItems('thread-1', undefined, 20, 'asc', {})
+    expect(result.data).toEqual([
+      expect.objectContaining({
+        id: 'sys-1',
+        type: 'system_notice',
+        content: '已切换到远程设备',
+      }),
+    ])
+  })
 })

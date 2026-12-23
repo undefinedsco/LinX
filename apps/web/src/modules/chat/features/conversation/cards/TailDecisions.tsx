@@ -1,16 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { extractChatIdFromChatRef } from '@undefineds.co/models'
 import { useInboxItems } from '@/modules/inbox/collections'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { decisionKind } from '@/modules/inbox/domain/decision-card'
 import { isActionableInboxItem } from '@/modules/inbox/utils'
 import { resourceMatches } from './card-model'
+import { useWorkerTaskChats, workerTaskKey } from './useWorkerTaskChats'
 import { ApprovalBody, InputBody, LoginBody } from './DecisionCards'
 
 // The chat is one timeline over its internal threads, so a request raised in
 // any of them (a scheduled run, a successor thread) is waiting in this chat.
-function sameTopic(item: InboxItem, chatId: string): boolean {
-  return item.chatId === chatId && decisionKind(item) !== null
+// A device raises its requests in the thread of its own task; the task knows the chat that asked.
+function sameTopic(item: InboxItem, chatId: string, taskChats: ReadonlyMap<string, string>): boolean {
+  const key = workerTaskKey(item)
+  return (key ? taskChats.get(key) : item.chatId) === chatId && decisionKind(item) !== null
+}
+
+// The inbox lists the newest first; a conversation reads downwards, ending with what still waits.
+function byReadingOrder(a: InboxItem, b: InboxItem): number {
+  return Number(isActionableInboxItem(a)) - Number(isActionableInboxItem(b)) || Date.parse(a.timestamp) - Date.parse(b.timestamp)
 }
 
 function shownInMessages(item: InboxItem, shownUris: readonly string[]): boolean {
@@ -27,8 +36,11 @@ function shownInMessages(item: InboxItem, shownUris: readonly string[]): boolean
  */
 const NO_ITEMS: never[] = []
 
-export function TailDecisions({ chatId }: { chatId: string; threadId?: string }) {
+export function TailDecisions({ chatId: chatRef }: { chatId: string; threadId?: string }) {
+  // The selected chat may be named by its resource (`c1/index.ttl#this`), requests carry the bare id.
+  const chatId = extractChatIdFromChatRef(chatRef) ?? chatRef
   const { data: items = NO_ITEMS } = useInboxItems('all')
+  const taskChats = useWorkerTaskChats(items)
   const aui = useAui()
   // Select a string, not a fresh array: a new array every snapshot makes the
   // store look changed on each render and loops forever.
@@ -40,8 +52,8 @@ export function TailDecisions({ chatId }: { chatId: string; threadId?: string })
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set())
 
   const topicItems = useMemo(
-    () => items.filter((item) => sameTopic(item, chatId)),
-    [chatId, items],
+    () => items.filter((item) => sameTopic(item, chatId, taskChats)),
+    [chatId, items, taskChats],
   )
   useEffect(() => {
     const pending = topicItems.filter(isActionableInboxItem).map((item) => item.id)
@@ -52,7 +64,7 @@ export function TailDecisions({ chatId }: { chatId: string; threadId?: string })
 
   const visible = useMemo(
     () => topicItems.filter((item) => !shownInMessages(item, shownKey ? shownKey.split('\n') : [])
-      && (isActionableInboxItem(item) || seen.has(item.id))),
+      && (isActionableInboxItem(item) || seen.has(item.id))).sort(byReadingOrder),
     [seen, shownKey, topicItems],
   )
   if (visible.length === 0) return null

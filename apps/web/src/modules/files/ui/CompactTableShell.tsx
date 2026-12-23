@@ -166,7 +166,7 @@ export function CompactTableShell<TData>({
           }
         }}
         className={cn(
-          'overflow-hidden align-middle',
+          'overflow-hidden align-middle outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0',
           index > 0 && 'border-l border-border/5',
           pinned && 'sticky left-0 z-10 bg-background shadow-[1px_0_0_hsl(var(--border)/0.08)]',
           getCellClassName?.(cell, index),

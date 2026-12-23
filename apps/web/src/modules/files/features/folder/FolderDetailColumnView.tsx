@@ -104,7 +104,7 @@ export function FolderColumnPanel({
                   data-folder-child-row="true"
                   aria-current={selected ? 'true' : undefined}
                   className={cn(
-                    'grid w-full grid-cols-[18px_minmax(0,1fr)_16px] items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                    'grid w-full grid-cols-[18px_minmax(0,1fr)_16px] items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/45 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
                     selected && 'bg-primary/10 text-foreground',
                   )}
                   onClick={(event) => {

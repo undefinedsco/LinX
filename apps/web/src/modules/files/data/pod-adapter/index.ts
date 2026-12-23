@@ -701,7 +701,7 @@ export async function listContainerEntries(
 }
 
 /** How long the current-topic folder may delay the Pod root listing before it is left out. */
-const SECONDARY_SOURCE_TIMEOUT_MS = 2_000
+const SECONDARY_SOURCE_TIMEOUT_MS = 600
 
 /**
  * The current topic's folder only adds entries next to the Pod root's own. It may not exist yet

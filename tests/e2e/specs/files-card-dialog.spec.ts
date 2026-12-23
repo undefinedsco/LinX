@@ -41,7 +41,7 @@ async function openNoteFromSearch(page: Page) {
   await expect(note).toBeVisible({ timeout: 30_000 })
   await note.click()
   await expect(page.getByRole('dialog').locator('[data-card-title]')).toHaveText('meeting-notes', { timeout: 20_000 })
-  await expect(page.getByRole('dialog').getByText('维护成本太高，先不自己做。').first()).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('dialog').locator('[data-card-body]').getByText('维护成本太高，先不自己做。').first()).toBeVisible({ timeout: 20_000 })
 }
 
 test.beforeAll(async () => {
@@ -64,7 +64,7 @@ test('做成卡片 from a note passage shows up under 被引用 on the note', as
   await expect(card.locator('[data-card-title]')).toHaveText('meeting-notes')
   await expect(card.getByLabel('被引用')).toHaveCount(0)
 
-  await card.getByText('维护成本太高，先不自己做。').first().click({ clickCount: 3 })
+  await card.locator('[data-card-body]').getByText('维护成本太高，先不自己做。').first().click({ clickCount: 3 })
   await page.getByRole('button', { name: '做成卡片' }).click()
   await expect(page.getByText('已做成卡片').first()).toBeVisible({ timeout: 20_000 })
 
@@ -206,7 +206,7 @@ test('a note cited through 问 LinX lists that chat under 用过它的工作', a
   await openNoteFromSearch(page)
   await expect(page.getByRole('dialog').getByLabel('用过它的工作')).toHaveCount(0)
 
-  await page.getByRole('dialog').getByText('维护成本太高，先不自己做。').first().click({ clickCount: 3 })
+  await page.getByRole('dialog').locator('[data-card-body]').getByText('维护成本太高，先不自己做。').first().click({ clickCount: 3 })
   await page.getByRole('button', { name: '问 LinX' }).click()
   await expect(page.getByTestId('composer-citation')).toContainText('meeting-notes', { timeout: 20_000 })
   const input = page.getByRole('textbox', { name: '消息' })

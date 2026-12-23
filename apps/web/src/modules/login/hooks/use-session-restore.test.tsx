@@ -200,7 +200,12 @@ describe('useSessionRestore', () => {
     expect(screen.getByTestId('restore-failed').textContent).toBe('false')
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15000)
+      await vi.advanceTimersByTimeAsync(7999)
+    })
+    expect(screen.getByTestId('restore-failed').textContent).toBe('false')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
     })
 
     expect(screen.getByTestId('restore-failed').textContent).toBe('true')
@@ -226,11 +231,67 @@ describe('useSessionRestore', () => {
     expect(screen.getByTestId('restore-failed').textContent).toBe('false')
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15000)
+      await vi.advanceTimersByTimeAsync(8000)
     })
 
     expect(screen.getByTestId('restore-failed').textContent).toBe('true')
     expect(screen.getByTestId('restore-complete').textContent).toBe('false')
+  })
+
+  it('fast-fails non-callback web restore immediately when sessionRequestInProgress flips true to false', async () => {
+    vi.useFakeTimers()
+    delete window.xpodDesktop
+    window.history.replaceState({}, '', '/chat')
+    getStoredSolidSessionMock.mockReturnValue({
+      sessionId: 'linx-session',
+      issuerUrl: 'https://id.undefineds.co',
+      redirectUrl: 'https://linx.example/auth/callback',
+      clientId: 'dynamic-client',
+      tokenType: 'Bearer',
+    })
+    sessionState.sessionRequestInProgress = true
+
+    const { rerender } = render(<TestComponent />)
+    await act(async () => {})
+    expect(screen.getByTestId('restore-failed').textContent).toBe('false')
+
+    sessionState.sessionRequestInProgress = false
+    rerender(<TestComponent />)
+    await act(async () => {})
+
+    // Fails immediately without waiting for the 8s timeout
+    expect(screen.getByTestId('restore-failed').textContent).toBe('true')
+    expect(screen.getByTestId('restore-complete').textContent).toBe('false')
+  })
+
+  it('does not reset the callback restore timer when sessionRequestInProgress flips true to false', async () => {
+    vi.useFakeTimers()
+    delete window.xpodDesktop
+    window.history.replaceState({}, '', '/auth/callback?code=slow&state=xyz')
+    sessionState.sessionRequestInProgress = true
+
+    const { rerender } = render(<TestComponent />)
+    await act(async () => {})
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(screen.getByTestId('restore-failed').textContent).toBe('false')
+
+    sessionState.sessionRequestInProgress = false
+    rerender(<TestComponent />)
+    await act(async () => {})
+
+    // Should still be pending on a callback route until the original 15s expires
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9999)
+    })
+    expect(screen.getByTestId('restore-failed').textContent).toBe('false')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByTestId('restore-failed').textContent).toBe('true')
   })
 
   it('keeps web callback restore pending briefly after SolidSessionProvider finishes without login', async () => {

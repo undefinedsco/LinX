@@ -557,4 +557,64 @@ describe('LocalChatKitService P0 data and cancellation', () => {
       { role: 'user', content: 'first' },
     ])
   })
+
+  it('skips failed, in_progress, empty, and system_notice items in buildConversationHistory', async () => {
+    const store = createStore({
+      loadThreadItems: vi.fn(async () => ({
+        data: [
+          { id: 'user-2', thread_id: 'thread-1', type: 'user_message', content: [{ type: 'input_text', text: '继续' }] },
+          { id: 'notice-1', thread_id: 'thread-1', type: 'system_notice', content: '系统提示：已切换设备' },
+          { id: 'assistant-in-progress', thread_id: 'thread-1', type: 'assistant_message', status: 'in_progress', content: [{ type: 'output_text', text: '半截生成中' }] },
+          { id: 'assistant-failed', thread_id: 'thread-1', type: 'assistant_message', status: 'failed', content: [{ type: 'output_text', text: '网络错误，请稍后重试。' }], error: { code: 'generation_error', message: '网络错误' } },
+          { id: 'assistant-stopped-empty', thread_id: 'thread-1', type: 'assistant_message', status: 'incomplete', content: [] },
+          { id: 'assistant-stopped-legacy', thread_id: 'thread-1', type: 'assistant_message', status: 'incomplete', content: [{ type: 'output_text', text: '已停止生成。' }] },
+          { id: 'assistant-ok', thread_id: 'thread-1', type: 'assistant_message', status: 'completed', content: [{ type: 'output_text', text: '真实回复' }] },
+          { id: 'user-1', thread_id: 'thread-1', type: 'user_message', content: [{ type: 'input_text', text: '你好' }] },
+        ],
+        has_more: false,
+      })),
+    })
+    const service = new LocalChatKitService({ store, db, webId: 'https://id.example/alice#me', authFetch: vi.fn() as any })
+
+    const messages = await (service as any).buildConversationHistory('thread-1', {})
+
+    expect(messages).toEqual([
+      expect.objectContaining({ role: 'system' }),
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '真实回复' },
+      { role: 'user', content: '继续' },
+    ])
+  })
+
+  it('persists empty content without prose when aborted before any output', async () => {
+    const store = createStore({
+      generateItemId: vi.fn(() => 'assistant-empty-stop'),
+      addThreadItem: vi.fn(async () => undefined),
+      saveItem: vi.fn(async () => undefined),
+      loadThreadItems: vi.fn(async () => ({ data: [], has_more: false })),
+    })
+    const service = new LocalChatKitService({ store, db, webId: 'https://id.example/alice#me', authFetch: vi.fn() as any }) as any
+    service.getRuntimeThread = vi.fn(async () => null)
+    service.resolveThreadAgentConfig = vi.fn(async () => ({ provider: 'test', model: 'test-model' }))
+    service.resolveProviderCapabilities = vi.fn(async () => ['chat_completions'])
+    service.resolvePlatformModel = vi.fn(() => null)
+    service.streamFromProviderRuntime = async function* () {
+      throw 'user_cancelled'
+    }
+
+    for await (const _ of service.respond({ id: 'thread-1' }, {
+      id: 'user-1',
+      thread_id: 'thread-1',
+      type: 'user_message',
+      content: [{ type: 'input_text', text: 'hello' }],
+    }, { signal: new AbortController().signal })) {
+      // drain
+    }
+
+    expect(store.saveItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
+      status: 'incomplete',
+      content: [],
+      error: undefined,
+    }), expect.anything())
+  })
 })

@@ -1,0 +1,284 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { Session } from '@inrupt/solid-client-authn-browser'
+import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
+
+const toastMock = vi.fn()
+const runRequests: StreamingReq[] = []
+let nextStreamEvents: () => ThreadStreamEvent[] = () => []
+
+vi.mock('@/components/ui/use-toast', () => ({
+  useToast: () => ({ toast: toastMock }),
+}))
+
+vi.mock('@/lib/data/current-pod-base', () => ({
+  resolveCurrentPodBaseUrl: () => 'https://alice.example/',
+}))
+
+vi.mock('../../collections', () => ({
+  useThreadList: () => ({ data: [] }),
+  useChatMessageRows: () => [],
+  LINX_DEFAULT_SECRETARY: { chatId: 'linx-chat' },
+}))
+
+vi.mock('../../store', () => ({
+  useChatStore: (select: (state: Record<string, unknown>) => unknown) => select({
+    messageAnchorId: null,
+    clearMessageAnchor: () => undefined,
+    requestExecutionConditions: () => undefined,
+  }),
+}))
+
+vi.mock('./useSendThreadRollover', () => ({
+  useSendThreadRollover: () => ({ chatRows: [], prepareSendThread: async () => null }),
+}))
+
+vi.mock('./useChatConnectivity', () => ({
+  useChatConnectivity: () => ({ isOnline: true, synchronize: vi.fn() }),
+}))
+
+vi.mock('./ConversationContext', () => ({
+  ConversationProvider: ({ children }: { children: unknown }) => children,
+  useResolveConversationIdentity: () => ({
+    chatId: 'chat-1',
+    threadId: 'thread-1',
+    threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+    agentId: null,
+    agentUri: null,
+    agentName: 'LinX 助手',
+    selfName: 'Alice',
+    contactId: null,
+    isSecretary: false,
+    isGroup: false,
+    podBaseUrl: 'https://alice.example/',
+    rememberedUrl: null,
+  }),
+  useOptionalConversationIdentity: () => ({
+    chatId: 'chat-1',
+    threadId: 'thread-1',
+    threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+    agentId: null,
+    agentUri: null,
+    agentName: 'LinX 助手',
+    selfName: 'Alice',
+    contactId: null,
+    isSecretary: false,
+    isGroup: false,
+    podBaseUrl: 'https://alice.example/',
+    rememberedUrl: null,
+  }),
+}))
+
+vi.mock('./ConversationDialogs', () => ({
+  ConversationDialogs: () => null,
+}))
+
+vi.mock('./cards/TailDecisions', () => ({
+  TailDecisions: () => null,
+}))
+
+vi.mock('./ui/speaker', () => ({
+  useSpeakerName: () => null,
+}))
+
+vi.mock('./ui/MessageToolbar', () => ({
+  MessageToolbar: ({ role }: { role: string }) => <div data-testid={`message-toolbar-${role}`} />,
+}))
+
+vi.mock('./ui/MessageActions', () => ({
+  MessageActionsBoundary: ({ children }: { children: unknown }) => children,
+}))
+
+vi.mock('./chat-history-cache', () => ({
+  readChatHistoryCache: () => null,
+  writeChatHistoryCache: () => undefined,
+}))
+
+const conversationBackend = {
+  load: async () => ({
+    thread: { id: 'thread-1', status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
+    threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+    items: [],
+  }),
+  resolveItemUri: (id: string) => `https://alice.example/${id}`,
+  uploadAttachment: async (file: { name: string; mimeType: string }) => ({
+    id: 'att-1',
+    type: 'file' as const,
+    name: file.name,
+    mime_type: file.mimeType,
+  }),
+  async *run(request: StreamingReq) {
+    runRequests.push(request)
+    for (const event of nextStreamEvents()) yield event
+  },
+}
+
+const localRuntimeMock = {
+  db: {},
+  localFetch: { conversation: conversationBackend },
+  conversation: conversationBackend,
+  isSharedRoom: false,
+  authFetch: vi.fn(),
+  threadAttachments: [],
+  setThreadAttachments: vi.fn(),
+  threadItems: [],
+  isGenerating: false,
+  reconnectStatus: 'idle' as const,
+  setReconnectStatus: vi.fn(),
+  serviceAccessRequired: false,
+  serviceAccessError: null,
+  isGrantingServiceAccess: false,
+  grantServiceAccess: vi.fn(),
+  matrixAuthorizationRequired: false,
+  matrixAuthorizationError: null,
+  matrixNativeGrantRequired: false,
+  matrixAccountOrigin: null,
+  importMatrixAccess: vi.fn(),
+  dismissMatrixNativeGrant: vi.fn(),
+  isAuthorizingMatrix: false,
+  authorizeMatrixAccess: vi.fn(),
+  interrupt: vi.fn(),
+}
+
+vi.mock('./useLocalChatRuntime', () => ({
+  useLocalChatRuntime: () => localRuntimeMock,
+}))
+
+import { ConversationSurface } from './ConversationSurface'
+
+const fakeSession = {
+  info: { webId: 'https://alice.example/profile/card#me', isLoggedIn: true, sessionId: 's1' },
+  fetch: vi.fn(),
+} as unknown as Session
+
+describe('ConversationSurface persistent tools & inline errors', () => {
+  beforeEach(() => {
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never
+    Element.prototype.scrollIntoView ??= () => undefined
+    Element.prototype.scrollTo ??= (() => undefined) as never
+    toastMock.mockReset()
+    runRequests.length = 0
+    let seq = 0
+    nextStreamEvents = () => {
+      seq += 1
+      const item: ThreadItem = {
+        id: `a-${seq}`,
+        thread_id: 'thread-1',
+        type: 'assistant_message',
+        content: [{ type: 'output_text', text: `回复 ${seq}` }],
+        status: 'completed',
+        created_at: seq,
+      }
+      return [
+        { type: 'thread.item.added', item: { ...item, content: [], status: 'in_progress' } },
+        { type: 'thread.item.updated', item_id: item.id, update: { type: 'assistant_message.content_part.text_delta', delta: `回复 ${seq}` } },
+        { type: 'thread.item.done', item },
+      ]
+    }
+  })
+
+  it('keeps 联网搜索 and 生成图片 toggled on across multiple turns until switched or toggled off', async () => {
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="thread-1"
+        selectedChatId="chat-1"
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    const webSearchBtn = screen.getByLabelText('联网搜索')
+    const imageGenBtn = screen.getByLabelText('生成图片')
+    const input = screen.getByLabelText('消息') as HTMLTextAreaElement
+
+    // Turn on 联网搜索
+    fireEvent.click(webSearchBtn)
+    expect(webSearchBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(webSearchBtn.textContent).toContain('联网搜索')
+
+    // Send turn 1
+    fireEvent.change(input, { target: { value: '第一条搜索' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    await waitFor(() => expect(runRequests).toHaveLength(1))
+    expect(runRequests[0]).toMatchObject({
+      params: { input: { inference_options: { tool_choice: { id: 'web_search' } } } },
+    })
+    // Still toggled ON after sending!
+    expect(webSearchBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Send turn 2 — still uses web_search
+    fireEvent.change(input, { target: { value: '第二条搜索' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    await waitFor(() => expect(runRequests).toHaveLength(2))
+    expect(runRequests[1]).toMatchObject({
+      params: { input: { inference_options: { tool_choice: { id: 'web_search' } } } },
+    })
+    expect(webSearchBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Switch to 生成图片 — webSearch turns off, imageGeneration turns on and persists
+    fireEvent.click(imageGenBtn)
+    expect(webSearchBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(imageGenBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(imageGenBtn.textContent).toContain('生成图片')
+
+    fireEvent.change(input, { target: { value: '画一只猫' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    await waitFor(() => expect(runRequests).toHaveLength(3))
+    expect(runRequests[2]).toMatchObject({
+      params: { input: { inference_options: { tool_choice: { id: 'image_generation' } } } },
+    })
+    expect(imageGenBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Toggle off 生成图片
+    fireEvent.click(imageGenBtn)
+    expect(imageGenBtn.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.change(input, { target: { value: '普通聊天' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    await waitFor(() => expect(runRequests).toHaveLength(4))
+    expect(runRequests[3]).toMatchObject({
+      params: { input: { inference_options: {} } },
+    })
+  })
+
+  it('does not show a redundant destructive toast when an inline assistant turn error is already rendered', async () => {
+    nextStreamEvents = () => [
+      {
+        type: 'thread.item.added',
+        item: { id: 'a-fail', thread_id: 'thread-1', type: 'assistant_message', content: [], status: 'in_progress', created_at: 1 },
+      },
+      {
+        type: 'thread.item.done',
+        item: {
+          id: 'a-fail',
+          thread_id: 'thread-1',
+          type: 'assistant_message',
+          content: [],
+          status: 'failed',
+          error: { code: 'generation_error', message: '上游服务暂不可用，请重试。', retryable: true },
+          created_at: 1,
+        },
+      },
+    ]
+
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="thread-1"
+        selectedChatId="chat-1"
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('消息'), { target: { value: '测试失败' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+
+    await waitFor(() => expect(screen.getByText('上游服务暂不可用，请重试。')).toBeInTheDocument())
+    expect(screen.getByText('重试')).toBeInTheDocument()
+    expect(toastMock).not.toHaveBeenCalled()
+  })
+})
