@@ -613,6 +613,11 @@ describe('AI Secretary bootstrap', () => {
       chatId: LINX_DEFAULT_SECRETARY.chatId,
       created: false,
     })
+    const now = new Date()
+    await projectChatSummary(LINX_DEFAULT_SECRETARY.chatId, {
+      lastMessageId: 'followup', lastMessagePreview: '第二句', lastActiveAt: now, updatedAt: now,
+    })
+    expect(chatCollection.update).not.toHaveBeenCalled()
     expect(insertedRows).toEqual([])
   })
 
