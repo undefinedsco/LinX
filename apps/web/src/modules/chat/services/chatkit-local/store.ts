@@ -73,6 +73,8 @@ const MESSAGE_QUERY_COLUMNS = {
   createdAt: (Message as any).createdAt,
 }
 
+const RELAY_QUERY_COLUMNS = { ...MESSAGE_QUERY_COLUMNS, replyTo: messageResource.replyTo }
+
 function scopedMessageTableForChat(chatId: string): typeof Message {
   const endpoint = typeof (Message as any)?.getSparqlEndpoint === 'function'
     ? (Message as any).getSparqlEndpoint()
@@ -588,7 +590,14 @@ function threadItemToMessageRecord(item: ThreadItem): {
   }
 }
 
-function messageRecordToItem(record: any, threadId: string): ThreadItem {
+function messageRecordToItem(record: any, threadId: string): ThreadItem & { replyTo?: string } {
+  const item = decodeMessageRecord(record, threadId)
+  return item.type === 'assistant_message' && typeof record.replyTo === 'string'
+    ? { ...item, replyTo: record.replyTo }
+    : item
+}
+
+function decodeMessageRecord(record: any, threadId: string): ThreadItem {
   const createdAt = record.createdAt
     ? Math.floor(new Date(record.createdAt).getTime() / 1000)
     : nowTimestamp()
@@ -896,7 +905,8 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const normalizedOrder = normalizeThreadItemOrder(order)
     const scopedTable = scopedMessageTableForChat(chatId)
     const createOrderedQuery = (table: typeof Message) => {
-      let query: any = this.db.select(MESSAGE_QUERY_COLUMNS as any).from(table as any).where({ thread })
+      const columns = chatId === '__secretary__' ? RELAY_QUERY_COLUMNS : MESSAGE_QUERY_COLUMNS
+      let query: any = this.db.select(columns).from(table as any).where({ thread })
       if (typeof query.orderBy === 'function') {
         query = query.orderBy(
           normalizedOrder === 'desc' ? desc((Message as any).createdAt) : asc((Message as any).createdAt),
@@ -1552,6 +1562,30 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         this.completeThreadItemLoadPromises.delete(threadId)
       }
     }
+  }
+
+  /** Read only the persisted answer to this command. Other items, including
+   * unsent edits and later sends, keep their existing cache entries. */
+  async readRelayReply(threadId: string, replyTo: string, signal: AbortSignal): Promise<boolean> {
+    const chatId = await this.getThreadChatId(threadId)
+    if (signal.aborted || chatId !== '__secretary__') return false
+    const thread = this.buildThreadUri(chatId, extractThreadId(threadId) ?? threadId)
+    const rows = await withTimeout(
+      this.db.select(RELAY_QUERY_COLUMNS)
+        .from(scopedMessageTableForChat(chatId))
+        .where({ thread, replyTo }).limit(2).execute(),
+      POD_MESSAGE_QUERY_TIMEOUT_MS,
+      'Timed out reading a relay reply',
+    )
+    if (signal.aborted || rows.length !== 1) return false
+    const [row] = rows
+    if (row.thread !== thread || row.replyTo !== replyTo || row.role !== MessageRole.ASSISTANT
+      || resourceUrlFromIri(this.resolveMessageIri(row)) !== resourceUrlFromIri(replyTo)) return false
+    const item = messageRecordToItem(row, threadId)
+    if (item.type !== 'assistant_message' || item.status !== 'completed') return false
+    this.cacheMessageRow(item.id, row)
+    this.upsertCachedThreadItem(threadId, item)
+    return true
   }
 
   async refreshThreadItems(threadId: string, context: StoreContext): Promise<void> {

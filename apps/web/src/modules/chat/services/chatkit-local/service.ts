@@ -39,7 +39,7 @@ import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
-import { pairingMarker, relayNotice } from './relay-commands'
+import { pairingMarker, pendingRelayCommands, relayNotice } from './relay-commands'
 import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
 import { isPodFileTool } from './pod-file-tool-meta'
 import type { RemoteSuperAgentChatConfig } from '@/modules/tasks/xpod-tasks-client'
@@ -338,6 +338,7 @@ export interface LocalServiceOptions {
   webId: string
   authFetch: typeof fetch
   systemPrompt?: string
+  onRelaySaved?: (threadId: string, uri: string, created: number) => void
   onServiceAccessRequired?: () => Promise<void> | void
   /** Browser-owned Pod credential for Matrix group messages; created on explicit consent. */
   matrixAccess?: MatrixInterfaceAccess
@@ -712,6 +713,7 @@ export class LocalChatKitService {
   private authFetch: typeof fetch
   private systemPrompt: string
   private runtimeSidecar: RuntimeSidecarSink
+  private readonly onRelaySaved?: LocalServiceOptions['onRelaySaved']
   private onServiceAccessRequired?: LocalServiceOptions['onServiceAccessRequired']
   private matrixAccess?: MatrixInterfaceAccess
   private onMatrixAuthorizationRequired?: LocalServiceOptions['onMatrixAuthorizationRequired']
@@ -725,6 +727,7 @@ export class LocalChatKitService {
     this.webId = options.webId
     this.authFetch = options.authFetch
     this.systemPrompt = options.systemPrompt ?? 'You are a helpful assistant.'
+    this.onRelaySaved = options.onRelaySaved
     this.onServiceAccessRequired = options.onServiceAccessRequired
     this.matrixAccess = options.matrixAccess
     this.onMatrixAuthorizationRequired = options.onMatrixAuthorizationRequired
@@ -813,6 +816,11 @@ export class LocalChatKitService {
       this.loadAllThreadItems(threadId, context),
     ])
     const active = projectActiveBranchItems({ data: all }, thread.metadata?.active_branch_by_parent).data
+    if (this.onRelaySaved && readChatIdFromThread(thread) === '__secretary__' && !readRemoteSuperAgentConfig(thread)) {
+      for (const { uri, created } of pendingRelayCommands(active, id => this.resolveItemUri(id))) {
+        this.onRelaySaved(threadId, uri, created)
+      }
+    }
     const shown = new Set(active.map((item) => item.id))
     const threadUri = (await this.store.resolveThreadUri?.(threadId)) ?? threadId
     const withUri = (item: ThreadItem) => ({ item, uri: this.store.resolveItemUri?.(item.id) ?? item.id })
@@ -1320,6 +1328,7 @@ export class LocalChatKitService {
         && pairingMarker.test(args[1].content[0].text.trim())) {
         await this.store.saveThread(args[0], args[2])
       }
+      this.onRelaySaved?.(args[0].id, this.resolveItemUri(args[1].id), args[1].created_at)
       yield { type: 'progress_update', icon: 'inbox', text: notice }
       return
     }

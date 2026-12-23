@@ -118,6 +118,7 @@ jobs:
             specs/files-table-undo.spec.ts \
             specs/files-whiteboard.spec.ts \
             specs/mobile-pwa-smoke.spec.ts \
+            specs/mobile-relay.spec.ts \
             specs/deployed-signed-in.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
