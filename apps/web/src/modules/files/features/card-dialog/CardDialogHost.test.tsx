@@ -150,7 +150,11 @@ describe('CardDialogHost', () => {
     const title = await screen.findByText('plan', { selector: '[data-card-title]' })
     expect(title.tagName).toBe('H2')
     const references = await screen.findByLabelText('被引用')
-    expect(title.compareDocumentPosition(references) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const body = screen.getByRole('dialog').querySelector('[data-card-body="true"]')
+    expect(body).not.toBeNull()
+    expect(body!.contains(references)).toBe(false)
+    expect(title.compareDocumentPosition(body!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(body!.compareDocumentPosition(references) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('shows the title once when the body starts with the same heading', async () => {
