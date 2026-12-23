@@ -6,13 +6,38 @@
  */
 
 import {
+  DispatchUnconfirmedError,
   resolveXpodApiOrigin,
   XpodTasksClient,
   type DiscoveredExecutionNode,
+  type DispatchBootstrapTaskInput,
+  type DispatchBootstrapTaskResult,
   type XpodTaskSummary,
 } from '@/modules/tasks/xpod-tasks-client'
 
+// One dispatcher per user turn. A provider can repeat a call with a different
+// call ID or display title, including after a workstation lost its response.
+export function createTurnDispatcher() {
+  const requests = new Map<string, Promise<DispatchBootstrapTaskResult>>()
+  return (client: XpodTasksClient, webId: string, task: DispatchBootstrapTaskInput) => {
+    const key = JSON.stringify([
+      webId, client.podUrl, client.apiOrigin, task.instruction, task.deviceId,
+      task.runner, task.workspace, task.role, task.model, task.origin,
+    ])
+    const existing = requests.get(key)
+    if (existing) return existing
+    const request = client.dispatchBootstrapTask(task).catch((error: unknown) => {
+      // A preflight failure made no write and may be retried after discovery.
+      if (!(error instanceof DispatchUnconfirmedError)) requests.delete(key)
+      throw error
+    })
+    requests.set(key, request)
+    return request
+  }
+}
+
 export interface TaskManagementToolContext {
+  dispatch?: ReturnType<typeof createTurnDispatcher>
   webId: string
   podRootUri?: string | null
   authFetch?: typeof fetch
@@ -226,10 +251,9 @@ export async function executeTaskManagementTool(
 
   try {
     if (name === 'list_devices') {
-      const { nodes, candidates } = await client.discoverExecutionNodes()
-      if (nodes.length === 0 && candidates.length === 0) {
-        return '当前还没有已配对的执行设备。请在 Mac mini 或开发机终端运行 `xpod login --device`，然后用手机打开 /device 扫码批准接入，再启动工作站 Xpod 服务。'
-      }
+      const { nodes, candidates, pairingUnavailable } = await client.discoverExecutionNodes()
+      if (pairingUnavailable) return client.pairingHint(true)
+      if (nodes.length === 0 && candidates.length === 0) return client.pairingHint()
       const lines: string[] = []
       if (nodes.length > 0) {
         lines.push(`已发现 ${nodes.length} 台执行设备：`)
@@ -246,7 +270,7 @@ export async function executeTaskManagementTool(
       const instruction = str(args.instruction) ?? str(args.prompt)
       if (!instruction) return '缺少任务执行指令 instruction。'
       const role = str(args.role) === 'worker' ? 'worker' : 'superagent'
-      const result = await client.dispatchBootstrapTask({
+      const task: DispatchBootstrapTaskInput = {
         instruction,
         title: str(args.title),
         deviceId: str(args.device_id) ?? str(args.deviceId),
@@ -255,7 +279,8 @@ export async function executeTaskManagementTool(
         role,
         model: str(args.model),
         origin: str(args.origin),
-      })
+      }
+      const result = await (ctx.dispatch ?? createTurnDispatcher())(client, ctx.webId, task)
       return [
         `已成功派发后台任务并启动执行：`,
         `- task_id: ${result.task.id}`,
@@ -271,28 +296,10 @@ export async function executeTaskManagementTool(
 
     if (name === 'list_tasks') {
       const targetDevice = str(args.device_id) ?? str(args.deviceId)
-      const { nodes } = await client.discoverExecutionNodes()
-      const origins = new Set<string>([client.apiOrigin])
-      for (const node of nodes) {
-        if (node.online && node.origin) {
-          if (!targetDevice || node.deviceId === targetDevice) {
-            origins.add(node.origin)
-          }
-        }
+      const { tasks: sorted, warning } = await client.readTaskOverview(targetDevice)
+      if (warning) {
+        return [`${warning}已查到 ${sorted.length} 条记录。`, ...sorted.slice(0, 20).map(formatTaskLine)].join('\n')
       }
-      const allTasks = new Map<string, XpodTaskSummary>()
-      await Promise.all([...origins].map(async (origin) => {
-        try {
-          const listed = await client.listTasks(origin)
-          for (const task of listed.tasks) {
-            if (targetDevice && task.deviceId && task.deviceId !== targetDevice) continue
-            allTasks.set(task.id, task)
-          }
-        } catch {
-          // Skip unreachable origin; others still render.
-        }
-      }))
-      const sorted = [...allTasks.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       if (sorted.length === 0) {
         return '当前没有后台任务记录。'
       }
@@ -371,6 +378,7 @@ export async function executeTaskManagementTool(
 
     return `未知的管理工具：${name}`
   } catch (error) {
+    if (error instanceof DispatchUnconfirmedError) return error.message
     const message = error instanceof Error ? error.message : String(error)
     return `执行 ${name} 失败：${message}`
   }

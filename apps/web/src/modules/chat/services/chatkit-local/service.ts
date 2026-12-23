@@ -39,7 +39,8 @@ import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
-import { normalizeToolCallArguments } from './tool-call-protocol'
+import { pairingMarker, relayNotice } from './relay-commands'
+import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
 import {
   CLOUD_POD_DISK_TOOLS,
   describePodFileToolProgress,
@@ -47,6 +48,7 @@ import {
   isPodFileTool,
 } from './pod-file-tools'
 import {
+  createTurnDispatcher,
   describeTaskManagementToolProgress,
   executeTaskManagementTool,
   isTaskManagementTool,
@@ -1203,6 +1205,17 @@ export class LocalChatKitService {
   ): AsyncIterable<ThreadStreamEvent> {
     // A chat with a human contact only stores/delivers the message; no AI run.
     if (await this.isHumanOnlyThread(args[0])) return
+    const notice = relayNotice(readChatIdFromThread(args[0]), args[1], Boolean(readRemoteSuperAgentConfig(args[0])))
+    if (notice) {
+      // A fresh secretary topic may exist only in the composer cache. The
+      // relay discovers topics by their persisted Thread and parent in the index.
+      if (args[1].type === 'user_message' && args[1].content[0]?.type === 'input_text'
+        && pairingMarker.test(args[1].content[0].text.trim())) {
+        await this.store.saveThread(args[0], args[2])
+      }
+      yield { type: 'progress_update', icon: 'inbox', text: notice }
+      return
+    }
     const waitingItemId = generateId('waiting-toolbar')
     yield createWaitingToolbarEvent(args[0].id, waitingItemId)
     let waiting = true
@@ -1694,7 +1707,7 @@ export class LocalChatKitService {
       }
       assistantItem.content = [{
         type: 'output_text',
-        text: fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
+        text: error instanceof ToolTextError ? error.message : fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
         annotations: [],
       }]
       // A stop keeps its partial text as 'incomplete'; a failure is marked
@@ -1709,7 +1722,7 @@ export class LocalChatKitService {
       // the cancelled stream close without another UI event.
       if (isAbortError(error)) return
       yield { type: 'thread.item.done', item: assistantItem }
-      if (retryableGenerationFailure || serviceAccessRequired) return
+      if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
       yield {
         type: 'error',
@@ -2460,6 +2473,7 @@ export class LocalChatKitService {
     ) => AsyncIterable<ModelStreamChunk>
   }): AsyncGenerator<ThreadStreamEvent, void> {
     const MAX_TOOL_ROUNDS = 5
+    const dispatch = createTurnDispatcher()
     const loopMessages: ModelMessage[] = [...input.messages]
     const tools = input.enablePodDiskTools
       ? [...CLOUD_POD_DISK_TOOLS, ...TASK_MANAGEMENT_TOOLS]
@@ -2470,7 +2484,7 @@ export class LocalChatKitService {
       const pendingTools = new Map<number, { id: string; name: string; argumentsText: string }>()
       const stream = input.openStream(loopMessages, round < MAX_TOOL_ROUNDS ? tools : undefined)
 
-      for await (const chunk of stream) {
+      for await (const chunk of guardToolText(stream)) {
         const normalizedChunk = coerceModelStreamChunk(chunk)
         if (normalizedChunk.text || normalizedChunk.annotations.length > 0) {
           roundText += normalizedChunk.text
@@ -2524,6 +2538,7 @@ export class LocalChatKitService {
         const parsedArgs = parseJsonToolArguments(call.argumentsText)
         const output = isTaskManagement
           ? await executeTaskManagementTool(call.name, parsedArgs, {
+              dispatch,
               webId: this.webId,
               podRootUri: resolveCurrentPodBaseUrl(this.db),
               authFetch: this.authFetch,
@@ -2549,7 +2564,7 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const buildInit = (includeTools: boolean): RequestInit => ({
+    const init: RequestInit = {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -2559,21 +2574,19 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
-        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+        ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    })
+    }
 
     const sendRequest = (init: RequestInit) => (runtimeLocation === 'server'
       ? this.fetchServerOriginatedLinxRuntime(init)
       : this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init))
 
-    let response = await sendRequest(buildInit(Boolean(tools?.length)))
-    if (tools?.length && (response.status === 400 || response.status === 422)) {
-      response = await sendRequest(buildInit(false))
-    }
+    // Retrying without tools leaves the model with instructions it cannot execute.
+    const response = await sendRequest(init)
 
     if (!response.ok) {
       const text = await response.text()
@@ -3108,7 +3121,7 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const buildInit = (includeTools: boolean): RequestInit => ({
+    const init: RequestInit = {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -3119,17 +3132,15 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
-        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+        ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    })
-
-    let response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(Boolean(tools?.length)))
-    if (tools?.length && (response.status === 400 || response.status === 422)) {
-      response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(false))
     }
+
+    // Retrying without tools leaves the model with instructions it cannot execute.
+    const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init)
 
     if (!response.ok) {
       const text = await response.text()
@@ -3177,6 +3188,9 @@ export class LocalChatKitService {
       const anchoredIndex = activeItems.findIndex((item) => item.id === anchoredUserItemId)
       if (anchoredIndex >= 0) activeItems = activeItems.slice(0, anchoredIndex + 1)
     }
+    const chatId = readChatIdFromThread(thread)
+    const remote = Boolean(readRemoteSuperAgentConfig(thread))
+    activeItems = activeItems.filter(item => !relayNotice(chatId, item, remote))
     const userItemIndexes = activeItems
       .map((item, index) => item.type === 'user_message' ? index : -1)
       .filter((index) => index >= 0)
@@ -3378,7 +3392,11 @@ export class LocalChatKitService {
         ? { inference_options: inferenceOptions }
         : {}),
       ...(normalizeMessageCitation(citation) ? { citation: normalizeMessageCitation(citation) } : {}),
-      created_at: nowTimestamp(),
+      // The relay only accepts commands strictly after a pairing marker.
+      // Preserve subsecond order for successive secretary turns in the Pod.
+      created_at: thread && readChatIdFromThread(thread) === '__secretary__'
+        ? Date.now() / 1000
+        : nowTimestamp(),
     } as ThreadItem
   }
 }

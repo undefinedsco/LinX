@@ -435,3 +435,30 @@ describe('LocalChatKitService pre-flight latency optimization', () => {
     expect(sse).toContain('readme.md')
   })
 })
+
+it('keeps the order of secretary relay messages sent in the same second', async () => {
+  const thread = { id: 't', metadata: { chat_id: '__secretary__' }, status: { type: 'active' }, created_at: 1 }
+  const addThreadItem = vi.fn().mockResolvedValue(undefined)
+  const store = {
+    loadThread: async () => thread, saveThread: vi.fn(), addThreadItem,
+    loadThreadItems: async () => ({ data: [], has_more: false }),
+    generateItemId: () => String(addThreadItem.mock.calls.length),
+  }
+  const service = new LocalChatKitService({
+    store: store as any, db: { getDialect: () => ({ getPodUrl: () => 'https://example.org/alice/' }) } as any,    webId: 'https://example.org/alice/profile/card#me', authFetch: vi.fn(),
+  })
+  const clock = vi.spyOn(Date, 'now')
+  try {
+    for (const [i, text] of ['手机联调 123456', '/codex 查看当前进度'].entries()) {
+      clock.mockReturnValue(1700000000100 + i * 100)
+      await drainStreamingResult(service, {
+        type: 'threads.add_user_message',
+        params: { thread_id: 't', input: { content: [{ type: 'input_text', text }], attachments: [] } },
+      })
+    }
+    expect(addThreadItem.mock.calls.map(([, item]) => item.created_at)).toEqual([1700000000.1, 1700000000.2])
+    expect(store.saveThread).toHaveBeenCalledTimes(1)
+  } finally {
+    clock.mockRestore()
+  }
+})

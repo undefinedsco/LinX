@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  DispatchUnconfirmedError,
   extractAvailableRunners,
   pickPreferredRunner,
   resolveXpodApiOrigin,
@@ -142,4 +143,25 @@ describe('XpodTasksClient', () => {
     expect(events).toHaveLength(2)
     expect(events[0]).toMatchObject({ type: 'thread.created', thread: { id: 'remote-th-1' } })
   })
+})
+
+it('reports a failed device lookup without losing readable cloud tasks', async () => {
+  const client = new XpodTasksClient({
+    apiOrigin: 'https://api.undefineds.cn',
+    podUrl: 'https://id.undefineds.cn/fixture-owner/',
+    authFetch: async input => String(input).endsWith('/api/tasks')
+      ? Response.json({ tasks: [{ id: 'cloud-task', status: 'running' }] })
+      : new Response(null, { status: 503 }),
+  })
+  const result = await client.readTaskOverview()
+  expect(result.warning).toContain('配对列表读取失败')
+  expect(result.tasks.map(task => task.id)).toEqual(['cloud-task'])
+})
+
+it('preserves a dispatch cause without serializing its private fields', () => {
+  const cause = { detail: 'private transport data' }
+  const error = new DispatchUnconfirmedError('unconfirmed', { cause })
+  expect(error).toBeInstanceOf(Error)
+  expect(Reflect.get(error, 'cause')).toBe(cause)
+  expect(JSON.stringify(error)).not.toContain(cause.detail)
 })
