@@ -25,3 +25,11 @@ describe('process line', () => {
     expect(summarizeProgress([{ title: '读去年排班表', status: 'failed' }], 'failed').tone).toBe('failed')
   })
 })
+
+it('keeps the relay acknowledgement visible when the local save finishes', () => {
+  const title = '对话已保存到当前空间，等待中继回复。'
+  expect(summarizeProgress([{ title, status: 'done' }], 'done')).toEqual({
+    headline: title, detail: null, tone: 'waiting',
+  })
+  expect(summarizeProgress([{ title, status: 'failed' }], 'failed').tone).toBe('failed')
+})

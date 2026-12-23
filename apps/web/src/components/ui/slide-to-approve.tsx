@@ -112,7 +112,7 @@ export function SlideToApprove({
       data-confirmed={confirmed ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative flex h-12 w-full select-none items-center overflow-hidden rounded-xl border border-destructive/35 bg-card p-1 transition-colors',
+        'relative flex h-12 w-full select-none items-center overflow-hidden rounded-xl border border-destructive/35 bg-card p-1 transition-colors focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring',
         isLocked && 'opacity-75',
         className,
       )}

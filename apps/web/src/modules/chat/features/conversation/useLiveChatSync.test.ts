@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { useLiveChatSync } from './useLiveChatSync'
+import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 
 function fakeAgent(knownIds: Set<string>, idle: Promise<void> = Promise.resolve()) {
   return { messageKnower: () => (id: string) => knownIds.has(id), whenIdle: () => idle }
@@ -49,5 +49,42 @@ describe('useLiveChatSync', () => {
     const refresh = vi.fn(async () => undefined)
     renderHook(() => useLiveChatSync({ agent: fakeAgent(new Set()), rows: [{ id: 'x' }], ready: false, refresh }))
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('useConversationUpdates', () => {
+  it('keeps the pending command subscription when initial history finishes and waits for the current run', async () => {
+    let notify!: () => void
+    let finish!: () => void
+    const agent = fakeAgent(new Set(), new Promise(resolve => { finish = resolve }))
+    const stop = vi.fn()
+    const conversation = { subscribe: vi.fn((listener: () => void) => { notify = listener; return stop }) }
+    const refresh = vi.fn(async () => undefined)
+    const { rerender, unmount } = renderHook((ready: boolean) => (
+      useConversationUpdates(conversation, agent, refresh, ready)
+    ), { initialProps: false })
+    rerender(true)
+    expect(conversation.subscribe).toHaveBeenCalledOnce()
+    expect(stop).not.toHaveBeenCalled()
+    notify()
+    expect(refresh).not.toHaveBeenCalled()
+    finish()
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    unmount()
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it('ignores an old conversation while its refresh is waiting for idle', async () => {
+    let finish!: () => void
+    const agent = fakeAgent(new Set(), new Promise(resolve => { finish = resolve }))
+    const stop = vi.fn()
+    const conversation = { subscribe: () => stop }
+    const refresh = vi.fn(async () => undefined)
+    const { unmount } = renderHook(() => useConversationUpdates(conversation, agent, refresh, true))
+    unmount()
+    finish()
+    await agent.whenIdle()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledOnce()
   })
 })

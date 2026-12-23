@@ -3166,4 +3166,153 @@ describe('useLoginController', () => {
     expect(result.current.localLoginStatus.active).toBe(false)
     expect(connectMock).not.toHaveBeenCalled()
   })
+
+  it('dismisses restoring immediately for a returning same-account restore while conflict check runs in background', async () => {
+    providersState.providers = [
+      {
+        id: 'cloud',
+        url: 'https://id.undefineds.co',
+        label: 'Cloud',
+        source: 'cloud',
+      },
+    ]
+    window.history.replaceState({}, '', '/chat')
+    useLoginStore.setState({
+      state: 'restoring',
+      error: null,
+      storedAccount: {
+        displayName: 'Ganlu',
+        issuerUrl: 'https://id.undefineds.co',
+        issuerLabel: 'Cloud',
+        storageProviderUrl: 'https://id.undefineds.co/',
+        storageProviderLabel: 'Cloud',
+        webId: 'https://id.undefineds.co/ganlu/profile/card#me',
+      },
+      customProviders: [],
+    })
+
+    let resolveProfileFetch!: (value: Response) => void
+    const slowFetch = vi.fn(() => new Promise<Response>((resolve) => {
+      resolveProfileFetch = resolve
+    }))
+    vi.stubGlobal('fetch', slowFetch)
+    sessionState.fetch.mockImplementation((...args: Parameters<typeof fetch>) => slowFetch(...args))
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = 'https://id.undefineds.co/ganlu/profile/card#me'
+
+    const { result } = renderHook(() => useLoginController())
+
+    // Restoring state is dismissed immediately even though the profile fetch has NOT resolved yet.
+    expect(result.current.state).toBe('authenticated')
+    expect(useLoginStore.getState().state).toBe('authenticated')
+    expect(slowFetch).toHaveBeenCalledTimes(1)
+
+    // If the background check later discovers an actual storage mismatch, it opens StorageConflictView.
+    await act(async () => {
+      resolveProfileFetch({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/ld+json' }),
+        text: async () => JSON.stringify({
+          '@id': 'https://id.undefineds.co/ganlu/profile/card#me',
+          'solid:storage': { '@id': 'https://other-pod.example/ganlu/' },
+        }),
+      } as Response)
+    })
+
+    await waitFor(() => {
+      expect(result.current.storageConflict).toEqual({
+        expectedStorageUrl: 'https://id.undefineds.co/ganlu/',
+        actualStorageUrl: 'https://other-pod.example/ganlu/',
+        storageProviderUrl: 'https://id.undefineds.co/',
+        managementUrl: 'https://id.undefineds.co/.account/account/',
+        setupUrl: 'https://id.undefineds.co/.account/account/',
+        setupKind: 'account-management',
+      })
+    })
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+    expect(useLoginStore.getState().state).toBe('idle')
+  })
+
+  it('keeps returning same-account restore authenticated when background conflict check fails', async () => {
+    providersState.providers = [
+      {
+        id: 'cloud',
+        url: 'https://id.undefineds.co',
+        label: 'Cloud',
+        source: 'cloud',
+      },
+    ]
+    window.history.replaceState({}, '', '/chat')
+    useLoginStore.setState({
+      state: 'restoring',
+      error: null,
+      storedAccount: {
+        displayName: 'Ganlu',
+        issuerUrl: 'https://id.undefineds.co',
+        issuerLabel: 'Cloud',
+        storageProviderUrl: 'https://id.undefineds.co',
+        storageProviderLabel: 'Cloud',
+        webId: 'https://id.undefineds.co/ganlu/profile/card#me',
+      },
+      customProviders: [],
+    })
+    const failingFetch = vi.fn().mockRejectedValue(new Error('Profile fetch timed out after 5000 ms'))
+    vi.stubGlobal('fetch', failingFetch)
+    sessionState.fetch.mockImplementation((...args: Parameters<typeof fetch>) => failingFetch(...args))
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = 'https://id.undefineds.co/ganlu/profile/card#me'
+
+    const { result } = renderHook(() => useLoginController())
+
+    await waitFor(() => {
+      expect(failingFetch).toHaveBeenCalled()
+    })
+    expect(result.current.state).toBe('authenticated')
+    expect(result.current.storageConflict).toBeNull()
+    expect(logoutMock).not.toHaveBeenCalled()
+  })
+
+  it('skips dead loopback restorePreviousSession on Desktop when stored session has no refresh token', async () => {
+    window.xpodDesktop = { auth: {} } as any
+    providersState.providers = [
+      {
+        id: 'cloud',
+        url: 'https://cloud.example.com',
+        label: 'Cloud',
+        source: 'cloud',
+      },
+    ]
+    window.localStorage.setItem('solidClientAuthn:currentSession', 'session-1')
+    window.localStorage.setItem('solidClientAuthenticationUser:session-1', JSON.stringify({
+      issuer: 'https://cloud.example.com',
+      redirectUrl: 'http://127.0.0.1:43123/auth/callback',
+      isLoggedIn: 'true',
+      webId: 'https://alice.example/profile/card#me',
+    }))
+    useLoginStore.setState({
+      state: 'idle',
+      error: null,
+      storedAccount: {
+        displayName: 'Ganlu',
+        issuerUrl: 'https://cloud.example.com',
+        issuerLabel: 'Cloud',
+        storageProviderUrl: 'https://cloud.example.com',
+        storageProviderLabel: 'Cloud',
+        webId: 'https://alice.example/profile/card#me',
+      },
+      customProviders: [],
+    })
+    connectMock.mockResolvedValue(undefined)
+
+    renderHook(() => useLoginController())
+
+    await waitFor(() => {
+      expect(connectMock).toHaveBeenCalledWith('cloud', expect.objectContaining({
+        authorizationSurface: 'embedded',
+        route: 'cloud',
+        prompt: 'none',
+      }))
+    })
+    expect(handleIncomingRedirectMock).not.toHaveBeenCalled()
+  })
 })

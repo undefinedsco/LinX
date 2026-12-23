@@ -22,10 +22,9 @@ const SelectTrigger = React.forwardRef<
       'flex h-9 w-full items-center justify-between rounded-md',
       'border border-border/50 bg-background',
       'px-3 py-2 text-sm',
-      'ring-offset-background placeholder:text-muted-foreground/60',
+      'placeholder:text-muted-foreground/60',
       'transition-colors duration-150',
-      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1',
-      'focus-visible:border-primary/50',
+      'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring',
       'disabled:cursor-not-allowed disabled:opacity-50',
       className,
     )}
@@ -47,7 +46,7 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        'relative z-50 min-w-[8rem] overflow-hidden',
+        'relative z-50 min-w-[8rem] overflow-hidden outline-none',
         'rounded-lg border border-border/50 bg-popover',
         'text-popover-foreground',
         'shadow-lg',

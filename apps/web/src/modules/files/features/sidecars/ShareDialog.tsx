@@ -53,7 +53,7 @@ function RoleSelect({ value, onChange, disabled }: { value: ShareRole; onChange:
       aria-label="权限"
       disabled={disabled}
       value={value}
-      className="rounded-md border border-border/60 bg-background px-2 py-1 text-xs"
+      className="rounded-md border border-border/60 bg-background px-2 py-1 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
       onChange={(event) => onChange(event.target.value as ShareRole)}
     >
       {ROLE_OPTIONS.map((role) => <option key={role} value={role}>{SHARE_ROLE_LABEL[role]}</option>)}

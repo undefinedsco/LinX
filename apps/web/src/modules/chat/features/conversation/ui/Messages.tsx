@@ -1,6 +1,6 @@
 import { ActionBarPrimitive, AttachmentPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
-import { ChevronLeft, ChevronRight, FileText, Loader2, Wrench } from 'lucide-react'
+import { AlertCircle, ChevronLeft, ChevronRight, FileText, Loader2, RotateCcw, Wrench } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isLinxCardPart, LinxCardPart } from '../cards/CardCatalog'
 import { useOptionalConversationIdentity } from '../ConversationContext'
@@ -107,21 +107,71 @@ export function UserMessage() {
   )
 }
 
+export function SystemMessage() {
+  const messageId = useAuiState((state) => state.message.id)
+  const text = useAuiState((state) => state.message.content.map((part) => (part.type === 'text' ? part.text : '')).join('').trim())
+  if (!text) return null
+  return (
+    <MessagePrimitive.Root className="flex justify-center py-0.5" data-role="system" data-message-id={messageId}>
+      <p className="max-w-[80%] rounded-full bg-muted/60 px-3 py-1 text-center text-xs text-muted-foreground">{text}</p>
+    </MessagePrimitive.Root>
+  )
+}
+
 export function AssistantMessage() {
   const messageId = useAuiState((state) => state.message.id)
   const identity = useOptionalConversationIdentity()
-  const running = useAuiState((state) => state.message.status?.type === 'running')
+  const status = useAuiState((state) => state.message.status)
+  const running = status?.type === 'running'
   const empty = useAuiState((state) => state.message.content.length === 0)
   const hasText = useAuiState((state) => state.message.content.some((part) => part.type === 'text' && part.text.trim().length > 0))
-  const error = useAuiState((state) => {
-    const status = state.message.status
-    return status?.type === 'incomplete' && status.reason === 'error' ? status.error : undefined
-  })
+  const error = status?.type === 'incomplete' && status.reason === 'error' ? status.error : undefined
+  const cancelled = status?.type === 'incomplete' && status.reason === 'cancelled'
   const text = useAuiState((state) => state.message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''))
   // A failed run says so once: when the bubble already carries the reason
-  // (the saved failure message), only the retry action is added below it.
-  const errorText = typeof error === 'string' ? error : error ? '这次没有完成，可以重试。' : ''
+  // (a legacy saved failure message), only the retry action is added below it.
+  const errorText = typeof error === 'string' && error.trim() ? error.trim() : error ? '这次没有完成，可以重试。' : ''
   const failureInBubble = Boolean(errorText) && text.includes(errorText)
+
+  // Error-only turn: render a quiet error notice strip without AI Avatar, MarkdownText, or MessageToolbar.
+  if (error && !hasText) {
+    return (
+      <MessagePrimitive.Root
+        className="group/message flex items-center gap-2 pl-11"
+        data-role="assistant"
+        data-notice="error"
+        data-message-id={messageId}
+      >
+        <div
+          role="alert"
+          className="inline-flex max-w-[72%] items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{errorText}</span>
+          <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded-md border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />重试
+          </ActionBarPrimitive.Reload>
+        </div>
+        <BranchPicker />
+      </MessagePrimitive.Root>
+    )
+  }
+
+  // Cancelled with zero generated output: render a quiet muted status line without AI bubble or toolbar.
+  if (cancelled && !hasText) {
+    return (
+      <MessagePrimitive.Root
+        className="group/message flex items-center gap-2 pl-11"
+        data-role="assistant"
+        data-notice="cancelled"
+        data-message-id={messageId}
+      >
+        <p role="status" className="text-xs text-muted-foreground">已停止生成</p>
+        <BranchPicker />
+      </MessagePrimitive.Root>
+    )
+  }
+
   return (
     <MessagePrimitive.Root className="group/message flex items-start gap-2.5" data-role="assistant" data-message-id={messageId}>
       <Avatar name={identity?.agentName ?? 'AI'} assistant />
@@ -151,10 +201,16 @@ export function AssistantMessage() {
           </p>
         ) : null}
         {error ? (
-          <p role={failureInBubble ? undefined : 'alert'} className="px-1 text-xs text-destructive">
-            {failureInBubble ? null : <>{errorText}{' '}</>}
-            <ActionBarPrimitive.Reload className="text-primary hover:underline">重试</ActionBarPrimitive.Reload>
-          </p>
+          <div
+            role={failureInBubble ? undefined : 'alert'}
+            className="inline-flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {failureInBubble ? null : <span className="min-w-0 break-words">{errorText}</span>}
+            <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted">
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />重试
+            </ActionBarPrimitive.Reload>
+          </div>
         ) : null}
         <div className="flex items-center gap-2">
           <MessageToolbar role="assistant" />

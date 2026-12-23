@@ -2,15 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive, useLocalRuntime } from '@assistant-ui/react'
 import { Composer } from './Composer'
-import { ComposerToolsContext } from './composer-tools'
+import { ComposerToolsContext, SLASH_COMMANDS } from './composer-tools'
 import { useWorkbenchDialogs } from '../workbench-dialogs'
 
 const tools = { webSearch: false, setWebSearch: vi.fn(), imageGeneration: false, setImageGeneration: vi.fn() }
 
-function Harness() {
+function Harness({ toolOverrides }: { toolOverrides?: Partial<typeof tools> } = {}) {
   const runtime = useLocalRuntime({ run: async () => ({ content: [{ type: 'text', text: 'ok' }] }) })
   return (
-    <ComposerToolsContext.Provider value={tools}>
+    <ComposerToolsContext.Provider value={{ ...tools, ...toolOverrides }}>
       <AssistantRuntimeProvider runtime={runtime}>
         <ThreadPrimitive.Root><Composer /></ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
@@ -35,6 +35,24 @@ describe('Composer tools', () => {
     expect(useWorkbenchDialogs.getState().active).toBe('capture')
     fireEvent.click(screen.getByLabelText('语音对话'))
     expect(useWorkbenchDialogs.getState().active).toBe('voice')
+  })
+
+  it('shows full persistent active chip labels and clean tooltips for 生成图片 and 联网搜索', () => {
+    const { rerender } = render(<Harness toolOverrides={{ imageGeneration: true }} />)
+    const imageBtn = screen.getByLabelText('生成图片')
+    expect(imageBtn.textContent).toContain('生成图片')
+    expect(imageBtn.getAttribute('title')).not.toContain('只用于下一条消息')
+
+    rerender(<Harness toolOverrides={{ webSearch: true }} />)
+    const searchBtn = screen.getByLabelText('联网搜索')
+    expect(searchBtn.textContent).toContain('联网搜索')
+    expect(searchBtn.getAttribute('title')).not.toContain('只用于下一条消息')
+  })
+
+  it('uses clean 远程设备 relay slash labels without SuperAgent prefix', () => {
+    const relayLabels = SLASH_COMMANDS.filter((command) => command.id.startsWith('relay-')).map((command) => command.label)
+    expect(relayLabels).toEqual(['远程设备 · 对话', '远程设备 · 只读任务', '远程设备 · 查看进度'])
+    expect(SLASH_COMMANDS.some((command) => command.label.includes('SuperAgent'))).toBe(false)
   })
 
   it('opens the / menu, filters it, and runs a command on Enter', () => {

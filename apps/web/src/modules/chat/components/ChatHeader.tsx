@@ -493,7 +493,7 @@ export function ChatHeader() {
                 value={modelDraft}
                 onChange={setModelDraft}
                 models={configuredModelOptions}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm hover:bg-accent hover:text-accent-foreground"
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
               />
             </div>
             {draftProviderName ? (
@@ -513,7 +513,7 @@ export function ChatHeader() {
                     ? normalizeAgentReasoningEffort(event.target.value)
                     : (event.target.value as AgentReasoningEffort),
                 )}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
               >
                 <option value="auto">自动（默认）</option>
                 <option value="none">关闭（最快）</option>
@@ -533,7 +533,7 @@ export function ChatHeader() {
                   aria-label="在哪里运行"
                   value={aiRuntimeLocationDraft}
                   onChange={(event) => setAiRuntimeLocationDraft(event.target.value === 'server' ? 'server' : 'client')}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                 >
                   <option value="client">这台设备（默认）</option>
                   <option value="server">你的空间服务</option>

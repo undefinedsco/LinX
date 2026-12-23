@@ -10,7 +10,8 @@ import {
   rememberDesktopAuthRedirectUrl,
 } from '../desktop-auth-redirect'
 
-const CALLBACK_RESTORE_TIMEOUT = 15000
+const CALLBACK_RESTORE_TIMEOUT = 15_000
+const STORED_SESSION_RESTORE_TIMEOUT = 8_000
 
 export type SessionRestoreStatus = 'idle' | 'restoring' | 'complete' | 'failed'
 
@@ -36,6 +37,7 @@ export function useSessionRestore() {
   const [status, setStatus] = useState<SessionRestoreStatus>('idle')
   const isRestoring = status === 'restoring'
   const attemptedRef = useRef(false)
+  const sawProviderInProgressRef = useRef(false)
   const providerFailureTimerRef = useRef<number | null>(null)
   const desktopApi = typeof window !== 'undefined' ? window.xpodDesktop : undefined
   const storedSession = getStoredSolidSession()
@@ -133,14 +135,45 @@ export function useSessionRestore() {
     }
   }, [session.info.isLoggedIn])
 
+  // Fast-fail non-callback web restores as soon as SolidSessionProvider finishes
+  // its mount restore attempt without logging in, instead of waiting for the full
+  // restore timeout. Callback routes keep their grace period because AuthCallback
+  // may still finish the OAuth exchange after the provider settles.
+  useEffect(() => {
+    if (sessionRequestInProgress) {
+      sawProviderInProgressRef.current = true
+      return
+    }
+
+    if (
+      sawProviderInProgressRef.current
+      && !desktopApi?.auth
+      && !shouldAttemptCurrentLocationRestore()
+      && status === 'restoring'
+      && !session.info.isLoggedIn
+    ) {
+      if (providerFailureTimerRef.current !== null) {
+        window.clearTimeout(providerFailureTimerRef.current)
+        providerFailureTimerRef.current = null
+      }
+      setStatus('failed')
+    }
+  }, [desktopApi, session.info.isLoggedIn, sessionRequestInProgress, status])
+
   // Bound every restore attempt, including a provider request that never settles.
   // The provider can remain "in progress" forever when discovery/token refresh is
   // interrupted, so waiting for that flag to turn false before starting the timer
   // leaves the login modal permanently stuck on its restoring state.
+  // Deliberately exclude sessionRequestInProgress from deps so a true -> false
+  // transition never cancels and restarts the hard timeout.
   useEffect(() => {
     if (session.info.isLoggedIn) return
     if (!isRestoring) return
     if (providerFailureTimerRef.current !== null) return
+
+    const timeoutMs = shouldAttemptCurrentLocationRestore()
+      ? CALLBACK_RESTORE_TIMEOUT
+      : STORED_SESSION_RESTORE_TIMEOUT
 
     providerFailureTimerRef.current = window.setTimeout(() => {
       providerFailureTimerRef.current = null
@@ -150,7 +183,7 @@ export function useSessionRestore() {
       }
 
       setStatus('failed')
-    }, CALLBACK_RESTORE_TIMEOUT)
+    }, timeoutMs)
 
     return () => {
       if (providerFailureTimerRef.current !== null) {
@@ -158,7 +191,7 @@ export function useSessionRestore() {
         providerFailureTimerRef.current = null
       }
     }
-  }, [sessionRequestInProgress, session.info.isLoggedIn, isRestoring])
+  }, [session.info.isLoggedIn, isRestoring])
 
   return {
     status,

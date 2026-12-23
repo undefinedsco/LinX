@@ -16,7 +16,10 @@ export type { SharedWithMeItem }
  * each person's space (there is no share index); a person whose space cannot be
  * read simply contributes nothing.
  */
-export function useSharedWithMe(): { items: SharedWithMeItem[]; isLoading: boolean } {
+export function useSharedWithMe(
+  options: { enabled?: boolean } = {},
+): { items: SharedWithMeItem[]; isLoading: boolean } {
+  const { enabled = true } = options
   const { session } = useSession()
   const ownWebId = session.info.webId ?? null
   const contacts = useLiveQuery(contactCollection)
@@ -34,7 +37,7 @@ export function useSharedWithMe(): { items: SharedWithMeItem[]; isLoading: boole
   const peopleKey = people.map((person) => person.webId).join('|')
   const query = useQuery({
     queryKey: ['contacts', 'shared-with-me', ownWebId, peopleKey],
-    enabled: people.length > 0,
+    enabled: enabled && people.length > 0,
     staleTime: 60_000,
     queryFn: () => readSharedWithMe({ authFetch: contactOps.getAuthFetch(), people, ownWebId }),
   })
@@ -44,5 +47,5 @@ export function useSharedWithMe(): { items: SharedWithMeItem[]; isLoading: boole
     () => applyOwnerNames(query.data ?? [], new Map(people.map((person) => [person.webId, person.name]))),
     [query.data, people],
   )
-  return { items, isLoading: people.length > 0 && query.isLoading }
+  return { items, isLoading: enabled && people.length > 0 && query.isLoading }
 }

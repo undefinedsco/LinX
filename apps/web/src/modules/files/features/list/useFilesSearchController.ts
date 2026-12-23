@@ -52,10 +52,10 @@ export function useFilesSearchController({
   const [scope, setScope] = useState<FilesSearchScopeId>('mine')
   // Default (to be confirmed): shared items are not searched until the person asks.
   const [includeShared, setIncludeShared] = useState(false)
-  const shared = useSharedWithMe()
-  const online = useOnline()
   const query = searchText.trim()
   const active = query.length > 0
+  const shared = useSharedWithMe({ enabled: active && includeShared })
+  const online = useOnline()
 
   const folderLabel = currentFolderUri ? getEntryName(currentFolderUri) : null
   const scopeLabel = projectFilesSearchScopeLabel(scope, folderLabel)

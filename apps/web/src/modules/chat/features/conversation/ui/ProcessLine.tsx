@@ -3,6 +3,7 @@ import { ActionBarPrimitive, useAuiState } from '@assistant-ui/react'
 import { readLinxProgress, type LinxProgressStep } from '@linx/agent-runtime/ag-ui'
 import { Check, ChevronDown, Loader2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { isRelayNotice } from '../../../services/chatkit-local/relay-commands'
 import { useStopState } from './run-state'
 
 export interface ProcessSummary {
@@ -30,6 +31,10 @@ export function summarizeProgress(
   }
   if (phase === 'waiting') {
     return { headline: current?.title ? `等你决定：${current.title}` : '等你处理', detail: null, tone: 'waiting' }
+  }
+  // A relay command completes its local save before the remote answer exists.
+  if (phase === 'done' && steps.length === 1 && current && isRelayNotice(current.title)) {
+    return { headline: current.title, detail: null, tone: 'waiting' }
   }
   if (phase === 'done' || phase === 'interrupted') {
     return { headline: `完成 · ${steps.length} 步`, detail: null, tone: 'done' }
@@ -65,6 +70,9 @@ export function ProcessLine({ data }: { name: string; data: unknown }) {
   if (!progress || progress.steps.length === 0) return null
 
   const summary = summarizeProgress(progress.steps, phase, { stopping: isLast && stopState === 'stopping', cancelled })
+  if (summary.tone === 'waiting' && phase === 'done') {
+    return <p role="status" className="px-1 text-sm text-muted-foreground">{summary.headline}</p>
+  }
   return (
     <div className="w-full min-w-[260px] max-w-[440px] overflow-hidden rounded-lg border border-border bg-card text-sm">
       <button

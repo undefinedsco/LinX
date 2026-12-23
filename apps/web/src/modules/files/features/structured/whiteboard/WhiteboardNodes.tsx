@@ -78,7 +78,7 @@ export function WhiteboardCardNode({ id, data, selected }: NodeProps & { data: W
         data-state={content.state}
         className={cn(
           'group/card flex h-full w-full flex-col overflow-hidden rounded-lg border bg-card px-3 py-2 text-xs shadow-sm',
-          selected ? 'border-primary ring-1 ring-primary/40' : 'border-border',
+          selected ? 'border-primary' : 'border-border',
           deleted && 'border-dashed bg-muted/40 text-muted-foreground',
         )}
         onDoubleClick={(event) => {
@@ -167,7 +167,7 @@ export function WhiteboardSectionNode({ id, data, selected }: NodeProps & { data
           <input
             autoFocus
             aria-label="区块名称"
-            className="nodrag w-40 bg-transparent outline-none"
+            className="nodrag w-40 bg-transparent outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}

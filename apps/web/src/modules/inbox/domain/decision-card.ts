@@ -30,7 +30,8 @@ export function decisionOutcome(item: InboxItem): DecisionOutcome | null {
   }
   if (kind === 'login') return item.status === 'resolved' ? 'logged-in' : null
   if (kind === 'approval') {
-    const status = item.approval?.status ?? item.status
+    // `status` already accounts for a request that ran out.
+    const status = item.status === 'expired' ? 'expired' : item.approval?.status ?? item.status
     if (status === 'approved') return 'approved'
     if (status === 'rejected') return 'rejected'
     if (status === 'expired') return 'expired'

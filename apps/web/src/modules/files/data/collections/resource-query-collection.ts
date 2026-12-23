@@ -1,6 +1,8 @@
 import type { QueryKey } from '@tanstack/react-query'
 import type { SolidDatabase } from '@undefineds.co/models'
 import type { FilesEntryScope } from '../../domain/list/entry-scope'
+import { normalizeContainerUri } from '../../domain/resource/resource-semantics'
+import type { FilesListingPersistence } from '../cache/files-listing-persistence'
 import type {
   FilesBlobResource,
   FilesDetail,
@@ -38,10 +40,13 @@ export interface FilesResourceQueryOptions<TData> {
   queryFn: (context?: { signal?: AbortSignal }) => Promise<TData>
   enabled: boolean
   staleTime?: number
+  initialData?: TData
+  initialDataUpdatedAt?: number
+  placeholderData?: TData
   retry?: (failureCount: number, error: unknown) => boolean
 }
 
-const REMOTE_RESOURCE_STALE_TIME_MS = 30_000
+export const REMOTE_RESOURCE_STALE_TIME_MS = 180_000
 
 interface ResourceQueryKeyCollection {
   roots(workspaceUri?: string | null): QueryKey
@@ -91,12 +96,14 @@ interface ResourceQueryResourceCollection {
 export interface ResourceQueryCollectionDependencies {
   filesResourceCollection: ResourceQueryResourceCollection
   filesResourceQueryKeys: ResourceQueryKeyCollection
+  listingPersistence?: FilesListingPersistence
 }
 
 export function createResourceQueryCollection(dependencies: ResourceQueryCollectionDependencies) {
   const {
     filesResourceCollection,
     filesResourceQueryKeys,
+    listingPersistence,
   } = dependencies
 
   return {
@@ -108,14 +115,32 @@ export function createResourceQueryCollection(dependencies: ResourceQueryCollect
       workspaceUri?: string | null
       db?: SolidDatabase | null
     }): FilesResourceQueryOptions<FilesRootData> {
+      const podRootUri = input.db ? filesResourceCollection.resolveCurrentPodRootUri(input.db) : null
+      const cached = podRootUri && listingPersistence
+        ? listingPersistence.readRoots(podRootUri, input.workspaceUri)
+        : null
+
       return {
         queryKey: filesResourceQueryKeys.roots(input.workspaceUri),
         queryFn: async (context) => withPodRequestBoundary(async () => {
           if (!input.db) throw new Error('Database not connected')
-          return filesResourceCollection.buildRoots(input.workspaceUri, input.db)
+          const data = await filesResourceCollection.buildRoots(input.workspaceUri, input.db)
+          if (listingPersistence && data?.podRootUri && Array.isArray(data.entries)) {
+            listingPersistence.writeRoots(data.podRootUri, input.workspaceUri, data)
+          }
+          return data
         }, { signal: context?.signal }),
         enabled: !!input.db,
         staleTime: REMOTE_RESOURCE_STALE_TIME_MS,
+        ...(cached
+          ? {
+              initialData: cached.data,
+              // True SWR: render cached entries immediately at 0ms, but mark
+              // localStorage-hydrated snapshots stale so a fresh QueryClient
+              // (page reload / cold mount) always revalidates against the Pod.
+              initialDataUpdatedAt: 0,
+            }
+          : {}),
         retry: shouldRetryPodRequest,
       }
     },
@@ -150,14 +175,30 @@ export function createResourceQueryCollection(dependencies: ResourceQueryCollect
       containerUri?: string | null
       db?: SolidDatabase | null
     }): FilesResourceQueryOptions<FilesEntry[]> {
+      const podRootUri = input.db ? filesResourceCollection.resolveCurrentPodRootUri(input.db) : null
+      const normalizedContainerUri = input.containerUri ? normalizeContainerUri(input.containerUri) : null
+      const cached = podRootUri && normalizedContainerUri && listingPersistence
+        ? listingPersistence.readContainer(podRootUri, normalizedContainerUri)
+        : null
+
       return {
         queryKey: filesResourceQueryKeys.containerEntries(input.containerUri),
         queryFn: async (context) => withPodRequestBoundary(async () => {
           if (!input.db || !input.containerUri) return []
-          return filesResourceCollection.listContainerEntries(input.containerUri, undefined, input.db, { enrichMetadata: false })
+          const entries = await filesResourceCollection.listContainerEntries(input.containerUri, undefined, input.db, { enrichMetadata: false })
+          if (podRootUri && normalizedContainerUri && listingPersistence) {
+            listingPersistence.writeContainer(podRootUri, normalizedContainerUri, entries)
+          }
+          return entries
         }, { signal: context?.signal }),
         enabled: !!input.db && !!input.containerUri,
         staleTime: REMOTE_RESOURCE_STALE_TIME_MS,
+        ...(cached
+          ? {
+              initialData: cached.entries,
+              initialDataUpdatedAt: 0,
+            }
+          : {}),
         retry: shouldRetryPodRequest,
       }
     },

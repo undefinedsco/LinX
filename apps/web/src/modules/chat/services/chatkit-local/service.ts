@@ -39,7 +39,7 @@ import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
-import { pairingMarker, relayNotice } from './relay-commands'
+import { pairingMarker, pendingRelayCommands, relayNotice } from './relay-commands'
 import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
 import { isPodFileTool } from './pod-file-tool-meta'
 import type { RemoteSuperAgentChatConfig } from '@/modules/tasks/xpod-tasks-client'
@@ -338,6 +338,7 @@ export interface LocalServiceOptions {
   webId: string
   authFetch: typeof fetch
   systemPrompt?: string
+  onRelaySaved?: (threadId: string, uri: string, created: number) => void
   onServiceAccessRequired?: () => Promise<void> | void
   /** Browser-owned Pod credential for Matrix group messages; created on explicit consent. */
   matrixAccess?: MatrixInterfaceAccess
@@ -712,6 +713,7 @@ export class LocalChatKitService {
   private authFetch: typeof fetch
   private systemPrompt: string
   private runtimeSidecar: RuntimeSidecarSink
+  private readonly onRelaySaved?: LocalServiceOptions['onRelaySaved']
   private onServiceAccessRequired?: LocalServiceOptions['onServiceAccessRequired']
   private matrixAccess?: MatrixInterfaceAccess
   private onMatrixAuthorizationRequired?: LocalServiceOptions['onMatrixAuthorizationRequired']
@@ -725,6 +727,7 @@ export class LocalChatKitService {
     this.webId = options.webId
     this.authFetch = options.authFetch
     this.systemPrompt = options.systemPrompt ?? 'You are a helpful assistant.'
+    this.onRelaySaved = options.onRelaySaved
     this.onServiceAccessRequired = options.onServiceAccessRequired
     this.matrixAccess = options.matrixAccess
     this.onMatrixAuthorizationRequired = options.onMatrixAuthorizationRequired
@@ -813,6 +816,11 @@ export class LocalChatKitService {
       this.loadAllThreadItems(threadId, context),
     ])
     const active = projectActiveBranchItems({ data: all }, thread.metadata?.active_branch_by_parent).data
+    if (this.onRelaySaved && readChatIdFromThread(thread) === '__secretary__' && !readRemoteSuperAgentConfig(thread)) {
+      for (const { uri, created } of pendingRelayCommands(active, id => this.resolveItemUri(id))) {
+        this.onRelaySaved(threadId, uri, created)
+      }
+    }
     const shown = new Set(active.map((item) => item.id))
     const threadUri = (await this.store.resolveThreadUri?.(threadId)) ?? threadId
     const withUri = (item: ThreadItem) => ({ item, uri: this.store.resolveItemUri?.(item.id) ?? item.id })
@@ -1320,6 +1328,7 @@ export class LocalChatKitService {
         && pairingMarker.test(args[1].content[0].text.trim())) {
         await this.store.saveThread(args[0], args[2])
       }
+      this.onRelaySaved?.(args[0].id, this.resolveItemUri(args[1].id), args[1].created_at)
       yield { type: 'progress_update', icon: 'inbox', text: notice }
       return
     }
@@ -1568,7 +1577,7 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
-        if (hostedChatKitTarget && platformModel) {
+        if (hostedChatKitTarget && platformModel && !(await this.hasPodWorker(hostedChatKitTarget.podUrl))) {
           const effectiveReasoningEffort = resolveWireReasoningEffort(
             inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
             platformModel,
@@ -1864,13 +1873,16 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
       }
     } catch (error: any) {
+      const aborted = isAbortError(error)
       const serviceAccessRequired = error instanceof ServiceAccessRequiredError
       if (serviceAccessRequired) await this.onServiceAccessRequired?.()
-      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !isAbortError(error)
+      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !aborted
       const searchErrorMessage = error instanceof Error ? error.message : ''
       const retryableGenerationFailure = isRetryableGenerationError(error)
       const userFacingMessage = serviceAccessRequired
         ? '需要授权 Xpod AI 服务访问模型配置。授权后请重新发送。'
+        : error instanceof ToolTextError
+        ? error.message
         : error instanceof MatrixUserFacingError
         ? error.message
         : error instanceof ProviderCapabilityError
@@ -1882,13 +1894,26 @@ export class LocalChatKitService {
         : retryableGenerationFailure
         ? '网络或 AI 上游暂不可用，请稍后重试。'
         : formatErrorForUser(error, '消息生成失败。请稍后重试。')
+      const errorCode = serviceAccessRequired
+        ? 'service_access_required'
+        : error instanceof ToolTextError
+        ? 'tool_text_error'
+        : error instanceof MatrixUserFacingError
+        ? 'matrix_error'
+        : error instanceof ProviderCapabilityError
+        ? 'provider_capability_error'
+        : webSearchFailed
+        ? 'web_search_error'
+        : retryableGenerationFailure
+        ? 'retryable_generation_error'
+        : 'generation_error'
       if (webSearchFailed) {
         // Search capability failures are already represented as an inline,
         // retryable assistant item. Emitting a ChatKit stream error as well
         // adds an unrelated generic error card and makes a known upstream
         // capability gap look like a broken conversation.
         console.warn('[LocalChatKitService] Web search unavailable:', userFacingMessage)
-      } else if (!isAbortError(error)) {
+      } else if (!aborted) {
         console.error('[LocalChatKitService] AI/runtime response failed:', error)
       }
       if (webSearchFailed) {
@@ -1898,14 +1923,22 @@ export class LocalChatKitService {
           text: '联网搜索失败',
         } as ThreadStreamEvent
       }
-      assistantItem.content = [{
-        type: 'output_text',
-        text: error instanceof ToolTextError ? error.message : fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
-        annotations: [],
-      }]
+      // Keep assistant.content strictly to real generated output — never write
+      // error prose or cancellation notices into conversation content.
+      const realText = error instanceof ToolTextError ? '' : fullText
+      assistantItem.content = realText
+        ? [{ type: 'output_text', text: realText, annotations }]
+        : []
       // A stop keeps its partial text as 'incomplete'; a failure is marked
-      // 'failed' so a reloaded conversation can still offer 重试.
-      assistantItem.status = isAbortError(error) ? 'incomplete' : 'failed'
+      // 'failed' with structured error metadata so live and reloaded turns render identically.
+      assistantItem.status = aborted ? 'incomplete' : 'failed'
+      assistantItem.error = aborted
+        ? undefined
+        : {
+            code: errorCode,
+            message: userFacingMessage,
+            retryable: retryableGenerationFailure,
+          }
       await ensureAssistantPersisted()
       await this.store.saveItem(thread.id, assistantItem, context)
       // ChatKit owns the UI transition for a cancelled request. Sending a
@@ -1913,14 +1946,14 @@ export class LocalChatKitService {
       // renderer process the same cancellation twice and can trigger a React
       // update loop. Persist the partial item for refresh recovery, then let
       // the cancelled stream close without another UI event.
-      if (isAbortError(error)) return
+      if (aborted) return
       yield { type: 'thread.item.done', item: assistantItem }
       if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
       yield {
         type: 'error',
         error: {
-          code: 'generation_error',
+          code: errorCode,
           message: userFacingMessage,
         },
       } as ThreadStreamEvent
@@ -1981,6 +2014,27 @@ export class LocalChatKitService {
       podUrl,
       workspace,
       remoteThreadId: readHostedChatKitThreadId(input.thread, origin),
+    }
+  }
+
+  /**
+   * Hosted Pi cannot hand work to the owner's own devices, so a Pod with a worker keeps its turns in
+   * the local tool loop. When the Pod cannot say, the last answer holds; without one the turn stays
+   * local, where every tool is available.
+   */
+  private async hasPodWorker(podUrl: string): Promise<boolean> {
+    const cached = this.runtimeCache.podWorkerPresence
+    if (cached && cached.expiresAt > Date.now()) return cached.value
+    try {
+      const { knownPodWorkerTargets, PodWorkerTasksClient } = await import('@/modules/tasks/pod-worker-tasks')
+      const client = new PodWorkerTasksClient({ podUrl, authFetch: this.authFetch })
+      const [tasks, announced] = await Promise.all([client.listTasks(), client.listTargets([])])
+      const value = announced.length > 0 || knownPodWorkerTargets(tasks).length > 0
+      this.runtimeCache.podWorkerPresence = { value, expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS }
+      return value
+    } catch (error) {
+      console.warn('[ChatKit] Could not check for a Pod worker:', error)
+      return cached?.value ?? true
     }
   }
 
@@ -2924,12 +2978,16 @@ export class LocalChatKitService {
     let podFileTools: typeof import('./pod-file-tools') | null = null
     let taskManagementTools: typeof import('./task-management-tools') | null = null
     let dispatch: ReturnType<typeof import('./task-management-tools').createTurnDispatcher> | undefined
+    let dispatchToPodWorker: ReturnType<typeof import('./task-management-tools').createPodWorkerTurnDispatcher> | undefined
+    let threadUri: string | undefined
     if (input.enablePodDiskTools) {
       ;[podFileTools, taskManagementTools] = await Promise.all([
         import('./pod-file-tools'),
         import('./task-management-tools'),
       ])
       dispatch = taskManagementTools.createTurnDispatcher()
+      dispatchToPodWorker = taskManagementTools.createPodWorkerTurnDispatcher()
+      threadUri = await this.store.resolveThreadUri?.(input.thread.id).catch(() => undefined)
     }
     const tools = podFileTools && taskManagementTools
       ? [...podFileTools.CLOUD_POD_DISK_TOOLS, ...taskManagementTools.TASK_MANAGEMENT_TOOLS]
@@ -3014,7 +3072,9 @@ export class LocalChatKitService {
         const output = isTaskManagement
           ? await taskManagementTools.executeTaskManagementTool(call.name, parsedArgs, {
               dispatch,
+              dispatchToPodWorker,
               webId: this.webId,
+              threadUri,
               podRootUri: resolveCurrentPodBaseUrl(this.db),
               authFetch: this.authFetch,
               apiOrigin: this.resolveRuntimeBaseUrl().replace(/\/v1\/?$/u, ''),
@@ -3369,7 +3429,12 @@ export class LocalChatKitService {
         method: 'GET',
         headers: { Accept: 'application/json' },
       })
-      if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      if (!response.ok) {
+        if (response.status === 403 && hasServiceAccessMissingCode(await response.text())) {
+          throw new ServiceAccessRequiredError()
+        }
+        throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      }
       const payload = await response.json() as { data?: Array<Record<string, unknown>> }
       const entries = (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
         const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''
@@ -3727,13 +3792,15 @@ export class LocalChatKitService {
           })
         }
       } else if (item.type === 'assistant_message') {
+        if (item.status === 'failed' || item.status === 'in_progress') continue
         const text = (item as any).content
           .filter((contentPart: any) => contentPart.type === 'output_text')
           .map((contentPart: any) => contentPart.text)
           .join('\n')
-        if (text) {
-          conversation.push({ role: 'assistant', content: text })
-        }
+        const trimmed = text.trim()
+        if (!trimmed) continue
+        if (item.status === 'incomplete' && trimmed === '已停止生成。') continue
+        conversation.push({ role: 'assistant', content: text })
       }
     }
 
@@ -3752,7 +3819,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向已配对的设备或 xpod worker 派发真实可执行的后台任务（可通过 runner 指定任意该设备可用的执行器）。派给 xpod worker 的任务，审批和登录卡片会直接出现在当前对话，结束后结果会自动发回，不要让用户去别处查看；用户说“重试”时，先用 list_tasks 和 get_task_result 取回原指令、设备、工作区和执行器，再照原样重新派发，不要凭标题改写。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果 list_devices 没有列出任何设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())

@@ -29,13 +29,18 @@ on:
 jobs:
   cli:
     name: CLI / ${{ matrix.os }} / Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+    # Self-hosted arm64 Mac only when MACOS_ARM64_RUNNER is set and never for fork PRs (public repo).
+    runs-on: ${{ (matrix.os == 'macos-latest' && vars.MACOS_ARM64_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.MACOS_ARM64_RUNNER || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22]
 
+    env:
+      # Self-hosted Mac downloads from cli.inngest.com stall without a timeout. No step here starts
+      # Inngest, so inngest-cli skips its binary on macOS; ubuntu still installs all of it.
+      SKIP_POSTINSTALL: ${{ matrix.os == 'macos-latest' && '1' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,6 +52,7 @@ jobs:
           cache: yarn
 
       - name: Install
+        timeout-minutes: 20
         run: yarn install --frozen-lockfile --ignore-engines
 
       - name: Build CLI

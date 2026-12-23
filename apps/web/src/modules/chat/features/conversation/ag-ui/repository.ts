@@ -11,10 +11,15 @@ export function loadedToRepository(loaded: LoadedConversation) {
     const withMaker = maker ? { ...message, metadata: { ...message.metadata, custom: { ...message.metadata?.custom, senderRef: maker } } } : message
     // A reply that failed (as opposed to being stopped) keeps offering 重试 after reload.
     const failure = message.id ? loaded.failedByUri.get(message.id) : undefined
+    const cancelled = Boolean(message.id && loaded.cancelledUris?.has(message.id))
     const saved = withSavedFeedback(withMaker, loaded.feedbackByUri)
-    return failure !== undefined && message.role === 'assistant'
-      ? { ...saved, status: { type: 'incomplete' as const, reason: 'error' as const, error: failure || '这次没有完成，可以重试。' } }
-      : saved
+    if (failure !== undefined && message.role === 'assistant') {
+      return { ...saved, status: { type: 'incomplete' as const, reason: 'error' as const, error: failure || '这次没有完成，可以重试。' } }
+    }
+    if (cancelled && message.role === 'assistant') {
+      return { ...saved, status: { type: 'incomplete' as const, reason: 'cancelled' as const } }
+    }
+    return saved
   })
   const shown = decorate(loaded.messages)
   if (loaded.alternates.length === 0) return ExportedMessageRepository.fromArray(shown)

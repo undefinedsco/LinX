@@ -11,6 +11,7 @@ export type AgUiHistoryMessage =
       content?: string
       toolCalls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
     }
+  | { id: string; role: 'system'; content: string }
   | { id: string; role: 'tool'; toolCallId: string; content: string }
   | { id: string; role: 'activity'; activityType: string; content: Record<string, unknown> }
 
@@ -53,7 +54,13 @@ export function itemsToAgUiMessages(entries: readonly ConversationHistoryItem[])
         break
       }
       case 'assistant_message': {
-        messages.push({ id: uri, role: 'assistant', content: item.content.map((part) => part.text).join('') })
+        const rawText = item.content.map((part) => part.text).join('')
+        // Legacy Pod rows stored error prose or '已停止生成。' in assistant.content.
+        // Keep reloaded turns visually identical to live turns by clearing legacy notice prose.
+        const isLegacyErrorOnly = item.status === 'failed' && !item.error
+        const isLegacyCancelledOnly = item.status === 'incomplete' && rawText.trim() === '已停止生成。'
+        const content = isLegacyErrorOnly || isLegacyCancelledOnly ? '' : rawText
+        messages.push({ id: uri, role: 'assistant', content })
         const sources = sourcesOfItem(item)
         if (sources.length > 0) {
           messages.push({
@@ -62,6 +69,13 @@ export function itemsToAgUiMessages(entries: readonly ConversationHistoryItem[])
             activityType: LINX_SOURCES_ACTIVITY_TYPE,
             content: { sources },
           })
+        }
+        break
+      }
+      case 'system_notice': {
+        const text = item.content.trim()
+        if (text) {
+          messages.push({ id: uri, role: 'system', content: text })
         }
         break
       }

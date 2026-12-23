@@ -155,7 +155,7 @@ export function StructuredKanbanLane({
           <input
             autoFocus
             aria-label={`重命名 ${column.label}`}
-            className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
             value={renameDraft}
             onChange={(event) => setRenameDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -223,7 +223,7 @@ export function StructuredKanbanLane({
                 autoFocus
                 aria-label={`${column.label} 里新卡片的标题`}
                 aria-invalid={creatingError ? 'true' : undefined}
-                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                 value={draft}
                 disabled={creatingSaving}
                 onChange={(event) => {

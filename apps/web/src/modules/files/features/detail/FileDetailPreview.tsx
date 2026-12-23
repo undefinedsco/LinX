@@ -103,7 +103,7 @@ function EditableFilePreview({
   return (
     <div
       aria-label="可编辑文件预览"
-      className="flex min-h-full items-start justify-center px-4 py-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:px-6 sm:py-8"
+      className="flex min-h-full items-start justify-center px-4 py-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 focus-visible:ring-offset-0 sm:px-6 sm:py-8"
       tabIndex={0}
       onDoubleClick={startInlineEdit}
       onKeyDown={handlePreviewKeyDown}

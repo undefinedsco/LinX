@@ -12,7 +12,8 @@ import { useToast } from '@/components/ui/use-toast'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
-import { useLiveChatSync } from './useLiveChatSync'
+import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
+import { usePodWorkerResults } from './usePodWorkerResults'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
 import { LinxConversationAgent } from './ag-ui/agent'
@@ -68,9 +69,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   toolRef.current = tool
   const takeInferenceOptions = useCallback(() => {
     if (!toolRef.current) return undefined
-    const id = toolRef.current
-    setTool(null) // 联网搜索 / 生成图片 apply to one message
-    return { tool_choice: { id } }
+    return { tool_choice: { id: toolRef.current } }
   }, [])
   const composerTools = useMemo(() => ({
     webSearch: tool === 'web_search',
@@ -105,8 +104,6 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const toRepository = loadedToRepository
 
   const [firstLoadDone, setFirstLoadDone] = useState(() => Boolean(initialCached))
-  const firstLoadDoneRef = useRef(firstLoadDone)
-  firstLoadDoneRef.current = firstLoadDone
   // assistant-ui loads the history once; later Pod updates merge in place without remounting.
   const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
   const refreshFromPod = useCallback(async () => {
@@ -152,15 +149,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     append: async () => undefined,
   }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
 
-  // Shared poll announces owner changes; import through the same repository
-  // path the initial history uses (no remount, no second poll owner).
-  useEffect(() => {
-    if (!isSharedRoom) return
-    const subscribe = (runtime.conversation as { subscribe?: (listener: () => void) => () => void }).subscribe
-    if (typeof subscribe !== 'function') return undefined
-    if (firstLoadDoneRef.current) void refreshFromPod().catch(() => undefined)
-    return subscribe.call(runtime.conversation, () => { void refreshFromPod().catch(() => undefined) })
-  }, [isSharedRoom, refreshFromPod, runtime.conversation])
+  useConversationUpdates(runtime.conversation, agent, refreshFromPod, isSharedRoom && firstLoadDone)
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
     sessionFetch,
@@ -176,10 +165,14 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const assistantRuntime = useLinxConversationRuntime({
     agent,
     adapters: { history, attachments: localAttachmentAdapter, dictation, feedback: createFeedbackAdapter(agent) },
-    onError: (error) => toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' }),
+    onError: (error, meta) => {
+      if (meta?.inlineRendered) return
+      toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' })
+    },
   })
   runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
   useLiveChatSync({ agent, rows: chatRows, ready: firstLoadDone, refresh: refreshFromPod })
+  usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
   usePersistVersionChoice(
     assistantRuntime,
     agent,

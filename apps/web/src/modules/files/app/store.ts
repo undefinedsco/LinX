@@ -331,6 +331,8 @@ function structuredSelectionState(
 // Store
 // ============================================================================
 
+const initialStructuredViewConfigs = readStructuredViewConfigsFromStorage()
+
 export const useFilesStore = create<FilesStore>((set) => ({
   // Tree navigation
   selectedTreeNodeId: 'all',
@@ -360,20 +362,20 @@ export const useFilesStore = create<FilesStore>((set) => ({
   structuredSortKey: null,
   structuredSortDirection: 'asc',
   structuredHiddenPredicates: new Set<string>(),
-  structuredViewConfigsByDocument: readStructuredViewConfigsFromStorage(),
+  structuredViewConfigsByDocument: initialStructuredViewConfigs,
   structuredViewDirtyDocuments: new Set<string>(),
   structuredColumnSizingByDocument: Object.fromEntries(
-    Object.entries(readStructuredViewConfigsFromStorage()).map(([documentUri, config]) => [documentUri, config.columnSizing]),
+    Object.entries(initialStructuredViewConfigs).map(([documentUri, config]) => [documentUri, config.columnSizing]),
   ),
   structuredColumnViewByDocument: Object.fromEntries(
-    Object.entries(readStructuredViewConfigsFromStorage()).map(([documentUri, config]) => [documentUri, config.columnView]),
+    Object.entries(initialStructuredViewConfigs).map(([documentUri, config]) => [documentUri, config.columnView]),
   ),
   structuredWhiteboardLayoutsByDocument: readStructuredWhiteboardLayoutsFromStorage(),
   structuredWhiteboardSubjectsByDocument: {},
   structuredWhiteboardRelationsByDocument: {},
   structuredKanbanGroupPredicate: null,
   structuredKanbanOrderByDocument: Object.fromEntries(
-    Object.entries(readStructuredViewConfigsFromStorage()).map(([documentUri, config]) => [documentUri, config.kanbanOrder]),
+    Object.entries(initialStructuredViewConfigs).map(([documentUri, config]) => [documentUri, config.kanbanOrder]),
   ),
   structuredKanbanBoardByDocument: {},
   structuredWhiteboardSnapshotByDocument: {},
