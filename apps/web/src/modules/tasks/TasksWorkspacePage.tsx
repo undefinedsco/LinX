@@ -113,6 +113,7 @@ export function TasksWorkspacePage() {
   const [nodes, setNodes] = useState<DiscoveredExecutionNode[]>([])
   const [candidates, setCandidates] = useState<XpodDeviceCandidate[]>([])
   const [tasks, setTasks] = useState<XpodTaskSummary[]>([])
+  const [coverageWarning, setCoverageWarning] = useState<string | null>(null)
   const [globalError, setGlobalError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -144,27 +145,11 @@ export function TasksWorkspacePage() {
       setGlobalError(null)
     }
     try {
-      const discovered = await client.discoverExecutionNodes()
-      setNodes(discovered.nodes)
-      setCandidates(discovered.candidates)
-
-      const origins = new Set<string>([client.apiOrigin])
-      for (const node of discovered.nodes) {
-        if (node.online && node.origin) origins.add(node.origin)
-      }
-      const merged = new Map<string, XpodTaskSummary>()
-      await Promise.all([...origins].map(async (origin) => {
-        try {
-          const listed = await client.listTasks(origin)
-          for (const task of listed.tasks) {
-            merged.set(task.id, task)
-          }
-        } catch {
-          // Keep tasks from reachable origins.
-        }
-      }))
-      const sorted = [...merged.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-      setTasks(sorted)
+      const overview = await client.readTaskOverview()
+      setNodes(overview.nodes)
+      setCandidates(overview.candidates)
+      setTasks(overview.tasks)
+      setCoverageWarning(overview.warning)
     } catch (error) {
       if (!silent) {
         setGlobalError(error instanceof Error ? error.message : '加载设备与任务状态失败。')
@@ -620,7 +605,8 @@ export function TasksWorkspacePage() {
               <span className="text-xs text-muted-foreground">{tasks.length} 项</span>
             </div>
 
-            {tasks.length === 0 ? (
+            {coverageWarning && <p role="status" className="py-2 text-xs text-muted-foreground">{coverageWarning}</p>}
+            {tasks.length === 0 && !coverageWarning ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 暂无后台任务。你可以在上方直接派发，或在对话中让主脑助手帮你拆单执行。
               </p>

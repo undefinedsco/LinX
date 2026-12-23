@@ -1,3 +1,4 @@
+import { DeferredSend } from './DeferredSend'
 import { useState, type KeyboardEvent } from 'react'
 import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react'
 import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paperclip, Quote, Send, Sparkles, Square, X } from 'lucide-react'
@@ -30,7 +31,7 @@ function AttachmentChip() {
 const iconButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted'
 
 /** `/` at the start of the message opens a small list of commands. */
-function useSlashMenu() {
+function useSlashMenu(allowRelay: boolean) {
   const aui = useAui()
   const text = useAuiState((state) => state.composer.text)
   const { setWebSearch, setImageGeneration } = useComposerTools()
@@ -43,11 +44,21 @@ function useSlashMenu() {
   const [selected, setSelected] = useState<SlashCommand['id']>('generate-image')
   const isOpen = /^\/\S*$/u.test(text)
   const query = isOpen ? text.slice(1).trim().toLowerCase() : ''
+  const showRelay = allowRelay && identity?.isSecretary
+    && identity.podBaseUrl && identity.threadId && !identity.isGroup
   const commands = isOpen
-    ? SLASH_COMMANDS.filter((command) => (command.id !== 'project-context' || hasWorkspace)).filter((command) => !query || `${command.label} ${command.keywords}`.toLowerCase().includes(query))
+    ? SLASH_COMMANDS.filter(({ id }) => {
+        if (id === 'project-context') return hasWorkspace
+        if (id === 'relay-read' || id === 'relay-progress') return Boolean(showRelay)
+        return true
+      }).filter((command) => !query || `${command.label} ${command.keywords}`.toLowerCase().includes(query))
     : []
   const active = commands.some((command) => command.id === selected) ? selected : commands[0]?.id
   const run = (id: SlashCommand['id']) => {
+    if (id === 'relay-read' || id === 'relay-progress') {
+      if (showRelay) aui.composer().setText(id === 'relay-read' ? '/codex 只读 ' : '/codex 查看当前进度')
+      return
+    }
     aui.composer().setText('')
     if (id === 'generate-image') setImageGeneration(true)
     else if (id === 'web-search') setWebSearch(true)
@@ -79,10 +90,27 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const identity = useOptionalConversationIdentity()
   const requestExecutionConditions = useChatStore((state) => state.requestExecutionConditions)
-  const slash = useSlashMenu()
+  const aui = useAui()
+  const draft = useAuiState((state) => state.composer.text)
+  const hasAttachments = useAuiState((state) => state.composer.attachments.length > 0)
+  const [stopCount, setStopCount] = useState(0)
+  const plainText = !disabled && !dictating && !hasAttachments && !citation && !webSearch && !imageGeneration
+  const slash = useSlashMenu(plainText)
+  const canQueue = plainText && !slash.isOpen
   return (
     <ComposerPrimitive.Root className="bg-background px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-1 [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] sm:px-4 sm:pb-3">
       <div className="mx-auto max-w-3xl">
+        {identity?.podBaseUrl && identity.threadId && (
+          <DeferredSend
+            key={JSON.stringify([identity.podBaseUrl, identity.chatId, identity.threadId, identity.agentId, identity.modelLabel])}
+            running={running}
+            stopCount={stopCount}
+            disabled={!canQueue}
+            draft={draft}
+            clear={() => aui.composer().setText('')}
+            send={text => aui.thread().append(text)}
+          />
+        )}
         <div className="mb-2 flex flex-wrap gap-1.5 empty:hidden">
           {citation ? (
             <span className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary/10 px-2 text-xs text-primary" data-testid="composer-citation">
@@ -177,6 +205,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             {running ? (
               <ComposerPrimitive.Cancel
                 aria-label="停止"
+                onClick={() => setStopCount(count => count + 1)}
                 className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted sm:h-8"
               >
                 <Square className="h-3 w-3" aria-hidden="true" />停止

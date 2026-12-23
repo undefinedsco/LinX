@@ -32,7 +32,7 @@ import { requireRowResourceId } from '@/lib/data/resource-identity'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { deleteExactRecord, updateExactRecord } from '@/lib/data/exact-records'
 import { appendChatReconcilerMetadata, reconcileChatAppend } from '@linx/agent-runtime/chat-reconciler'
-import { normalizeClientToolCallItem } from './tool-call-protocol'
+import { normalizeAssistantReplay, normalizeClientToolCallItem } from './tool-call-protocol'
 import { MAX_ATTACHMENT_BYTES } from './attachment-content'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
 
@@ -593,7 +593,7 @@ function messageRecordToItem(record: any, threadId: string): ThreadItem {
     ?? parseStoredThreadItem(record.content, threadId, createdAt)
   const maker = typeof record.maker === 'string' && record.maker ? record.maker : undefined
   if (storedThreadItem) {
-    return maker ? { ...storedThreadItem, maker } as unknown as ThreadItem : storedThreadItem
+    return normalizeAssistantReplay(maker ? { ...storedThreadItem, maker } as unknown as ThreadItem : storedThreadItem)
   }
 
   if (record.role === MessageRole.USER) {
@@ -607,7 +607,7 @@ function messageRecordToItem(record: any, threadId: string): ThreadItem {
       created_at: createdAt,
     } as ThreadItem
   }
-  return {
+  return normalizeAssistantReplay({
     id: itemId,
     thread_id: threadId,
     ...(maker ? { maker } : {}),
@@ -616,7 +616,7 @@ function messageRecordToItem(record: any, threadId: string): ThreadItem {
     attachments: [],
     status: record.status || 'completed',
     created_at: createdAt,
-  } as ThreadItem
+  } as ThreadItem)
 }
 
 function shouldUpdateAssistantSummary(
@@ -1248,8 +1248,15 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     await this.ensureChat(chatId)
     this.threadChatIdCache.set(thread.id, chatId)
 
-    const existingThread = this.threadRecordCache.get(thread.id)
-      ?? await findThreadRecord(this.db, thread.id, chatId)
+    // A staged secretary topic has a cache record before its RDF type exists.
+    // A bare default ID can also match a different chat in a global lookup.
+    const existingThread = chatId === '__secretary__'
+      ? await withTimeout<any>(
+          (this.db as any).findById(Thread as any, this.buildThreadId(chatId, thread.id)),
+          POD_QUERY_TIMEOUT_MS,
+          `Timed out loading thread ${thread.id}`,
+        )
+      : this.threadRecordCache.get(thread.id) ?? await findThreadRecord(this.db, thread.id, chatId)
 
     if (existingThread) {
       const chat = this.buildChatUri(chatId)

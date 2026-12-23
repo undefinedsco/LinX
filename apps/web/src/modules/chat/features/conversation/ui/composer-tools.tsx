@@ -21,7 +21,7 @@ export function useComposerTools(): ComposerTools {
 
 /** The commands the `/` menu offers (the ChatKit set that still makes sense in a plain chat). */
 export interface SlashCommand {
-  id: 'generate-image' | 'web-search' | 'capture' | 'voice' | 'attachments' | 'artifacts' | 'assets' | 'share' | 'project-context'
+  id: 'relay-read' | 'relay-progress' | 'generate-image' | 'web-search' | 'capture' | 'voice' | 'attachments' | 'artifacts' | 'assets' | 'share' | 'project-context'
   label: string
   keywords: string
 }
@@ -29,6 +29,8 @@ export interface SlashCommand {
 export const SLASH_COMMANDS: SlashCommand[] = [
   { id: 'generate-image', label: '生成图片', keywords: '图片 画 生成 image' },
   { id: 'web-search', label: '联网搜索', keywords: '搜索 联网 search' },
+  { id: 'relay-read', label: 'SuperAgent · 只读任务', keywords: 'codex 中继 派单 检查' },
+  { id: 'relay-progress', label: 'SuperAgent · 查看进度', keywords: 'codex 中继 状态' },
   { id: 'capture', label: '截图记录', keywords: '截图 拍照 摄像头 屏幕 capture' },
   { id: 'voice', label: '语音对话', keywords: '语音 说话 voice' },
   { id: 'attachments', label: '查看附件', keywords: '附件 文件 attachments' },
