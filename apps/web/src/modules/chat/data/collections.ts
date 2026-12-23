@@ -43,6 +43,11 @@ import {
   contactCollection as _contactCollection,
 } from '../contacts-port'
 export { configureChatContactsPort } from '../contacts-port'
+export {
+  getUserMessagePersistedVersion,
+  notifyUserMessagePersisted,
+  subscribeUserMessagePersisted,
+} from './message-sync-events'
 import type { SolidDatabase } from '@undefineds.co/models'
 import { appendChatReconcilerMetadata, reconcileChatAppend } from '@linx/agent-runtime/chat-reconciler'
 import {
@@ -2707,6 +2712,8 @@ export function useWorkspaceList(options?: { enabled?: boolean }) {
   })
 }
 
+const refetchMessageCollection = () => messageCollection.fetch({ refetch: true })
+
 /**
  * Hook to fetch message list for a thread
  */
@@ -2717,7 +2724,7 @@ export function useMessageList(chatId: string | null, threadId: string | null) {
       .filter((row) => messageRowMatchesThread(row.thread, threadId))
       .sort((left, right) => new Date(left.createdAt ?? 0).getTime() - new Date(right.createdAt ?? 0).getTime())
     : [], [chatId, query.data, threadId])
-  return { ...query, data, error: null, refetch: () => messageCollection.fetch({ refetch: true }) }
+  return { ...query, data, error: null, refetch: refetchMessageCollection }
 }
 
 /** All hydrated messages for cross-conversation asset and search projections. */
@@ -2728,7 +2735,7 @@ export function useMessageIndex(options?: { enabled?: boolean }) {
     : [...((query.data ?? []) as MessageRow[])].sort((left, right) => (
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
       )), [options?.enabled, query.data])
-  return { ...query, data, error: null, refetch: () => messageCollection.fetch({ refetch: true }) }
+  return { ...query, data, error: null, refetch: refetchMessageCollection }
 }
 
 /**
