@@ -26,9 +26,10 @@ import { useSession } from '@/providers/solid-session-provider'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useChatStore } from '@/modules/chat/store'
-import { LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
+import { chatOps, LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
 import {
   DEFAULT_RUNNER_LABELS,
+  pickPreferredRunner,
   resolveXpodApiOrigin,
   XpodTasksClient,
   type DiscoveredExecutionNode,
@@ -90,6 +91,7 @@ export function TasksWorkspacePage() {
   const { session } = useSession()
   const { db } = useSolidDatabase()
   const selectChat = useChatStore((state) => state.selectChat)
+  const selectThread = useChatStore((state) => state.selectThread)
 
   const webId = session.info.webId ?? null
   const podUrl = db ? resolveCurrentPodBaseUrl(db) : null
@@ -120,6 +122,7 @@ export function TasksWorkspacePage() {
   const [workspaceInput, setWorkspaceInput] = useState('')
   const [dispatching, setDispatching] = useState(false)
   const [pairingDeviceId, setPairingDeviceId] = useState<string | null>(null)
+  const [startingChatDeviceId, setStartingChatDeviceId] = useState<string | null>(null)
 
   // Expanded task details (runs & steps)
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
@@ -327,6 +330,43 @@ export function TasksWorkspacePage() {
     void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
   }
 
+  const startDeviceChat = async (node: DiscoveredExecutionNode) => {
+    if (!node.online || !node.origin) {
+      openAssistantChat()
+      return
+    }
+    setStartingChatDeviceId(node.deviceId)
+    setGlobalError(null)
+    try {
+      const preferredRunner = pickPreferredRunner(node.runners)
+      const runnerWorkspace = preferredRunner
+        ? node.executorWorkspaces?.find((item) => item.runner.toLowerCase() === preferredRunner.toLowerCase())?.workspace
+        : undefined
+      const created = await chatOps.createThread(
+        LINX_DEFAULT_SECRETARY.chatId,
+        `${node.label} 对话`,
+        {
+          metadata: {
+            superagentRemote: {
+              origin: node.origin,
+              deviceId: node.deviceId,
+              label: node.label,
+              ...(preferredRunner ? { runner: preferredRunner } : {}),
+              ...(runnerWorkspace || node.workspace ? { workspace: runnerWorkspace || node.workspace } : {}),
+            },
+          },
+        },
+      )
+      selectChat(LINX_DEFAULT_SECRETARY.chatId)
+      selectThread(created.id)
+      void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+    } catch (error) {
+      setGlobalError(error instanceof Error ? error.message : '发起设备对话失败，请稍后重试。')
+    } finally {
+      setStartingChatDeviceId(null)
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
       {/* Top Bar */}
@@ -427,9 +467,25 @@ export function TasksWorkspacePage() {
                         />
                         <span className="truncate text-sm font-medium">{node.label}</span>
                       </div>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {node.online ? '在线' : node.confirmed ? '离线' : '待确认'}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {node.online ? '在线' : node.confirmed ? '离线' : '待确认'}
+                        </span>
+                        {node.online && node.origin ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2 text-xs"
+                            aria-label={`与 ${node.label} 发起对话`}
+                            disabled={startingChatDeviceId === node.deviceId}
+                            onClick={() => void startDeviceChat(node)}
+                          >
+                            <MessageCircle className="h-3 w-3" aria-hidden="true" />
+                            <span>{startingChatDeviceId === node.deviceId ? '连接中…' : '发起对话'}</span>
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                     {node.workspace ? (
                       <div className="truncate font-mono text-[11px] text-muted-foreground">
