@@ -5,6 +5,27 @@ import { LocalChatKitStore } from '../store'
 const successfulAuthFetch = () => vi.fn(async () => new Response(null, { status: 205 })) as any
 
 describe('LocalChatKitStore storage routing', () => {
+  it('inserts the staged secretary topic when the Pod has no matching Thread', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const values = vi.fn(() => ({ execute: vi.fn().mockResolvedValue(undefined) }))
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      findById: vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce(null),
+      insert: vi.fn(() => ({ values })),
+    }
+    const thread = {
+      id: '__default__', title: '默认话题', status: { type: 'active' as const },
+      created_at: 1, updated_at: 1, metadata: { chat_id: '__secretary__' },
+    }
+    const store = new LocalChatKitStore(db as any, root + 'profile/card#me', successfulAuthFetch(), thread, undefined, vi.fn())
+    store.seedKnownThreads('__secretary__', [{ id: thread.id, createdAt: new Date(1000), status: 'active' }])
+    await store.saveThread(thread, {} as any)
+    expect(values).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'chat/__secretary__/index.ttl#__default__',
+      parent: root + '.data/chat/__secretary__/index.ttl#this',
+    }))
+  })
+
   it('pushes message order, look-ahead limit and opaque cursors into Pod queries', async () => {
     const threadRef = 'https://node-0000.undefineds.co/alice/.data/index.ttl#thread-1'
     const chatRef = 'https://node-0000.undefineds.co/alice/.data/chat/default/index.ttl#this'

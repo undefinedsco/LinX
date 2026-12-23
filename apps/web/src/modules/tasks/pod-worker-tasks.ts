@@ -15,6 +15,7 @@ import {
   setThing,
   solidDatasetAsTurtle,
 } from '@inrupt/solid-client'
+import { DispatchUnconfirmedError } from './xpod-tasks-client'
 
 const TASK_CONTAINER = '.data/task/'
 const TASK_LIST_LIMIT = 100
@@ -86,7 +87,7 @@ function iri(value: string): string {
 }
 
 export class PodWorkerTasksClient {
-  private readonly podUrl: string
+  public readonly podUrl: string
   private readonly authFetch: typeof fetch
 
   constructor(options: { podUrl: string; authFetch: typeof fetch }) {
@@ -155,7 +156,7 @@ SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
     const meta = `<${document}#${id}-meta>`
     const now = `${literal(new Date().toISOString())}^^xsd:dateTime`
     const title = input.title?.trim() || input.instruction.slice(0, 60)
-    await this.patch(document, `${PREFIXES}
+    await this.insertTask(id, document, `${PREFIXES}
 INSERT DATA {
   ${subject} a udfs:Task ;
     udfs:instruction ${literal(input.instruction)} ;
@@ -209,12 +210,23 @@ INSERT DATA {
     throw new Error(`任务 ${task.id} 正在被频繁更新，取消没有写入，请重试。`)
   }
 
-  private async patch(url: string, body: string): Promise<void> {
-    const response = await this.authFetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/sparql-update' },
-      body,
-    })
+  /** The Pod may apply a write whose answer is lost or times out, so only a 4xx proves nothing was written. */
+  private async insertTask(id: string, url: string, body: string): Promise<void> {
+    const unconfirmed = (detail: string, cause?: unknown) => new DispatchUnconfirmedError(
+      `任务写入未确认（task_id=${id}，${detail}）。请先查询任务列表，不要重复派发。`,
+      { cause },
+    )
+    let response: Response
+    try {
+      response = await this.authFetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/sparql-update' },
+        body,
+      })
+    } catch (error) {
+      throw unconfirmed(error instanceof Error ? error.message : '未收到 Pod 响应', error)
+    }
+    if (response.status >= 500) throw unconfirmed(`HTTP ${response.status}`)
     if (!response.ok) throw new Error(`写入 Pod 任务失败（HTTP ${response.status}）`)
   }
 }

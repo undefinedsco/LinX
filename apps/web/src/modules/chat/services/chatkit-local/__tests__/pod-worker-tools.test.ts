@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { executeTaskManagementTool } from '../task-management-tools'
+import { createPodWorkerTurnDispatcher, executeTaskManagementTool } from '../task-management-tools'
 
 const POD = 'https://id.undefineds.cn/gcloud/'
 const API = 'https://api.undefineds.cn'
@@ -20,7 +20,7 @@ const finished: Row = {
   modified: '2026-12-22T10:00:00.000Z',
 }
 
-function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: number; statusOnWrite?: string } = {}) {
+function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: number; patchStatus?: number; podStatus?: number; statusOnWrite?: string } = {}) {
   const patches: Array<{ url: string; body: string }> = []
   const puts: string[] = []
   let version = 1
@@ -37,7 +37,7 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: numbe
     }
     if (init?.method === 'PATCH') {
       patches.push({ url, body: String(init.body) })
-      return new Response(null, { status: 205 })
+      return new Response(null, { status: options.patchStatus ?? 205 })
     }
     if (url === INDEX && init?.method === 'PUT') {
       if (options.statusOnWrite && version === 1) {
@@ -56,6 +56,7 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: numbe
       return response
     }
     if (url === `${API}/v1/runs/device-pairings`) {
+      if (options.pairingsStatus) return new Response('', { status: options.pairingsStatus })
       return Response.json({
         pairings: options.pairedOnline
           ? [{ id: 'p1', deviceId: 'mini', label: 'Mini', confirmed: true, origin: 'https://mini.example' }]
@@ -72,6 +73,7 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: numbe
     webId: `${POD}profile/card#me`,
     podRootUri: POD,
     authFetch: authFetch as unknown as typeof fetch,
+    dispatchToPodWorker: createPodWorkerTurnDispatcher(),
   }
   return {
     patches,
@@ -93,7 +95,7 @@ describe('Task management tools with Pod workers', () => {
       { ...finished, status: 'blocked', notes: 'not approved on this device' },
       { ...finished, task: `${INDEX}#task-bbb`, status: 'active', notes: undefined },
     ]).run('list_devices')
-    expect(output).toContain('还没有已配对的执行设备')
+    expect(output).toContain('未找到已配对的工作站')
   })
 
   it('writes the task to the Pod for the only known worker', async () => {
@@ -111,6 +113,37 @@ describe('Task management tools with Pod workers', () => {
     expect(patches[0].body).not.toContain('<#')
     expect(output).toContain(`task_id: ${id}`)
     expect(output).toContain('尚未确认设备已开始')
+  })
+
+  it('writes one task when the model repeats the call in the same turn', async () => {
+    const { run, patches } = setup([finished])
+    const first = await run('dispatch_task', { instruction: '修复登录', title: '修登录' })
+    expect(await run('dispatch_task', { instruction: '修复登录', title: '修一下登录' })).toBe(first)
+    expect(patches).toHaveLength(1)
+  })
+
+  it('does not write again after the Pod timed out on the first write', async () => {
+    const { run, patches } = setup([finished], { patchStatus: 504 })
+    expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('任务写入未确认（task_id=task-')
+    expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('不要重复派发')
+    expect(patches).toHaveLength(1)
+  })
+
+  it('allows another attempt after the Pod refused the write', async () => {
+    const { run, patches } = setup([finished], { patchStatus: 403 })
+    expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('HTTP 403')
+    await run('dispatch_task', { instruction: '修复登录' })
+    expect(patches).toHaveLength(2)
+  })
+
+  it('still lists workers and their tasks when device pairings cannot be read', async () => {
+    const { run } = setup([finished], { pairingsStatus: 500 })
+    const devices = await run('list_devices')
+    expect(devices).toContain('设备配对列表读取失败')
+    expect(devices).toContain('deviceId=worker-1')
+    const tasks = await run('list_tasks')
+    expect(tasks).toContain('无法确认全部任务状态')
+    expect(tasks).toContain('第一次试跑')
   })
 
   it('asks which directory to use instead of guessing', async () => {
