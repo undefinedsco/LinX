@@ -515,6 +515,20 @@ describe('AI Secretary bootstrap', () => {
     expect(insertedRows).toEqual([])
   })
 
+  it('keeps previews writable after verifying an existing Secretary without a new insert', async () => {
+    const { db, insertedRows } = createSecretaryDb({ existingResources: true })
+    await initializeChatCollections(db as any)
+    await chatOps.ensureLinxWelcome()
+    const id = LINX_DEFAULT_SECRETARY.chatId
+    const now = new Date()
+    await projectChatSummary(id, {
+      lastMessageId: 'existing', lastMessagePreview: '已有会话', lastActiveAt: now, updatedAt: now,
+    })
+    expect(chatCollection.get(id)?.lastMessagePreview).toBe('已有会话')
+    expect(chatCollection.update).toHaveBeenCalledTimes(1)
+    expect(insertedRows).toEqual([])
+  })
+
   it('repairs legacy duplicate Secretary timestamps with canonical values', async () => {
     const rows = createSecretaryRows()
     const { db, authenticatedFetchMock } = createSecretaryDb({
