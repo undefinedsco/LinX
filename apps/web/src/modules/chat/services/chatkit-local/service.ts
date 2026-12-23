@@ -1849,7 +1849,7 @@ export class LocalChatKitService {
         parent_item_id: parentItem.id,
         branch_id: readBranchId(parentItem) ?? `branch:${parentItem.id}`,
       } : {}),
-      created_at: nowTimestamp(),
+      created_at: readChatIdFromThread(thread) === '__secretary__' ? Date.now() / 1000 : nowTimestamp(),
     } as ThreadItem
   }
 

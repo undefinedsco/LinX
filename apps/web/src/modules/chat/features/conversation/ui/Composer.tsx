@@ -49,14 +49,15 @@ function useSlashMenu(allowRelay: boolean) {
   const commands = isOpen
     ? SLASH_COMMANDS.filter(({ id }) => {
         if (id === 'project-context') return hasWorkspace
-        if (id === 'relay-read' || id === 'relay-progress') return Boolean(showRelay)
+        if (id === 'relay-dialogue' || id === 'relay-read' || id === 'relay-progress') return Boolean(showRelay)
         return true
       }).filter((command) => !query || `${command.label} ${command.keywords}`.toLowerCase().includes(query))
     : []
   const active = commands.some((command) => command.id === selected) ? selected : commands[0]?.id
   const run = (id: SlashCommand['id']) => {
-    if (id === 'relay-read' || id === 'relay-progress') {
-      if (showRelay) aui.composer().setText(id === 'relay-read' ? '/codex 只读 ' : '/codex 查看当前进度')
+    if (id === 'relay-dialogue' || id === 'relay-read' || id === 'relay-progress') {
+      const drafts = { 'relay-dialogue': '/codex 对话 ', 'relay-read': '/codex 只读 ', 'relay-progress': '/codex 查看当前进度' }
+      if (showRelay) aui.composer().setText(drafts[id])
       return
     }
     aui.composer().setText('')

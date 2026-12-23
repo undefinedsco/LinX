@@ -6,7 +6,7 @@ const item = (text: string): ThreadItem => ({
   id: 'message', thread_id: 'thread', type: 'user_message', created_at: 1,
   content: [{ type: 'input_text', text }],
 })
-it.each(['手机联调 852691', '/codex 查看当前进度', '/codex 只读 检查 XPod'])('keeps explicit relay input out of local model calls (%s)', text => {
+it.each(['/codex 对话 继续上个问题', '手机联调 852691', '/codex 查看当前进度', '/codex 只读 检查 XPod'])('keeps explicit relay input out of local model calls (%s)', text => {
   const message = item(text)
   const notice = relayNotice('__secretary__', message, false)
   expect(notice).toContain('已保存')
@@ -16,6 +16,6 @@ it.each(['手机联调 852691', '/codex 查看当前进度', '/codex 只读 检�
   expect(relayNotice('__secretary__', { ...message, attachments: [{}] } as ThreadItem, false)).toBeNull()
   expect(relayNotice('__secretary__', Object.assign({}, message, { citation: {} }), false)).toBeNull()
 })
-it.each(['手机联调 12', '解释 /codex 查看当前进度', '/codex 只读 ', '/codex 查看当前进度并总结', '查看当前进度'])('keeps ordinary text on its existing route (%s)', text => {
+it.each(['/codex 对话 ', '解释 /codex 对话 问题', '手机联调 12', '解释 /codex 查看当前进度', '/codex 只读 ', '/codex 查看当前进度并总结', '查看当前进度'])('keeps ordinary text on its existing route (%s)', text => {
   expect(relayNotice('__secretary__', item(text), false)).toBeNull()
 })
