@@ -44,8 +44,8 @@ describe('describeWorkerOutcome', () => {
   })
 
   it('gives the reason of a failure and how to retry', () => {
-    const note = describeWorkerOutcome(task({ status: 'failed', notes: 'Finished on worker-1 with status failed (x)\n\nReason: sign-in expired' }))
-    expect(note?.text).toContain('原因：sign-in expired')
+    const note = describeWorkerOutcome(task({ status: 'failed', notes: 'Finished on worker-1 with status failed (x)\n\nReason: sign-in-required' }))
+    expect(note?.text).toContain('原因：设备上的账号没有登录')
     expect(note?.text).toContain('回复“重试”')
   })
 

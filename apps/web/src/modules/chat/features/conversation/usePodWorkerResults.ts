@@ -16,13 +16,18 @@ const POLL_MS = 15_000
 const DELIVER_WITHIN_MS = 7 * 24 * 60 * 60_000
 const REMEMBERED = 200
 
+/** The device's own code for a turn that ended because nobody finished the sign-in in time. */
+const SIGN_IN_REQUIRED = 'Reason: sign-in-required'
+
 /** What to say about a Task now; null while there is nothing to report. */
 export function describeWorkerOutcome(task: PodWorkerTask, now = Date.now()): ConversationNote | null {
   const at = Date.parse(task.updatedAt ?? '')
   if (!task.notes || !(now - at < DELIVER_WITHIN_MS)) return null
   const note = (text: string) => ({ id: `${task.id}-${task.status}`, text, createdAt: Math.floor(at / 1000) })
   // The first line only repeats the device, the status and an internal id.
-  const detail = task.notes.replace(/^Finished on [^\n]*(?:\n+|$)/u, '').replace(/^Reason: /u, '原因：').trim()
+  const detail = task.notes.replace(/^Finished on [^\n]*(?:\n+|$)/u, '')
+    .replace(SIGN_IN_REQUIRED, '原因：设备上的账号没有登录，登录请求也已失效。重试后会收到新的登录请求。')
+    .replace(/^Reason: /u, '原因：').trim()
   if (task.status === 'completed') return note(`「${task.title}」已完成。\n\n${detail || '设备没有留下说明。'}`)
   if (task.status === 'failed') {
     return note(`「${task.title}」没有完成。\n\n${detail || '设备没有留下原因。'}\n\n想再试一次，直接回复“重试”。`)
