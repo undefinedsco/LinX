@@ -221,6 +221,26 @@ const CLOUD_API_ORIGIN_BY_HOST: Readonly<Record<string, string>> = {
 }
 
 /**
+ * Resolves the Xpod Cloud API origin (`https://api.undefineds.cn` or
+ * `https://api.undefineds.co`) ONLY when the active Pod URL is hosted on
+ * Xpod Cloud. Returns `null` for Local SP nodes, localhost, or custom hosts.
+ */
+export function resolveXpodCloudApiOrigin(podUrl?: string | null): string | null {
+  const candidate = podUrl?.trim()
+  if (!candidate) return null
+  try {
+    const parsed = new URL(candidate)
+    const host = parsed.host.toLowerCase()
+    if (host === 'api.undefineds.cn' || host === 'api.undefineds.co') {
+      return `${parsed.protocol}//${host}`
+    }
+    return CLOUD_API_ORIGIN_BY_HOST[host] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Resolves the Xpod Cloud/Local API origin (without trailing `/v1`) from the
  * active Pod URL or WebID.
  */
@@ -337,6 +357,38 @@ function summarizeErrorBody(status: number, rawBody: string): string {
   if (status === 403) return '当前会话缺少访问该设备或空间的授权。'
   if (status === 404) return '目标服务未启用该任务接口。'
   return rawBody.trim().slice(0, 200) || `请求失败（HTTP ${status}）`
+}
+
+function extractErrorCode(rawBody: string): string | undefined {
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      code?: unknown
+      error?: string | { code?: unknown; type?: unknown }
+    }
+    if (typeof parsed.code === 'string' && parsed.code.trim()) return parsed.code.trim()
+    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim()
+    if (parsed.error && typeof parsed.error === 'object') {
+      if (typeof parsed.error.code === 'string' && parsed.error.code.trim()) return parsed.error.code.trim()
+      if (typeof parsed.error.type === 'string' && parsed.error.type.trim()) return parsed.error.type.trim()
+    }
+  } catch {
+    // plain text fallback
+  }
+  return undefined
+}
+
+export class ChatKitTurnHttpError extends Error {
+  public readonly status: number
+  public readonly code?: string
+  public readonly rawBody: string
+
+  public constructor(status: number, rawBody: string, code?: string) {
+    super(summarizeErrorBody(status, rawBody))
+    this.name = 'ChatKitTurnHttpError'
+    this.status = status
+    this.code = code
+    this.rawBody = rawBody
+  }
 }
 
 export class DispatchUnconfirmedError extends Error {
@@ -819,8 +871,28 @@ export class XpodTasksClient {
     }
     const workspaceRef = normalizeChatKitWorkspaceRef(config.workspace, this.podUrl)
     const runnerObj = parseChatKitRunnerObject(config.runner)
+    const hasExplicitRuntimeOrAgent = Boolean(
+      runnerObj
+      || config.deviceId?.trim()
+      || config.agentId?.trim()
+      || config.role,
+    )
     const agentId = config.agentId?.trim() || 'superagent'
     const agentRole = config.role ?? 'superagent'
+    const createMetadata = hasExplicitRuntimeOrAgent
+      ? {
+          agentId,
+          agentRole,
+          ...(runnerObj ? {
+            runtime: {
+              agentId,
+              agentRole,
+              runner: runnerObj,
+              ...(config.deviceId ? { executionDeviceId: config.deviceId } : {}),
+            },
+          } : {}),
+        }
+      : undefined
     const body = config.remoteThreadId
       ? {
           type: 'threads.add_user_message',
@@ -842,18 +914,7 @@ export class XpodTasksClient {
               ...(Object.keys(inferenceOptions).length > 0 ? { inference_options: inferenceOptions } : {}),
             },
           },
-          metadata: {
-            agentId,
-            agentRole,
-            ...(runnerObj ? {
-              runtime: {
-                agentId,
-                agentRole,
-                runner: runnerObj,
-                ...(config.deviceId ? { executionDeviceId: config.deviceId } : {}),
-              },
-            } : {}),
-          },
+          ...(createMetadata ? { metadata: createMetadata } : {}),
         }
 
     const response = await this.authFetch(`${targetOrigin}/v1/chatkit`, {
@@ -869,7 +930,7 @@ export class XpodTasksClient {
 
     if (!response.ok) {
       const raw = await response.text()
-      throw new Error(summarizeErrorBody(response.status, raw))
+      throw new ChatKitTurnHttpError(response.status, raw, extractErrorCode(raw))
     }
 
     const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
