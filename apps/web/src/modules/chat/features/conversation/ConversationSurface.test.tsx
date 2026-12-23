@@ -33,10 +33,6 @@ vi.mock('./useSendThreadRollover', () => ({
   useSendThreadRollover: () => ({ chatRows: [], prepareSendThread: async () => null }),
 }))
 
-vi.mock('./useLiveChatSync', () => ({
-  useLiveChatSync: () => undefined,
-}))
-
 vi.mock('./useChatConnectivity', () => ({
   useChatConnectivity: () => ({ isOnline: true, synchronize: vi.fn() }),
 }))
