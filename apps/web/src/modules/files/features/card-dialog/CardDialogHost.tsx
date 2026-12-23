@@ -316,15 +316,15 @@ function CardDialog({ request }: { request: CardDialogRequest }) {
         {card.subject?.photoUri ? (
           <img src={card.subject.photoUri} alt={card.title} data-card-photo="true" className="mb-4 h-20 w-20 rounded-full object-cover" />
         ) : null}
-        <div ref={bodyRef} className="relative">
-          <CardSelectionToolbar
-            selection={selection}
-            onAsk={(quote) => { void card.askLinx(quote) }}
-            onMakeCard={(quote) => { void card.makeCardFromQuote(quote) }}
-            onCopyLink={() => { void card.copyQuoteLink() }}
-          />
-          {card.subject && (card.kind !== 'table' || card.subject.bodyText) ? (
-            <Suspense fallback={<div className="min-h-[200px] py-4 text-xs text-muted-foreground">正在加载编辑器…</div>}>
+        <Suspense fallback={<div className="min-h-[320px] py-4 text-xs text-muted-foreground">正在加载编辑器…</div>}>
+          <div ref={bodyRef} data-card-body="true" className="relative">
+            <CardSelectionToolbar
+              selection={selection}
+              onAsk={(quote) => { void card.askLinx(quote) }}
+              onMakeCard={(quote) => { void card.makeCardFromQuote(quote) }}
+              onCopyLink={() => { void card.copyQuoteLink() }}
+            />
+            {card.subject && (card.kind !== 'table' || card.subject.bodyText) ? (
               <BlockNoteFileEditor
                 key={request.uri}
                 content={{ inputFormat: 'markdownish', saveFormat: 'markdown', text: card.subject.bodyText }}
@@ -336,13 +336,11 @@ function CardDialog({ request }: { request: CardDialogRequest }) {
                 onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
                 className="min-h-[200px] border-0 px-0 py-0 shadow-none"
               />
-            </Suspense>
-          ) : card.subject ? null : card.kind === 'document' && card.aiDraft?.state === 'draft' ? (
-            <AiDraftReview key={card.aiDraft.updatedAt} draft={card.aiDraft} onEdit={card.keepAiDraftAndEdit} />
-          ) : card.documentPlainText ? (
-            <CardTextViewer text={card.documentText} locator={request.locator} />
-          ) : card.kind === 'document' ? (
-            <Suspense fallback={<div className="min-h-[320px] py-4 text-xs text-muted-foreground">正在加载编辑器…</div>}>
+            ) : card.subject ? null : card.kind === 'document' && card.aiDraft?.state === 'draft' ? (
+              <AiDraftReview key={card.aiDraft.updatedAt} draft={card.aiDraft} onEdit={card.keepAiDraftAndEdit} />
+            ) : card.documentPlainText ? (
+              <CardTextViewer text={card.documentText} locator={request.locator} />
+            ) : card.kind === 'document' ? (
               <BlockNoteFileEditor
                 key={request.uri}
                 content={{ inputFormat: card.documentMimeType === 'text/html' ? 'html' : 'markdownish', saveFormat: 'markdown', text: card.documentText }}
@@ -354,45 +352,45 @@ function CardDialog({ request }: { request: CardDialogRequest }) {
                 onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
                 className="min-h-[320px] border-0 px-0 py-0 shadow-none"
               />
-            </Suspense>
-          ) : card.subjectList ? (
-            <section aria-label="内容" className="divide-y divide-border/30">
-              {card.subjectList.map((row) => (
-                <button
-                  key={row.subjectIri}
-                  type="button"
-                  disabled={!row.openable}
-                  data-card-subject-row="true"
-                  className="block w-full px-1 py-2.5 text-left hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent"
-                  onClick={() => card.openSubject(row.subjectIri)}
-                >
-                  <span className="block truncate text-sm font-medium">{row.title}</span>
-                  {row.summary.length > 0 ? (
-                    <span className="block truncate text-xs text-muted-foreground">{row.summary.join('　')}</span>
-                  ) : null}
-                </button>
-              ))}
-              <p className="pt-3 text-xs text-muted-foreground">想看完整的表，点右上角「展开」。</p>
+            ) : card.subjectList ? (
+              <section aria-label="内容" className="divide-y divide-border/30">
+                {card.subjectList.map((row) => (
+                  <button
+                    key={row.subjectIri}
+                    type="button"
+                    disabled={!row.openable}
+                    data-card-subject-row="true"
+                    className="block w-full px-1 py-2.5 text-left hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent"
+                    onClick={() => card.openSubject(row.subjectIri)}
+                  >
+                    <span className="block truncate text-sm font-medium">{row.title}</span>
+                    {row.summary.length > 0 ? (
+                      <span className="block truncate text-xs text-muted-foreground">{row.summary.join('　')}</span>
+                    ) : null}
+                  </button>
+                ))}
+                <p className="pt-3 text-xs text-muted-foreground">想看完整的表，点右上角「展开」。</p>
+              </section>
+            ) : null}
+          </div>
+          {card.subject || properties.length > 0 ? (
+            <section className="mt-6 border-t border-border/40 pt-2" aria-label="属性">
+              <div className="pb-1 text-xs text-muted-foreground">属性</div>
+              {card.subject
+                ? card.columns.map((column) => (
+                  <ColumnRow key={column.predicate} column={column} onSave={(values) => { void card.saveSubjectColumn(column, values).catch(() => undefined) }} />
+                ))
+                : properties.map((property) => <PropertyRow key={property.predicate} property={property} />)}
+              {card.subject && card.canAddColumn ? <AddPropertyRow onAdd={card.addColumn} /> : null}
             </section>
           ) : null}
-        </div>
-        {card.subject || properties.length > 0 ? (
-          <section className="mt-6 border-t border-border/40 pt-2" aria-label="属性">
-            <div className="pb-1 text-xs text-muted-foreground">属性</div>
-            {card.subject
-              ? card.columns.map((column) => (
-                <ColumnRow key={column.predicate} column={column} onSave={(values) => { void card.saveSubjectColumn(column, values).catch(() => undefined) }} />
-              ))
-              : properties.map((property) => <PropertyRow key={property.predicate} property={property} />)}
-            {card.subject && card.canAddColumn ? <AddPropertyRow onAdd={card.addColumn} /> : null}
-          </section>
-        ) : null}
-        <CardReferences
-          backlinks={card.backlinks}
-          workUses={card.workUses}
-          onOpenBacklink={card.openBacklink}
-          onOpenWork={card.openWorkUse}
-        />
+          <CardReferences
+            backlinks={card.backlinks}
+            workUses={card.workUses}
+            onOpenBacklink={card.openBacklink}
+            onOpenWork={card.openWorkUse}
+          />
+        </Suspense>
       </>
     )
   }

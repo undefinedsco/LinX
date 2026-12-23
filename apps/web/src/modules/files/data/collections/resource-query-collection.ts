@@ -135,7 +135,10 @@ export function createResourceQueryCollection(dependencies: ResourceQueryCollect
         ...(cached
           ? {
               initialData: cached.data,
-              initialDataUpdatedAt: cached.updatedAt,
+              // True SWR: render cached entries immediately at 0ms, but mark
+              // localStorage-hydrated snapshots stale so a fresh QueryClient
+              // (page reload / cold mount) always revalidates against the Pod.
+              initialDataUpdatedAt: 0,
             }
           : {}),
         retry: shouldRetryPodRequest,
@@ -193,7 +196,7 @@ export function createResourceQueryCollection(dependencies: ResourceQueryCollect
         ...(cached
           ? {
               initialData: cached.entries,
-              initialDataUpdatedAt: cached.updatedAt,
+              initialDataUpdatedAt: 0,
             }
           : {}),
         retry: shouldRetryPodRequest,
