@@ -269,9 +269,27 @@ function formatPodWorkerTarget(target: PodWorkerTarget): string {
   return `- [deviceId=${target.deviceId}] · ${status} · 执行器: ${target.runner ?? '未指定'}${model} · workspace=${target.workspace}${answered}`
 }
 
-function formatPodWorkerTask(task: PodWorkerTask): string {
+function formatPodWorkerTask(task: PodWorkerTask, silentSince: ReadonlyMap<string, string>): string {
   const runnerInfo = task.runner ? ` · ${task.runner}` : ''
-  return `- [${describePodWorkerStatus(task)}] ${task.title} (task_id=${task.id}${runnerInfo} · 设备 ${task.deviceId})`
+  const silent = isOpenPodWorkerTask(task) && silentSince.has(task.deviceId) ? '（可能离线）' : ''
+  return `- [${describePodWorkerStatus(task)}] ${task.title} (task_id=${task.id}${runnerInfo} · 设备 ${task.deviceId}${silent})`
+}
+
+function isOpenPodWorkerTask(task: PodWorkerTask): boolean {
+  return task.status === 'active' || task.status === 'blocked'
+}
+
+/** Devices that stopped announcing themselves, with when they last did: a Task they took still says it is running. */
+async function readSilentDevices(
+  podWorkers: PodWorkerTasksClient | null,
+  tasks: readonly PodWorkerTask[],
+): Promise<Map<string, string>> {
+  if (!podWorkers || !tasks.some(isOpenPodWorkerTask)) return new Map()
+  const announced = await podWorkers.listTargets([]).catch(() => [])
+  const running = new Set(announced.filter((target) => isPodWorkerRunning(target)).map((target) => target.deviceId))
+  return new Map(announced.flatMap((target) => (
+    target.announcedAt && !running.has(target.deviceId) ? [[target.deviceId, target.announcedAt] as const] : []
+  )))
 }
 
 /** For overviews: a Pod that cannot be read must not hide what the other sources returned. */
@@ -448,6 +466,7 @@ export async function executeTaskManagementTool(
       ])
       const warning = [overview.warning, listedWorkerTasks.warning].filter(Boolean).join('') || null
       const workerTasks = listedWorkerTasks.tasks.filter((task) => !targetDevice || task.deviceId === targetDevice)
+      const silentSince = await readSilentDevices(podWorkers, workerTasks)
       const workerTaskIds = new Set(workerTasks.map((task) => task.id))
       // The cloud lists the same Pod Task without what the worker wrote on it.
       const sorted = overview.tasks.filter((task) => !workerTaskIds.has(task.id.slice(task.id.indexOf('#') + 1)))
@@ -460,7 +479,7 @@ export async function executeTaskManagementTool(
       return [
         ...(warning ? [warning] : []),
         ...(workerTasks.length > 0
-          ? [`通过 Pod 派给设备的任务 ${workerTasks.length} 个（按最近更新排序）：`, ...workerTasks.slice(0, 20).map(formatPodWorkerTask)]
+          ? [`通过 Pod 派给设备的任务 ${workerTasks.length} 个（按最近更新排序）：`, ...workerTasks.slice(0, 20).map((task) => formatPodWorkerTask(task, silentSince))]
           : []),
         ...(sorted.length > 0
           ? [`当前共有 ${sorted.length} 个后台任务（按最近更新排序）：`, ...sorted.slice(0, 20).map(formatTaskLine)]
@@ -475,11 +494,15 @@ export async function executeTaskManagementTool(
       const workerTask = explicitOrigin ? undefined : await podWorkers?.findTask(taskId)
       if (podWorkers && workerTask) {
         // Earlier tool calls are not part of the chat history, so a retry reads the instruction here.
-        const instruction = await podWorkers.readInstruction(workerTask).catch(() => undefined)
+        const [instruction, silentSince] = await Promise.all([
+          podWorkers.readInstruction(workerTask).catch(() => undefined),
+          readSilentDevices(podWorkers, [workerTask]),
+        ])
+        const lastSeen = isOpenPodWorkerTask(workerTask) ? silentSince.get(workerTask.deviceId) : undefined
         return [
           `任务 ${workerTask.id}（${workerTask.title}）：`,
           `- 状态: ${describePodWorkerStatus(workerTask)}`,
-          `- 设备: ${workerTask.deviceId}`,
+          `- 设备: ${workerTask.deviceId}${lastSeen ? `（可能离线，最近在线 ${lastSeen}，上面的状态可能已经过时，要等它上线才会更新）` : ''}`,
           ...(workerTask.runner ? [`- 执行器: ${workerTask.runner}`] : []),
           ...(workerTask.workspace ? [`- 工作区: ${workerTask.workspace}`] : []),
           ...(workerTask.updatedAt ? [`- 最近更新: ${workerTask.updatedAt}`] : []),

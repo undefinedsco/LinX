@@ -260,6 +260,17 @@ describe('Task management tools with Pod workers', () => {
     expect(output).toContain('可能不在线')
   })
 
+  it('says that a running task may be stuck when its device went silent', async () => {
+    const running = { ...finished, status: 'active', notes: 'Running on worker-1 as task_x' }
+    const silent = setup([running], { announced: [announced({ modified: '2026-12-22T10:00:00.000Z' })] })
+    expect(await silent.run('get_task_result', { task_id: 'task-aaa' })).toContain('可能离线，最近在线 2026-12-22T10:00:00.000Z')
+    expect(await silent.run('list_tasks')).toContain('设备 worker-1（可能离线）')
+    const online = setup([running], { announced: [announced()] })
+    expect(await online.run('get_task_result', { task_id: 'task-aaa' })).not.toContain('可能离线')
+    const ended = setup([finished], { announced: [announced({ modified: '2026-12-22T10:00:00.000Z' })] })
+    expect(await ended.run('list_tasks')).not.toContain('可能离线')
+  })
+
   it('cancels a running task and keeps the rest of the document', async () => {
     const running = setup([{ ...finished, status: 'active' }, { ...finished, task: `${INDEX}#task-bbb`, title: '另一个', status: 'blocked' }])
     expect(await running.run('stop_run', { run_id: 'task-aaa' })).toContain('标记为取消')
