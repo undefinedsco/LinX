@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { AssistantRuntimeProvider, ExportedMessageRepository, ThreadPrimitive, useAui } from '@assistant-ui/react'
-import { fromAgUiMessages, useAgUiRuntime } from '@assistant-ui/react-ag-ui'
 import type { ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../services/chatkit-local/fetch-handler'
 import { LinxConversationAgent } from '../ag-ui/agent'
+import { fromAgUiMessages, useLinxConversationRuntime } from '../ag-ui/runtime'
 import { AssistantMessage, UserMessage } from './Messages'
 
 vi.mock('./speaker', () => ({ useSpeakerName: () => null }))
@@ -38,8 +38,8 @@ const emptyTopic = async () => ({ thread: { id: 't1', status: { type: 'active' a
 
 let send: (text: string) => void = () => undefined
 function Harness({ agent }: { agent: LinxConversationAgent }) {
-  const runtime = useAgUiRuntime({
-    agent: agent as never,
+  const runtime = useLinxConversationRuntime({
+    agent,
     onError: () => undefined,
     adapters: {
       history: {
@@ -89,12 +89,13 @@ describe('a failed run in the conversation', () => {
       }),
     })
     const loading = agent.loadSettled()
-    await new Promise<void>((resolve) => {
-      agent.run({
-        threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-        messages: [{ id: 'local-1', role: 'user', content: '你好吗' }],
-      } as never).subscribe({ complete: resolve })
-    })
+    for await (const _ of agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id: 'local-1', role: 'user', content: '你好吗' }],
+    })) {
+      // drain
+    }
     release()
     const loaded = await loading
     expect(reads).toBe(2)

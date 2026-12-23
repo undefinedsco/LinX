@@ -129,6 +129,108 @@ class ServiceAccessRequiredError extends Error {
   }
 }
 
+const HOSTED_CLOUD_API_ORIGIN_BY_HOST: Readonly<Record<string, string>> = {
+  'id.undefineds.cn': 'https://api.undefineds.cn',
+  'pods.undefineds.cn': 'https://api.undefineds.cn',
+  'api.undefineds.cn': 'https://api.undefineds.cn',
+  'id.undefineds.co': 'https://api.undefineds.co',
+  'pods.undefineds.co': 'https://api.undefineds.co',
+  'api.undefineds.co': 'https://api.undefineds.co',
+}
+
+const HOSTED_CHATKIT_UNSUPPORTED_HTTP_STATUSES = new Set([404, 405, 501])
+const HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN = /(?:^|[\s:,"'{(\[])(runtime_required|waiting_runner|caller_dpop_replay_unsupported)(?:$|[\s:,"'})\]])/iu
+
+class HostedChatKitFallbackError extends Error {
+  public readonly cacheUnsupported: boolean
+  public readonly reason: string
+
+  constructor(reason: string, cacheUnsupported = true) {
+    super(reason)
+    this.name = 'HostedChatKitFallbackError'
+    this.reason = reason
+    this.cacheUnsupported = cacheUnsupported
+  }
+}
+
+function resolveHostedChatKitCloudOrigin(podUrl?: string | null): string | null {
+  const candidate = podUrl?.trim()
+  if (!candidate) return null
+  try {
+    const parsed = new URL(candidate)
+    return HOSTED_CLOUD_API_ORIGIN_BY_HOST[parsed.host.toLowerCase()] ?? null
+  } catch {
+    return null
+  }
+}
+
+function matchesHostedChatKitUnsupportedSignal(...values: Array<unknown>): boolean {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim() && HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN.test(value)) {
+      return true
+    }
+  }
+  return false
+}
+
+function classifyHostedChatKitError(
+  error: unknown,
+  hadRemoteThreadId: boolean,
+): { fallback: boolean; cacheUnsupported: boolean; serviceAccessMissing: boolean } {
+  if (error instanceof HostedChatKitFallbackError) {
+    return {
+      fallback: true,
+      cacheUnsupported: error.cacheUnsupported,
+      serviceAccessMissing: false,
+    }
+  }
+
+  if (error && typeof error === 'object' && typeof (error as { status?: unknown }).status === 'number') {
+    const httpError = error as { status: number; code?: unknown; rawBody?: unknown; message?: unknown }
+    const status = httpError.status
+    const code = typeof httpError.code === 'string' ? httpError.code : undefined
+    const rawBody = typeof httpError.rawBody === 'string' ? httpError.rawBody : ''
+    const message = typeof httpError.message === 'string' ? httpError.message : ''
+
+    if (status === 403 && (code === 'service_access_missing' || hasServiceAccessMissingCode(rawBody))) {
+      return { fallback: false, cacheUnsupported: false, serviceAccessMissing: true }
+    }
+    if (matchesHostedChatKitUnsupportedSignal(code, message, rawBody)) {
+      return { fallback: true, cacheUnsupported: true, serviceAccessMissing: false }
+    }
+    if (HOSTED_CHATKIT_UNSUPPORTED_HTTP_STATUSES.has(status)) {
+      const staleThreadNotFound = status === 404
+        && hadRemoteThreadId
+        && /thread_not_found|thread not found/iu.test(`${code ?? ''} ${rawBody} ${message}`)
+      return {
+        fallback: true,
+        cacheUnsupported: !staleThreadNotFound,
+        serviceAccessMissing: false,
+      }
+    }
+  }
+
+  if (error instanceof Error && matchesHostedChatKitUnsupportedSignal(error.message)) {
+    return { fallback: true, cacheUnsupported: true, serviceAccessMissing: false }
+  }
+
+  return { fallback: false, cacheUnsupported: false, serviceAccessMissing: false }
+}
+
+interface HostedChatKitTarget {
+  origin: string
+  podUrl: string
+  workspace: string
+  remoteThreadId?: string
+}
+
+interface HostedChatKitTurnResult {
+  completed: boolean
+  fullText: string
+  annotations: ChatKitAnnotation[]
+  discoveredRemoteThreadId?: string
+}
+
 function isRetryableGenerationError(error: unknown): boolean {
   if (error instanceof ServiceAccessRequiredError) return true
   if (isAbortError(error) || error instanceof ProviderCapabilityError) return false
@@ -1294,20 +1396,26 @@ export class LocalChatKitService {
         agentConfigPromise,
         candidateRuntimeThreadPromise,
       ])
-      const messages = await this.buildConversationHistory(
-        thread.id,
-        context,
-        agentConfig?.contextRound,
-        userMessage.id,
-        responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
-        withdrawnContextPromise,
-        projectContextPromise,
-      )
       const originalUserText = userMessage.type === 'user_message'
         ? extractUserMessageText(userMessage.content)
         : ''
-      if (!messages.some((message) => message.role === 'user' && modelMessageContainsText(message, originalUserText))) {
-        messages.push({ role: 'user', content: userText })
+      let cachedMessages: ModelMessage[] | null = null
+      const loadMessages = async (): Promise<ModelMessage[]> => {
+        if (cachedMessages) return cachedMessages
+        const built = await this.buildConversationHistory(
+          thread.id,
+          context,
+          agentConfig?.contextRound,
+          userMessage.id,
+          responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
+          withdrawnContextPromise,
+          projectContextPromise,
+        )
+        if (!built.some((message) => message.role === 'user' && modelMessageContainsText(message, originalUserText))) {
+          built.push({ role: 'user', content: userText })
+        }
+        cachedMessages = built
+        return built
       }
       const selectedModel = inferenceOptions?.model ?? agentConfig?.model ?? 'gpt-4o-mini'
       // Image-only models are an explicit routing signal even when the composer
@@ -1326,6 +1434,18 @@ export class LocalChatKitService {
       const remoteSuperAgent = !webSearchRequested && !imageGenerationRequested
         ? readRemoteSuperAgentConfig(thread)
         : null
+
+      const hostedChatKitTarget = this.resolveHostedChatKitTarget({
+        thread,
+        userMessage,
+        agentConfig,
+        platformModel,
+        runtimeThread,
+        remoteSuperAgent,
+        webSearchRequested,
+        imageGenerationRequested,
+        workspaceUri,
+      })
 
       if (runtimeThread) {
         await ensureAssistantPersisted()
@@ -1432,6 +1552,53 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
+        if (hostedChatKitTarget && platformModel) {
+          const effectiveReasoningEffort = resolveWireReasoningEffort(
+            inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
+            platformModel,
+          )
+          const hostedUserText = withCitedSource(originalUserText, (userMessage as any).citation) || userText
+          const hostedResult = yield* this.streamHostedChatKitTurn({
+            target: hostedChatKitTarget,
+            assistantItemId,
+            userText: hostedUserText,
+            model: platformModel,
+            reasoningEffort: effectiveReasoningEffort,
+            signal: context.signal as AbortSignal | undefined,
+            onDelta: (deltaText, nextAnnotations) => {
+              fullText += deltaText
+              annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
+            },
+            onFinalText: (finalText, nextAnnotations) => {
+              if (finalText) fullText = finalText
+              if (nextAnnotations.length > 0) {
+                annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
+              }
+            },
+          })
+          if (hostedResult.completed) {
+            if (!fullText.trim() && annotations.length === 0) {
+              throw new Error('LinX runtime returned an empty response')
+            }
+            this.runtimeCache.hostedChatKitCapabilityByOrigin.set(hostedChatKitTarget.origin, 'supported')
+            if (
+              hostedResult.discoveredRemoteThreadId
+              && hostedResult.discoveredRemoteThreadId !== hostedChatKitTarget.remoteThreadId
+            ) {
+              writeHostedChatKitThreadId(thread, hostedChatKitTarget.origin, hostedResult.discoveredRemoteThreadId)
+              thread.updated_at = nowTimestamp()
+              await this.store.saveThread(thread, context)
+            }
+            assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
+            assistantItem.status = 'completed'
+            await ensureAssistantPersisted()
+            await this.store.saveItem(thread.id, assistantItem, context)
+            yield { type: 'thread.item.done', item: assistantItem }
+            return
+          }
+        }
+
+        const messages = await loadMessages()
         const provider = platformModel ? 'undefineds' : (agentConfig?.provider ?? 'openai')
         const currentMessageHasImage = userMessage.type === 'user_message'
           && userMessage.attachments?.some((attachment) => attachment.type === 'image')
@@ -1749,6 +1916,226 @@ export class LocalChatKitService {
       } catch {
         // ignore title errors
       }
+    }
+  }
+
+  private resolveHostedChatKitTarget(input: {
+    thread: ThreadMetadata
+    userMessage: ThreadItem
+    agentConfig: ThreadAgentConfig | null
+    platformModel: string | null
+    runtimeThread: RuntimeThreadRecord | null
+    remoteSuperAgent: RemoteSuperAgentChatConfig | null
+    webSearchRequested: boolean
+    imageGenerationRequested: boolean
+    workspaceUri: string | null
+  }): HostedChatKitTarget | null {
+    if (this.isServiceMode()) return null
+    if (input.runtimeThread || input.remoteSuperAgent) return null
+    if (input.webSearchRequested || input.imageGenerationRequested) return null
+    if (!input.platformModel) return null
+    if ((input.agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION) === 'server') return null
+    if (typeof this.authFetch !== 'function') return null
+
+    const hasCurrentAttachments = input.userMessage.type === 'user_message'
+      && Array.isArray(input.userMessage.attachments)
+      && input.userMessage.attachments.length > 0
+    if (hasCurrentAttachments) return null
+
+    const rawPodUrl = resolveCurrentPodBaseUrl(this.db)
+    const origin = resolveHostedChatKitCloudOrigin(rawPodUrl)
+    if (!rawPodUrl || !origin) return null
+
+    if (this.runtimeCache.hostedChatKitCapabilityByOrigin.get(origin) === 'unsupported') {
+      return null
+    }
+
+    const podUrl = `${rawPodUrl.replace(/\/+$/u, '')}/`
+    const workspace = input.workspaceUri && /^https?:\/\//iu.test(input.workspaceUri)
+      ? input.workspaceUri
+      : podUrl
+    return {
+      origin,
+      podUrl,
+      workspace,
+      remoteThreadId: readHostedChatKitThreadId(input.thread, origin),
+    }
+  }
+
+  private async *streamHostedChatKitTurn(input: {
+    target: HostedChatKitTarget
+    assistantItemId: string
+    userText: string
+    model: string
+    reasoningEffort?: string
+    signal?: AbortSignal
+    onDelta: (deltaText: string, annotations: ChatKitAnnotation[]) => void
+    onFinalText: (finalText: string, annotations: ChatKitAnnotation[]) => void
+  }): AsyncGenerator<ThreadStreamEvent, HostedChatKitTurnResult> {
+    let fullText = ''
+    let annotations: ChatKitAnnotation[] = []
+    let hasEmittedTextDelta = false
+    let waitingRunnerDetected = false
+    let discoveredRemoteThreadId = input.target.remoteThreadId
+
+    try {
+      const { XpodTasksClient } = await import('@/modules/tasks/xpod-tasks-client')
+      const client = new XpodTasksClient({
+        apiOrigin: input.target.origin,
+        podUrl: input.target.podUrl,
+        authFetch: this.authFetch,
+      })
+
+      for await (const remoteEvent of client.streamChatKitTurn({
+        config: {
+          origin: input.target.origin,
+          workspace: input.target.workspace,
+          ...(input.target.remoteThreadId ? { remoteThreadId: input.target.remoteThreadId } : {}),
+        },
+        userText: input.userText,
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
+        signal: input.signal,
+      })) {
+        if (remoteEvent.type === 'thread.created' && (remoteEvent as any).thread?.id) {
+          discoveredRemoteThreadId = String((remoteEvent as any).thread.id)
+          continue
+        }
+        if (remoteEvent.type === 'thread.updated') {
+          const remoteThread = (remoteEvent as any).thread
+          if (!discoveredRemoteThreadId && remoteThread?.id) {
+            discoveredRemoteThreadId = String(remoteThread.id)
+          }
+          if (
+            !hasEmittedTextDelta
+            && matchesHostedChatKitUnsupportedSignal(remoteThread?.status?.type, remoteThread?.status)
+          ) {
+            waitingRunnerDetected = true
+          }
+          continue
+        }
+        if (remoteEvent.type === 'thread.item.added') {
+          const item = (remoteEvent as any).item
+          if (item?.type === 'client_tool_call' && typeof item.name === 'string' && item.name.trim()) {
+            const progress = describeRuntimeToolProgress(item.name)
+            yield {
+              type: 'progress_update',
+              icon: progress.icon,
+              text: progress.text,
+            } as ThreadStreamEvent
+          } else if (
+            (item?.type === 'task' || item?.type === 'workflow')
+            && typeof (item.title ?? item.text) === 'string'
+            && String(item.title ?? item.text).trim()
+          ) {
+            yield {
+              type: 'progress_update',
+              icon: 'settings-slider',
+              text: String(item.title ?? item.text).trim(),
+            } as ThreadStreamEvent
+          }
+          continue
+        }
+        if (remoteEvent.type === 'thread.item.updated') {
+          const update = (remoteEvent as any).update
+          if (update?.type === 'assistant_message.content_part.text_delta' && typeof update.delta === 'string') {
+            hasEmittedTextDelta = true
+            fullText += update.delta
+            input.onDelta(update.delta, [])
+            yield createAssistantTextDeltaEvent(input.assistantItemId, update.delta)
+          } else if (update?.type === 'assistant_message.content_part.done' && update.content?.type === 'output_text') {
+            const partTextLength = typeof update.content.text === 'string'
+              ? update.content.text.length
+              : fullText.length
+            const normalized = normalizeModelAnnotations(update.content.annotations, partTextLength)
+            if (normalized.length > 0) {
+              annotations = mergeChatKitAnnotations(annotations, normalized)
+              input.onDelta('', normalized)
+            }
+          }
+          continue
+        }
+        if (remoteEvent.type === 'thread.item.done' && (remoteEvent as any).item?.type === 'assistant_message') {
+          const content = (remoteEvent as any).item?.content
+          let doneText = ''
+          let doneAnnotations: ChatKitAnnotation[] = []
+          if (Array.isArray(content)) {
+            for (const part of content) {
+              if (part?.type !== 'output_text' || typeof part.text !== 'string') continue
+              const offset = doneText.length
+              doneText += part.text
+              const normalized = normalizeModelAnnotations(part.annotations, part.text.length)
+                .map((annotation) => ({ ...annotation, index: offset + annotation.index }))
+              doneAnnotations = mergeChatKitAnnotations(doneAnnotations, normalized)
+            }
+          }
+          if (doneAnnotations.length > 0) {
+            annotations = mergeChatKitAnnotations(annotations, doneAnnotations)
+          }
+          if (doneText && !fullText) {
+            hasEmittedTextDelta = true
+            fullText = doneText
+            input.onDelta(doneText, doneAnnotations)
+            yield createAssistantTextDeltaEvent(input.assistantItemId, doneText)
+          } else if (doneText || doneAnnotations.length > 0) {
+            if (doneText) fullText = doneText
+            input.onFinalText(doneText, doneAnnotations)
+          }
+          continue
+        }
+        if (remoteEvent.type === 'progress_update') {
+          const code = (remoteEvent as any).code
+          const status = (remoteEvent as any).status
+          if (!hasEmittedTextDelta && matchesHostedChatKitUnsupportedSignal(code, status)) {
+            waitingRunnerDetected = true
+            continue
+          }
+          yield remoteEvent
+          continue
+        }
+        if (remoteEvent.type === 'error') {
+          const errorObj = (remoteEvent as any).error
+          const code = typeof errorObj?.code === 'string' ? errorObj.code : undefined
+          const message = typeof errorObj?.message === 'string' ? errorObj.message : undefined
+          if (code === 'service_access_missing') {
+            throw new ServiceAccessRequiredError()
+          }
+          if (!hasEmittedTextDelta && matchesHostedChatKitUnsupportedSignal(code, message)) {
+            throw new HostedChatKitFallbackError(code || message || 'hosted_chatkit_unsupported', true)
+          }
+          throw new Error(message || '云端对话返回错误')
+        }
+      }
+
+      if (!fullText.trim() && !hasEmittedTextDelta && waitingRunnerDetected) {
+        throw new HostedChatKitFallbackError('waiting_runner', true)
+      }
+
+      return {
+        completed: true,
+        fullText,
+        annotations,
+        discoveredRemoteThreadId,
+      }
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error
+      }
+      const classified = classifyHostedChatKitError(error, Boolean(input.target.remoteThreadId))
+      if (classified.serviceAccessMissing) {
+        throw new ServiceAccessRequiredError()
+      }
+      if (!hasEmittedTextDelta && classified.fallback) {
+        if (classified.cacheUnsupported) {
+          this.runtimeCache.hostedChatKitCapabilityByOrigin.set(input.target.origin, 'unsupported')
+        }
+        return {
+          completed: false,
+          fullText: '',
+          annotations: [],
+        }
+      }
+      throw error
     }
   }
 
@@ -3475,6 +3862,33 @@ export class LocalChatKitService {
         ? Date.now() / 1000
         : nowTimestamp(),
     } as ThreadItem
+  }
+}
+
+function readHostedChatKitThreadId(thread: ThreadMetadata, origin: string): string | undefined {
+  const normalizedOrigin = origin.replace(/\/+$/u, '')
+  const rawHosted = thread.metadata?.hostedChatKit
+  if (rawHosted && typeof rawHosted === 'object' && !Array.isArray(rawHosted)) {
+    const record = rawHosted as Record<string, unknown>
+    const savedOrigin = typeof record.origin === 'string' ? record.origin.trim().replace(/\/+$/u, '') : ''
+    const savedThreadId = typeof record.threadId === 'string' ? record.threadId.trim() : ''
+    if (savedThreadId && (!savedOrigin || savedOrigin === normalizedOrigin)) {
+      return savedThreadId
+    }
+  }
+  const direct = thread.metadata?.chatKitThreadId
+  return typeof direct === 'string' && direct.trim() ? direct.trim() : undefined
+}
+
+function writeHostedChatKitThreadId(thread: ThreadMetadata, origin: string, remoteThreadId: string): void {
+  const normalizedOrigin = origin.replace(/\/+$/u, '')
+  thread.metadata = {
+    ...(thread.metadata ?? {}),
+    chatKitThreadId: remoteThreadId,
+    hostedChatKit: {
+      origin: normalizedOrigin,
+      threadId: remoteThreadId,
+    },
   }
 }
 
