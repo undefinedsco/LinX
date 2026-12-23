@@ -268,7 +268,6 @@ function formatPodWorkerTask(task: PodWorkerTask): string {
   return `- [${describePodWorkerStatus(task)}] ${task.title} (task_id=${task.id}${runnerInfo} · 设备 ${task.deviceId})`
 }
 
-/** Where a new task goes when a Pod worker should take it; null leaves it to the paired devices. */
 /** For overviews: a Pod that cannot be read must not hide what the other sources returned. */
 async function readPodWorkerTasks(
   podWorkers: PodWorkerTasksClient | null,
@@ -282,6 +281,7 @@ async function readPodWorkerTasks(
   }
 }
 
+/** Where a new task goes when a Pod worker should take it; null leaves it to the paired devices. */
 async function choosePodWorkerTarget(
   args: Record<string, unknown>,
   client: XpodTasksClient,
