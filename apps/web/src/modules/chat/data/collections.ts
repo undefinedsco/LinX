@@ -1541,6 +1541,18 @@ export async function projectChatSummary(
 ): Promise<void> {
   const rowId = normalizeChatRowId(chatId)
   if (!rowId) return
+  if (rowId === LINX_DEFAULT_SECRETARY.chatId) {
+    // An optimistic Secretary row can precede its RDF document. A summary
+    // PATCH during bootstrap could create a document containing only preview fields.
+    const db = getDb()
+    if (!db) return
+    const run = linxWelcomeRuns.get(db)
+    if (run) {
+      if (!run.visible) return
+      await run.visible
+      if (getDb() !== db || run.failed) return
+    }
+  }
   const existing = chatCollection.get(rowId)
   if (!existing) return
   const transaction = chatCollection.update(rowId, (draft) => {
