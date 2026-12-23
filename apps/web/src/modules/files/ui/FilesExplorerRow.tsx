@@ -113,7 +113,7 @@ export function FilesExplorerRow({
           onDoubleClick={() => onOpen('double-click')}
           onKeyDown={handleKeyDown}
           className={cn(
-            'group relative flex h-7 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1 overflow-hidden px-1 pr-12 text-xs leading-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
+            'group relative flex h-7 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1 overflow-hidden px-1 pr-12 text-xs leading-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0',
             selected
               ? 'bg-layout-list-selected text-foreground'
               : contextTarget

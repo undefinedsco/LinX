@@ -13,6 +13,7 @@ import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
 import { useLiveChatSync } from './useLiveChatSync'
+import { useConversationUpdates } from './useConversationUpdates'
 import { usePodWorkerResults } from './usePodWorkerResults'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
@@ -151,20 +152,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     append: async () => undefined,
   }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
 
-  // The room adapter and local relay both notify only after reading new
-  // items. Never import a snapshot over a run that is still streaming.
-  useEffect(() => {
-    const conversation = runtime.conversation
-    if (!conversation.subscribe) return
-    let active = true
-    const refresh = async () => {
-      await agent.whenIdle()
-      if (active) await refreshFromPod().catch(() => undefined)
-    }
-    if (isSharedRoom && firstLoadDoneRef.current) void refresh()
-    const unsubscribe = conversation.subscribe(() => { void refresh() })
-    return () => { active = false; unsubscribe() }
-  }, [agent, isSharedRoom, refreshFromPod, runtime.conversation])
+  useConversationUpdates({ agent, conversation: runtime.conversation, isSharedRoom, loadedRef: firstLoadDoneRef, refresh: refreshFromPod })
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
     sessionFetch,
