@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  DispatchUnconfirmedError,
   extractAvailableRunners,
   pickPreferredRunner,
   resolveXpodApiOrigin,
@@ -17,19 +18,23 @@ describe('XpodTasksClient', () => {
     expect(resolveXpodApiOrigin(null, 'https://id.undefineds.cn/gcloud/profile/card#me')).toBe('https://api.undefineds.cn')
   })
 
-  it('extracts and prioritizes SuperAgent runners cleanly', () => {
+  it('extracts all selectable Xpod executors without AGY bias and respects availability status', () => {
     const runners = extractAvailableRunners({
       deviceId: 'mac-mini',
       piWorkspace: '/Users/gbb/develop/LinX',
       executors: [
-        { runner: 'acp:codex', available: true },
-        { runner: 'acp:agy', available: true },
-        { runner: 'acp:claude', available: false },
+        { runner: 'acp:claude', label: 'Claude Code', installed: true, availability: 'unverified' },
+        { runner: 'acp:codex', label: 'Codex', installed: true, availability: 'unverified' },
+        { runner: 'acp:codebuddy', label: 'CodeBuddy', installed: true, availability: 'unverified' },
+        { runner: 'acp:dsh', label: 'DeepSeek Harness', installed: true, availability: 'unverified' },
+        { runner: 'acp:agy', label: 'AGY', installed: false, availability: 'unavailable' },
       ],
     })
-    expect(runners).toEqual(['pi:pi', 'acp:codex', 'acp:agy'])
-    expect(pickPreferredRunner(runners)).toBe('acp:agy')
+    expect(runners).toEqual(['acp:claude', 'acp:codex', 'acp:codebuddy', 'acp:dsh', 'pi:pi'])
+    expect(pickPreferredRunner(runners)).toBe('acp:claude')
     expect(pickPreferredRunner(runners, 'codex')).toBe('acp:codex')
+    expect(pickPreferredRunner(runners, 'dsh')).toBe('acp:dsh')
+    expect(pickPreferredRunner(runners, 'codebuddy')).toBe('acp:codebuddy')
   })
 
   it('discovers paired workstations, dispatches a bootstrap task, and streams remote SuperAgent SSE', async () => {
@@ -142,4 +147,25 @@ describe('XpodTasksClient', () => {
     expect(events).toHaveLength(2)
     expect(events[0]).toMatchObject({ type: 'thread.created', thread: { id: 'remote-th-1' } })
   })
+})
+
+it('reports a failed device lookup without losing readable cloud tasks', async () => {
+  const client = new XpodTasksClient({
+    apiOrigin: 'https://api.undefineds.cn',
+    podUrl: 'https://id.undefineds.cn/fixture-owner/',
+    authFetch: async input => String(input).endsWith('/api/tasks')
+      ? Response.json({ tasks: [{ id: 'cloud-task', status: 'running' }] })
+      : new Response(null, { status: 503 }),
+  })
+  const result = await client.readTaskOverview()
+  expect(result.warning).toContain('配对列表读取失败')
+  expect(result.tasks.map(task => task.id)).toEqual(['cloud-task'])
+})
+
+it('preserves a dispatch cause without serializing its private fields', () => {
+  const cause = { detail: 'private transport data' }
+  const error = new DispatchUnconfirmedError('unconfirmed', { cause })
+  expect(error).toBeInstanceOf(Error)
+  expect(Reflect.get(error, 'cause')).toBe(cause)
+  expect(JSON.stringify(error)).not.toContain(cause.detail)
 })

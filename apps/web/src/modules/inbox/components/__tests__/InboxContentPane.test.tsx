@@ -60,6 +60,7 @@ vi.mock('../../data/collections', () => ({
   }),
 }))
 
+import { signInItem } from '@/modules/chat/features/conversation/cards/card-test-support'
 import { InboxContentPane } from '../InboxContentPane'
 
 const authRequiredItem = {
@@ -379,5 +380,36 @@ describe('InboxContentPane', () => {
     } finally {
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
     }
+  })
+
+  describe('agent sign-in', () => {
+    const show = (status: string, extra: Record<string, unknown> = {}) => {
+      const item = { ...signInItem(status), ...extra }
+      mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({ selectedItemId: item.id }))
+      mockUseInboxItems.mockReturnValue({ data: [item], isLoading: false })
+      return render(<InboxContentPane />)
+    }
+
+    it('asks for the code instead of an approval and submits it sealed', async () => {
+      show('pending')
+      expect(screen.getByText('认证请求')).toBeInTheDocument()
+      expect(screen.queryByText('批准这一次')).not.toBeInTheDocument()
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+      expect(screen.queryByText('运行时等待额外认证')).not.toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText(/验证码粘贴到这里/u), { target: { value: 'secret-code' } })
+      fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
+      await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1))
+      expect(mockMutateAsync.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: expect.stringMatching(/^v1\./u) })
+      expect(JSON.stringify(mockMutateAsync.mock.calls[0][0])).not.toContain('secret-code')
+    })
+
+    it('hides the sealed answer afterwards and does not say it was approved', () => {
+      const item = signInItem('approved')
+      show('approved', { approval: { ...item.approval, reason: 'v1.sealed.answer.text' } })
+      expect(screen.getByText('已提交')).toBeInTheDocument()
+      expect(screen.queryByText('v1.sealed.answer.text')).not.toBeInTheDocument()
+      expect(screen.queryByText('你已批准')).not.toBeInTheDocument()
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    })
   })
 })

@@ -4,6 +4,7 @@ import type {
   InboxNotificationRow,
   InputRequestRow,
 } from '@undefineds.co/models'
+import type { AgentSignIn } from './agent-sign-in'
 import type { AutoJudgePhase } from './auto-judge-view'
 
 export type InboxItemKind = 'approval' | 'input_request' | 'audit'
@@ -31,6 +32,8 @@ export interface InboxItem {
   authUrl?: string | null
   authMethod?: string | null
   authMessage?: string | null
+  /** Set when a device asks to sign an agent in again; `kind` is then `approval`. */
+  signIn?: AgentSignIn | null
 }
 
 export interface InboxListItemView {

@@ -45,6 +45,18 @@ describe('decision cards', () => {
     expect(decisionOutcome(input('cancelled'))).toBe('withdrawn')
   })
 
+  it('follows a sign-in through its own states', () => {
+    const signIn = (status: string) => ({
+      ...approval('pending'), category: 'auth_required', status, signIn: { agentName: 'Claude', request: null },
+    }) as InboxItem
+    expect(decisionKind(signIn('pending'))).toBe('login')
+    expect(decisionOutcome(signIn('pending'))).toBeNull()
+    expect(decisionOutcome(signIn('approved'))).toBe('code-submitted')
+    expect(decisionOutcome(signIn('expired'))).toBe('expired')
+    expect(decisionOutcome(signIn('cancelled'))).toBe('withdrawn')
+    expect(describeDecisionOutcome(signIn('rejected'), 'rejected', true)).toBe('已选择不登录，任务已停止')
+  })
+
   it('says where it was handled', () => {
     expect(describeDecisionOutcome(approval('approved'), 'approved', true)).toMatch(/^已批准 · \d\d:\d\d$/)
     expect(describeDecisionOutcome(approval('approved'), 'approved', false)).toMatch(/^已在收件箱批准/)

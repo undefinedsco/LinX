@@ -67,3 +67,33 @@ export function loginItem(status = 'pending', extra: Partial<InboxItem> = {}): I
     ...extra,
   }
 }
+
+export const SIGN_IN_URI = 'https://alice.example/.data/approvals/2026/10/16.ttl#si1'
+/** A valid P-256 point (the curve's base point). */
+export const SIGN_IN_PUBLIC_KEY = 'BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU'
+
+export function signInItem(status = 'pending', extra: Partial<InboxItem> = {}): InboxItem {
+  return {
+    id: 'approval:2026/10/16.ttl#si1',
+    kind: 'approval',
+    category: 'auth_required',
+    title: '重新登录 Claude',
+    description: '执行设备上的登录已失效，登录后任务会继续。',
+    timestamp: '2026-10-16T08:00:00Z',
+    status,
+    chatId: 'c1',
+    threadId: 't1',
+    approval: { id: '2026/10/16.ttl#si1', status, risk: 'high', toolName: 'request_approval', action: 'urn:xpod:acp:sign-in:claude' } as never,
+    signIn: {
+      agentName: 'Claude',
+      request: {
+        url: 'https://claude.com/cai/oauth/authorize?state=1',
+        publicKey: SIGN_IN_PUBLIC_KEY,
+        expiresAt: Date.parse('2026-10-16T08:10:00Z'),
+        message: '执行设备上的登录已失效，登录后任务会继续。',
+        retry: false,
+      },
+    },
+    ...extra,
+  }
+}

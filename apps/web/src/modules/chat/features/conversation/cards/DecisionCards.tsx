@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { decisionKind, decisionOutcome, describeDecisionOutcome } from '@/modules/inbox/domain/decision-card'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { isSecretInputRequest, parseInputRequestOptions } from '@/modules/inbox/domain/input-request'
+import { AgentSignInForm } from '@/modules/inbox/ui/AgentSignInForm'
 import { isActionableInboxItem } from '@/modules/inbox/utils'
 import { CardShell, CardUnavailable } from './CardShell'
 import {
@@ -116,6 +117,7 @@ export function ApprovalCard(props: DecisionCardProps & { variant?: 'approval' |
   const label = props.variant === 'command' ? '命令许可' : '审批'
   if (lookup.state === 'loading') return <Loading label={label} />
   if (lookup.state === 'missing') return <CardUnavailable label={label} reason={MISSING} />
+  if (lookup.item.signIn) return <LoginBody {...props} item={lookup.item} />
   return <ApprovalBody {...props} item={lookup.item} />
 }
 
@@ -407,6 +409,22 @@ export function LoginBody({ item, onReask }: DecisionCardProps & { item: InboxIt
       <button type="button" onClick={() => setDeferred(false)} className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
         稍后处理：<span className="text-foreground">{title}</span> <span className="text-primary">展开</span>
       </button>
+    )
+  }
+  const { approval, signIn } = item
+  if (signIn && approval) {
+    return (
+      <CardShell label="登录" icon={<LockKeyhole className="h-4 w-4" />}>
+        <p className="mb-1 font-medium">{title}</p>
+        <AgentSignInForm
+          signIn={signIn}
+          busy={state.busy === 'code' || state.busy === 'reject' ? state.busy : null}
+          error={state.error}
+          onSubmitCode={(code, publicKey) => void run('code', () => actions.submitLoginCode(approval, code, publicKey))}
+          onGiveUp={() => void run('reject', () => actions.reject(approval))}
+          onLater={() => setDeferred(true)}
+        />
+      </CardShell>
     )
   }
   return (

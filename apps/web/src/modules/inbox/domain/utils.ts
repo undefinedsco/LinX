@@ -25,7 +25,8 @@ export function isAutoApprovedInboxItem(item: ActionableInboxItemLike): boolean 
 export function isActionableInboxItem(item: ActionableInboxItemLike): boolean {
   if (isAutoWaitingInboxItem(item)) return false
   if (item.category === 'auth_required') {
-    return item.status !== 'resolved'
+    // A sign-in carried by an approval can also be given up, expire or be replaced.
+    return item.kind === 'approval' ? item.status === 'pending' : item.status !== 'resolved'
   }
   if (item.kind === 'input_request') {
     return item.status === 'pending' || item.status === 'handling'

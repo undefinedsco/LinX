@@ -1,41 +1,64 @@
 /**
- * SuperAgent orchestration tools exposed to LinX Assistant on mobile & web.
+ * Device & background task management tools exposed to LinX Assistant on mobile & web.
  *
- * Bridges the conversational assistant directly to Xpod's verified execution
- * devices, Tasks, Runs, Steps, and Approval endpoints so users can converse
- * with SuperAgent from their phone and dispatch real self-bootstrapping tasks
- * onto paired workstations (Mac mini / Linux runner).
+ * Bridges the conversational assistant to Xpod's execution devices, tasks,
+ * runs, steps, and approval endpoints as standard management tools.
  */
 
 import {
+  DispatchUnconfirmedError,
   resolveXpodApiOrigin,
   XpodTasksClient,
   type DiscoveredExecutionNode,
+  type DispatchBootstrapTaskInput,
+  type DispatchBootstrapTaskResult,
   type XpodTaskSummary,
 } from '@/modules/tasks/xpod-tasks-client'
 
-export interface SuperAgentToolContext {
+// One dispatcher per user turn. A provider can repeat a call with a different
+// call ID or display title, including after a workstation lost its response.
+export function createTurnDispatcher() {
+  const requests = new Map<string, Promise<DispatchBootstrapTaskResult>>()
+  return (client: XpodTasksClient, webId: string, task: DispatchBootstrapTaskInput) => {
+    const key = JSON.stringify([
+      webId, client.podUrl, client.apiOrigin, task.instruction, task.deviceId,
+      task.runner, task.workspace, task.role, task.model, task.origin,
+    ])
+    const existing = requests.get(key)
+    if (existing) return existing
+    const request = client.dispatchBootstrapTask(task).catch((error: unknown) => {
+      // A preflight failure made no write and may be retried after discovery.
+      if (!(error instanceof DispatchUnconfirmedError)) requests.delete(key)
+      throw error
+    })
+    requests.set(key, request)
+    return request
+  }
+}
+
+export interface TaskManagementToolContext {
+  dispatch?: ReturnType<typeof createTurnDispatcher>
   webId: string
   podRootUri?: string | null
   authFetch?: typeof fetch
   apiOrigin?: string | null
 }
 
-const SUPERAGENT_TOOL_NAMES = [
-  'superagent_list_devices',
-  'superagent_dispatch_task',
-  'superagent_list_tasks',
-  'superagent_get_task_result',
-  'superagent_approve_run',
-  'superagent_stop_run',
+const TASK_MANAGEMENT_TOOL_NAMES = [
+  'list_devices',
+  'dispatch_task',
+  'list_tasks',
+  'get_task_result',
+  'approve_run',
+  'stop_run',
 ] as const
 
-export const SUPERAGENT_ORCHESTRATION_TOOLS = [
+export const TASK_MANAGEMENT_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_list_devices',
-      description: '查看当前账号已配对的执行工作站（如 Mac mini）、在线状态、工作区目录和可用执行器（acp:agy / acp:claude / acp:codex / pi:pi）。',
+      name: 'list_devices',
+      description: '查看当前账号已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的全部可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。',
       parameters: {
         type: 'object',
         properties: {},
@@ -45,8 +68,8 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_dispatch_task',
-      description: '向在线的已配对工作站派发一个真实可执行的代码/自举后台任务（SuperAgent 主脑统筹或 Worker 专项执行），并立即启动 Run。',
+      name: 'dispatch_task',
+      description: '向在线的已配对设备派发一个后台任务并立即启动 Run。',
       parameters: {
         type: 'object',
         properties: {
@@ -60,20 +83,20 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
           },
           device_id: {
             type: 'string',
-            description: '可选，指定目标工作站的 deviceId（留空则自动选择在线工作站）。',
+            description: '可选，指定目标设备的 deviceId（留空则自动选择在线设备）。',
           },
           runner: {
             type: 'string',
-            description: '可选，指定执行器（如 "acp:agy"、"acp:claude"、"acp:codex"、"pi:pi"）。',
+            description: '可选，指定执行器标识（以 list_devices 返回为准，如 "acp:claude"、"acp:codex"、"acp:agy"、"acp:codebuddy"、"acp:dsh"、"pi:pi" 等）。',
           },
           workspace: {
             type: 'string',
-            description: '可选，工作区目录路径或 URI（留空则使用工作站默认授权目录）。',
+            description: '可选，工作区目录路径或 URI（留空则使用设备默认授权目录）。',
           },
           role: {
             type: 'string',
             enum: ['superagent', 'worker'],
-            description: '执行角色：superagent（主脑拆单统筹，默认）或 worker（专项执行）。',
+            description: '可选，执行模式：superagent（统筹拆解，默认）或 worker（直接执行）。',
           },
           model: {
             type: 'string',
@@ -87,8 +110,8 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_list_tasks',
-      description: '查看云端与已配对工作站上正在运行或最近完成的后台任务列表及其真实宿主状态。',
+      name: 'list_tasks',
+      description: '查看云端与已配对设备上正在运行或最近完成的后台任务列表及其真实宿主状态。',
       parameters: {
         type: 'object',
         properties: {
@@ -103,7 +126,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_get_task_result',
+      name: 'get_task_result',
       description: '读取指定任务（task_id）的真实运行记录（Runs）和宿主写回的执行步骤（Steps / 报错 / 等待审批状态），绝不臆测进度。',
       parameters: {
         type: 'object',
@@ -114,7 +137,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
           },
           origin: {
             type: 'string',
-            description: '可选，任务所在工作站或云端的服务地址（origin）。',
+            description: '可选，任务所在设备或云端的服务地址（origin）。',
           },
         },
         required: ['task_id'],
@@ -124,7 +147,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_approve_run',
+      name: 'approve_run',
       description: '在用户明确同意后，批准并继续执行一个处于 waiting_input（等待拍板）状态的 Run。',
       parameters: {
         type: 'object',
@@ -139,7 +162,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
           },
           origin: {
             type: 'string',
-            description: '可选，Run 所在工作站或云端的服务地址（origin）。',
+            description: '可选，Run 所在设备或云端的服务地址（origin）。',
           },
         },
         required: ['run_id'],
@@ -149,7 +172,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'superagent_stop_run',
+      name: 'stop_run',
       description: '在用户要求停止时，取消一个正在运行中的后台 Run。',
       parameters: {
         type: 'object',
@@ -160,7 +183,7 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
           },
           origin: {
             type: 'string',
-            description: '可选，Run 所在工作站或云端的服务地址（origin）。',
+            description: '可选，Run 所在设备或云端的服务地址（origin）。',
           },
         },
         required: ['run_id'],
@@ -169,19 +192,19 @@ export const SUPERAGENT_ORCHESTRATION_TOOLS = [
   },
 ] as const
 
-export function isSuperAgentTool(name: string): boolean {
-  return (SUPERAGENT_TOOL_NAMES as readonly string[]).includes(name)
+export function isTaskManagementTool(name: string): boolean {
+  return (TASK_MANAGEMENT_TOOL_NAMES as readonly string[]).includes(name)
 }
 
-export function describeSuperAgentToolProgress(name: string): string {
+export function describeTaskManagementToolProgress(name: string): string {
   switch (name) {
-    case 'superagent_list_devices': return '正在查看已配对的执行设备…'
-    case 'superagent_dispatch_task': return '正在向工作站派发执行任务…'
-    case 'superagent_list_tasks': return '正在查看后台任务列表…'
-    case 'superagent_get_task_result': return '正在读取真实执行步骤与结果…'
-    case 'superagent_approve_run': return '正在提交批准并恢复任务…'
-    case 'superagent_stop_run': return '正在停止后台任务…'
-    default: return '正在协调后台任务…'
+    case 'list_devices': return '正在查看已配对的执行设备…'
+    case 'dispatch_task': return '正在向设备派发执行任务…'
+    case 'list_tasks': return '正在查看后台任务列表…'
+    case 'get_task_result': return '正在读取真实执行步骤与结果…'
+    case 'approve_run': return '正在提交批准并恢复任务…'
+    case 'stop_run': return '正在停止后台任务…'
+    default: return '正在管理后台任务…'
   }
 }
 
@@ -191,7 +214,12 @@ function str(value: unknown): string | undefined {
 
 function formatNodeLine(node: DiscoveredExecutionNode): string {
   const status = node.online ? '在线' : node.confirmed ? '离线' : '待确认'
-  const runners = node.runners.length > 0 ? node.runners.join(', ') : '无可用执行器'
+  const runners = node.runners.length > 0
+    ? node.runners.map((runner) => {
+        const label = node.runnerLabels?.[runner.toLowerCase()]
+        return label && label !== runner ? `${label} (${runner})` : runner
+      }).join(', ')
+    : '无可用执行器'
   const ws = node.workspace ? ` · 目录 ${node.workspace}` : ''
   const err = !node.online && node.error ? `（${node.error}）` : ''
   return `- ${node.label} [deviceId=${node.deviceId}] · ${status} · 执行器: ${runners}${ws} · origin=${node.origin || '未配置'}${err}`
@@ -205,7 +233,7 @@ function formatTaskLine(task: XpodTaskSummary): string {
   return `- [${task.status}${waitingMark}] ${task.title || task.instruction.slice(0, 48)} (task_id=${task.id}${runnerInfo}${deviceInfo}${originInfo})`
 }
 
-function buildClient(ctx: SuperAgentToolContext): XpodTasksClient | null {
+function buildClient(ctx: TaskManagementToolContext): XpodTasksClient | null {
   if (!ctx.authFetch) return null
   const apiOrigin = ctx.apiOrigin?.trim() || resolveXpodApiOrigin(ctx.podRootUri, ctx.webId)
   if (!apiOrigin) return null
@@ -216,10 +244,10 @@ function buildClient(ctx: SuperAgentToolContext): XpodTasksClient | null {
   })
 }
 
-export async function executeSuperAgentTool(
+export async function executeTaskManagementTool(
   name: string,
   args: Record<string, unknown>,
-  ctx: SuperAgentToolContext,
+  ctx: TaskManagementToolContext,
 ): Promise<string> {
   const client = buildClient(ctx)
   if (!client) {
@@ -227,11 +255,10 @@ export async function executeSuperAgentTool(
   }
 
   try {
-    if (name === 'superagent_list_devices') {
-      const { nodes, candidates } = await client.discoverExecutionNodes()
-      if (nodes.length === 0 && candidates.length === 0) {
-        return '当前还没有已配对的执行工作站。请在 Mac mini 或开发机终端运行 `xpod login --device`，然后用手机打开 /device 扫码批准接入，再启动工作站 Xpod 服务。'
-      }
+    if (name === 'list_devices') {
+      const { nodes, candidates, pairingUnavailable } = await client.discoverExecutionNodes()
+      if (pairingUnavailable) return client.pairingHint(true)
+      if (nodes.length === 0 && candidates.length === 0) return client.pairingHint()
       const lines: string[] = []
       if (nodes.length > 0) {
         lines.push(`已发现 ${nodes.length} 台执行设备：`)
@@ -244,11 +271,11 @@ export async function executeSuperAgentTool(
       return lines.join('\n')
     }
 
-    if (name === 'superagent_dispatch_task') {
+    if (name === 'dispatch_task') {
       const instruction = str(args.instruction) ?? str(args.prompt)
       if (!instruction) return '缺少任务执行指令 instruction。'
       const role = str(args.role) === 'worker' ? 'worker' : 'superagent'
-      const result = await client.dispatchBootstrapTask({
+      const task: DispatchBootstrapTaskInput = {
         instruction,
         title: str(args.title),
         deviceId: str(args.device_id) ?? str(args.deviceId),
@@ -257,7 +284,8 @@ export async function executeSuperAgentTool(
         role,
         model: str(args.model),
         origin: str(args.origin),
-      })
+      }
+      const result = await (ctx.dispatch ?? createTurnDispatcher())(client, ctx.webId, task)
       return [
         `已成功派发后台任务并启动执行：`,
         `- task_id: ${result.task.id}`,
@@ -271,37 +299,19 @@ export async function executeSuperAgentTool(
       ].join('\n')
     }
 
-    if (name === 'superagent_list_tasks') {
+    if (name === 'list_tasks') {
       const targetDevice = str(args.device_id) ?? str(args.deviceId)
-      const { nodes } = await client.discoverExecutionNodes()
-      const origins = new Set<string>([client.apiOrigin])
-      for (const node of nodes) {
-        if (node.online && node.origin) {
-          if (!targetDevice || node.deviceId === targetDevice) {
-            origins.add(node.origin)
-          }
-        }
+      const { tasks: sorted, warning } = await client.readTaskOverview(targetDevice)
+      if (warning) {
+        return [`${warning}已查到 ${sorted.length} 条记录。`, ...sorted.slice(0, 20).map(formatTaskLine)].join('\n')
       }
-      const allTasks = new Map<string, XpodTaskSummary>()
-      await Promise.all([...origins].map(async (origin) => {
-        try {
-          const listed = await client.listTasks(origin)
-          for (const task of listed.tasks) {
-            if (targetDevice && task.deviceId && task.deviceId !== targetDevice) continue
-            allTasks.set(task.id, task)
-          }
-        } catch {
-          // Skip unreachable origin; others still render.
-        }
-      }))
-      const sorted = [...allTasks.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       if (sorted.length === 0) {
         return '当前没有后台任务记录。'
       }
       return `当前共有 ${sorted.length} 个后台任务（按最近更新排序）：\n${sorted.slice(0, 20).map(formatTaskLine).join('\n')}`
     }
 
-    if (name === 'superagent_get_task_result') {
+    if (name === 'get_task_result') {
       const taskId = str(args.task_id) ?? str(args.taskId)
       if (!taskId) return '缺少 task_id。'
       const explicitOrigin = str(args.origin)
@@ -349,12 +359,12 @@ export async function executeSuperAgentTool(
         `- 状态: ${latestRun.status}${latestRun.deliveryState ? ` (delivery=${latestRun.deliveryState})` : ''}`,
         ...(latestRun.runner ? [`- 执行器: ${latestRun.runner}`] : []),
         ...(latestRun.error ? [`- 错误: ${latestRun.error}`] : []),
-        ...(latestRun.waitingToolCallId ? [`- 等待审批工具调用: ${latestRun.waitingToolCallId}（可调用 superagent_approve_run 批准继续）`] : []),
+        ...(latestRun.waitingToolCallId ? [`- 等待审批工具调用: ${latestRun.waitingToolCallId}（可调用 approve_run 批准继续）`] : []),
         stepLines.length > 0 ? `- 最近执行步骤（${steps.length} 步）：\n${stepLines.join('\n')}` : '- 暂无步骤记录。',
       ].join('\n')
     }
 
-    if (name === 'superagent_approve_run') {
+    if (name === 'approve_run') {
       const runId = str(args.run_id) ?? str(args.runId)
       if (!runId) return '缺少 run_id。'
       const approval = str(args.approval) ?? 'approved'
@@ -363,7 +373,7 @@ export async function executeSuperAgentTool(
       return `已批准并恢复运行：run_id=${res.run.id}，当前状态=${res.run.status}${res.duplicate ? '（重复确认已去重）' : ''}。`
     }
 
-    if (name === 'superagent_stop_run') {
+    if (name === 'stop_run') {
       const runId = str(args.run_id) ?? str(args.runId)
       if (!runId) return '缺少 run_id。'
       const origin = str(args.origin) ?? client.apiOrigin
@@ -371,8 +381,9 @@ export async function executeSuperAgentTool(
       return `已发送停止指令：run_id=${res.run.id}，当前状态=${res.run.status}。`
     }
 
-    return `未知的 SuperAgent 工具：${name}`
+    return `未知的管理工具：${name}`
   } catch (error) {
+    if (error instanceof DispatchUnconfirmedError) return error.message
     const message = error instanceof Error ? error.message : String(error)
     return `执行 ${name} 失败：${message}`
   }

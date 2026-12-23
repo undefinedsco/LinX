@@ -86,6 +86,7 @@ type LinxWelcomeRun = {
 let linxWelcomeRun: LinxWelcomeRun | null = null
 // A timed-out write still owns its database, including across A -> B -> A.
 const linxWelcomeRuns = new WeakMap<SolidDatabase, LinxWelcomeRun>()
+const confirmedSecretaryChats = new WeakSet<SolidDatabase>()
 const linxWelcomeListeners = new Set<() => void>()
 let stagedDefaultSecretaryRows: {
   agent: AgentRow
@@ -811,6 +812,8 @@ async function ensureDefaultSecretaryResources(
   if (chat.status === 'rejected') throw chat.reason
   const contactResult = contact.value
   const chatResult = chat.value
+  checkpoint()
+  if (chatResult.confirmed) confirmedSecretaryChats.add(db)
   const contactParticipantIri = typeof contactResult.row['@id'] === 'string'
     ? contactResult.row['@id']
     : contactIri
@@ -1310,12 +1313,12 @@ async function ensureDefaultSecretaryRow<T extends Record<string, unknown> & { i
     trustCached?: boolean
     skipExistingRead?: boolean
   } = {},
-): Promise<{ row: T; created: boolean }> {
+): Promise<{ row: T; created: boolean; confirmed: boolean }> {
   const checkpoint = options.checkpoint ?? (() => undefined)
   const onProgress = options.onProgress ?? (() => undefined)
   const cached = collection?.get?.(collectionId) as T | undefined
   if (cached && options.trustCached !== false) {
-    return { row: cached, created: false }
+    return { row: cached, created: false, confirmed: false }
   }
 
   if (!options.skipExistingRead) {
@@ -1328,7 +1331,7 @@ async function ensureDefaultSecretaryRow<T extends Record<string, unknown> & { i
     if (existing) {
       const normalized = normalizeCollectionRow(existing, collectionId, iri)
       writeCollectionRow(collection, normalized, collectionId)
-      return { row: normalized, created: false }
+      return { row: normalized, created: false, confirmed: true }
     }
   }
 
@@ -1340,7 +1343,7 @@ async function ensureDefaultSecretaryRow<T extends Record<string, unknown> & { i
     // never safe to turn an indeterminate read into a create: the target may
     // already exist and RDF inserts append values to the same subject.
     if (documentExists !== false) {
-      return { row: cached, created: false }
+      return { row: cached, created: false, confirmed: documentExists === true }
     }
   }
 
@@ -1351,7 +1354,7 @@ async function ensureDefaultSecretaryRow<T extends Record<string, unknown> & { i
   onProgress()
   checkpoint()
   writeCollectionRow(collection, persisted, collectionId)
-  return { row: persisted, created: true }
+  return { row: persisted, created: true, confirmed: true }
 }
 
 async function insertPodRowWithRetry<T extends Record<string, unknown> & { id: string }>(
@@ -1541,6 +1544,21 @@ export async function projectChatSummary(
 ): Promise<void> {
   const rowId = normalizeChatRowId(chatId)
   if (!rowId) return
+  if (rowId === LINX_DEFAULT_SECRETARY.chatId) {
+    // An optimistic Secretary row can precede its RDF document. A summary
+    // PATCH during bootstrap could create a document containing only preview fields.
+    const db = getDb()
+    if (!db) return
+    const run = linxWelcomeRuns.get(db)
+    if (run) {
+      if (!run.visible) return
+      await run.visible
+      if (getDb() !== db || run.failed) return
+    }
+    // A bounded welcome can resolve from cache when both Pod reads time out.
+    // Only a successful existence check or insert permits a preview PATCH.
+    if (!confirmedSecretaryChats.has(db)) return
+  }
   const existing = chatCollection.get(rowId)
   if (!existing) return
   const transaction = chatCollection.update(rowId, (draft) => {
@@ -1843,6 +1861,7 @@ export const chatOps = {
       },
     }
     linxWelcomeRun = run
+    confirmedSecretaryChats.delete(db)
     linxWelcomeRuns.set(db, run)
     const checkpoint = () => {
       if (!run.failed && (linxWelcomeRun !== run || getDb() !== db)) {
@@ -1979,7 +1998,11 @@ export const chatOps = {
   /**
    * Create a new thread
    */
-  async createThread(chatId: string, title?: string, options?: { threadId?: string }): Promise<ThreadRow> {
+  async createThread(
+    chatId: string,
+    title?: string,
+    options?: { threadId?: string; metadata?: Record<string, unknown> },
+  ): Promise<ThreadRow> {
     const db = getDb()
     const threadKey = options?.threadId?.trim() || crypto.randomUUID()
     const now = new Date()
@@ -2020,6 +2043,7 @@ export const chatOps = {
       parent: chatIri ?? chatId,
       title: title || `话题 ${now.toLocaleTimeString()}`,
       ...(initialWorkspace ? { workspace: initialWorkspace } : {}),
+      ...(options?.metadata ? { metadata: options.metadata } : {}),
       createdAt: now,
       updatedAt: now,
     } as ThreadInsert & { '@id'?: string }

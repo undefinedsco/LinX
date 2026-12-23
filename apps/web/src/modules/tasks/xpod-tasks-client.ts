@@ -27,17 +27,23 @@ export interface XpodDeviceCandidate {
 }
 
 export interface XpodDevicePairingsResponse {
+  pairingUnavailable?: boolean
   pairings: XpodDevicePairing[]
   candidates: XpodDeviceCandidate[]
 }
 
 export interface XpodTaskExecutorEntry {
   runner?: string
+  label?: string
+  version?: string
   protocol?: string
   type?: string
+  installed?: boolean
+  probed?: boolean
+  availability?: 'unavailable' | 'update-required' | 'unverified' | 'available' | string
   available?: boolean
   enabled?: boolean
-  reason?: string
+  reason?: string | { code?: string }
   reasonCode?: string
   workspace?: string
 }
@@ -47,6 +53,7 @@ export interface XpodDeviceTaskExecutors {
   piWorkspace?: string
   acceptsManagedSchedules?: boolean
   executors?: XpodTaskExecutorEntry[]
+  workspaces?: Array<{ workspace: string; runner: string }>
   reason?: string
   reasonCode?: string
 }
@@ -62,6 +69,8 @@ export interface DiscoveredExecutionNode {
   workspace?: string
   acceptsManagedSchedules: boolean
   runners: string[]
+  runnerLabels?: Record<string, string>
+  executorWorkspaces?: Array<{ workspace: string; runner: string }>
   error?: string
 }
 
@@ -101,6 +110,11 @@ export interface XpodTaskRun {
   createdAt: number
   completedAt?: number
   cancelRequestedAt?: number
+}
+
+function hasRunReceipt(run: XpodTaskRun | null | undefined): boolean {
+  return typeof run?.id === 'string' && !!run.id.trim()
+    && typeof run.status === 'string' && !!run.status.trim()
 }
 
 export interface XpodTaskStep {
@@ -194,28 +208,74 @@ export function resolveXpodApiOrigin(podUrl?: string | null, webId?: string | nu
   }
 }
 
+export const DEFAULT_RUNNER_LABELS: Readonly<Record<string, string>> = {
+  'acp:agy': 'AGY',
+  'acp:claude': 'Claude Code',
+  'acp:codex': 'Codex',
+  'acp:codebuddy': 'CodeBuddy',
+  'acp:dsh': 'DeepSeek Harness',
+  'pi:pi': 'Pi 内置执行器',
+}
+
+function isExecutorEntrySelectable(entry: XpodTaskExecutorEntry): boolean {
+  if (entry.available === false || entry.enabled === false || entry.installed === false) {
+    return false
+  }
+  const availability = entry.availability?.trim().toLowerCase()
+  if (availability === 'unavailable' || availability === 'update-required') {
+    return false
+  }
+  return true
+}
+
+function resolveExecutorRunnerId(entry: XpodTaskExecutorEntry): string | null {
+  const explicit = entry.runner?.trim()
+  if (explicit) return explicit
+  if (entry.protocol?.trim() && entry.type?.trim()) {
+    return `${entry.protocol.trim()}:${entry.type.trim()}`
+  }
+  return null
+}
+
+export function extractRunnerLabels(execution?: XpodDeviceTaskExecutors | null): Record<string, string> {
+  const labels: Record<string, string> = { ...DEFAULT_RUNNER_LABELS }
+  const entries = Array.isArray(execution?.executors) ? execution.executors : []
+  for (const entry of entries) {
+    const runner = resolveExecutorRunnerId(entry)
+    const label = entry.label?.trim()
+    if (runner && label) {
+      labels[runner.toLowerCase()] = label
+    }
+  }
+  return labels
+}
+
 export function extractAvailableRunners(execution?: XpodDeviceTaskExecutors | null): string[] {
   if (!execution) return []
   const runners = new Set<string>()
+  const unavailable = new Set<string>()
+  const entries = Array.isArray(execution.executors) ? execution.executors : []
+  for (const entry of entries) {
+    const runner = resolveExecutorRunnerId(entry)
+    if (!runner) continue
+    if (!isExecutorEntrySelectable(entry)) {
+      unavailable.add(runner.toLowerCase())
+      continue
+    }
+    runners.add(runner)
+  }
+  const workspaces = Array.isArray(execution.workspaces) ? execution.workspaces : []
+  for (const item of workspaces) {
+    const runner = item.runner?.trim()
+    if (runner && !unavailable.has(runner.toLowerCase())) {
+      runners.add(runner)
+    }
+  }
   if (typeof execution.piWorkspace === 'string' && execution.piWorkspace.trim().length > 0) {
     runners.add('pi:pi')
   }
-  const entries = Array.isArray(execution.executors) ? execution.executors : []
-  for (const entry of entries) {
-    if (entry.available === false || entry.enabled === false) continue
-    const explicit = entry.runner?.trim()
-    if (explicit) {
-      runners.add(explicit)
-      continue
-    }
-    if (entry.protocol && entry.type) {
-      runners.add(`${entry.protocol.trim()}:${entry.type.trim()}`)
-    }
-  }
   return [...runners]
 }
-
-const PREFERRED_RUNNER_ORDER = ['acp:agy', 'acp:claude', 'acp:codex', 'pi:pi']
 
 export function pickPreferredRunner(runners: readonly string[], requested?: string): string | null {
   const trimmed = requested?.trim()
@@ -226,11 +286,7 @@ export function pickPreferredRunner(runners: readonly string[], requested?: stri
     if (bySuffix) return bySuffix
     return trimmed
   }
-  for (const preferred of PREFERRED_RUNNER_ORDER) {
-    const match = runners.find((item) => item.toLowerCase() === preferred)
-    if (match) return match
-  }
-  return runners[0] ?? null
+  return runners.find((item) => item.toLowerCase() !== 'pi:pi') ?? runners[0] ?? null
 }
 
 function summarizeErrorBody(status: number, rawBody: string): string {
@@ -251,6 +307,14 @@ function summarizeErrorBody(status: number, rawBody: string): string {
   if (status === 403) return '当前会话缺少访问该设备或空间的授权。'
   if (status === 404) return '目标服务未启用该任务接口。'
   return rawBody.trim().slice(0, 200) || `请求失败（HTTP ${status}）`
+}
+
+export class DispatchUnconfirmedError extends Error {
+  constructor(message: string, options?: { cause: unknown }) {
+    super(message)
+    // The web target is ES2020. Keep the cause out of serialized dispatch errors.
+    if (options) Object.defineProperty(this, 'cause', { value: options.cause, configurable: true, writable: true })
+  }
 }
 
 export class XpodTasksClient {
@@ -306,6 +370,14 @@ export class XpodTasksClient {
     }
   }
 
+  public pairingHint(unavailable = false): string {
+    const pod = this.podUrl ? new URL(this.podUrl) : null
+    const space = pod ? `当前空间（${pod.host}${pod.pathname}）` : '当前空间'
+    return unavailable
+      ? `${space}的设备配对列表读取失败，请稍后重试。暂时无法确认工作站是否已配对。`
+      : `${space}未找到已配对的工作站。请先确认手机和工作站使用同一空间，再到「设备与后台任务」查看配对状态。`
+  }
+
   public async listDevicePairings(): Promise<XpodDevicePairingsResponse> {
     try {
       const payload = await this.requestJson<Partial<XpodDevicePairingsResponse>>(
@@ -314,11 +386,12 @@ export class XpodTasksClient {
         { timeoutMs: 8_000 },
       )
       return {
+        pairingUnavailable: !Array.isArray(payload.pairings),
         pairings: Array.isArray(payload.pairings) ? payload.pairings : [],
         candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
       }
     } catch {
-      return { pairings: [], candidates: [] }
+      return { pairings: [], candidates: [], pairingUnavailable: true }
     }
   }
 
@@ -358,9 +431,10 @@ export class XpodTasksClient {
    */
   public async discoverExecutionNodes(): Promise<{
     nodes: DiscoveredExecutionNode[]
+    pairingUnavailable?: boolean
     candidates: XpodDeviceCandidate[]
   }> {
-    const { pairings, candidates } = await this.listDevicePairings()
+    const { pairings, candidates, pairingUnavailable } = await this.listDevicePairings()
     const nodes: DiscoveredExecutionNode[] = []
     const seenOrigins = new Set<string>()
 
@@ -393,6 +467,8 @@ export class XpodTasksClient {
         )
         const execution = payload.execution
         const runners = extractAvailableRunners(execution)
+        const runnerLabels = extractRunnerLabels(execution)
+        const executorWorkspaces = Array.isArray(execution?.workspaces) ? execution.workspaces : undefined
         return {
           deviceId: execution?.deviceId || pairing.deviceId,
           label: pairing.label?.trim() || pairing.deviceId,
@@ -400,9 +476,11 @@ export class XpodTasksClient {
           isCloud: false,
           confirmed: true,
           online: true,
-          workspace: execution?.piWorkspace,
+          workspace: execution?.piWorkspace || executorWorkspaces?.[0]?.workspace,
           acceptsManagedSchedules: Boolean(execution?.acceptsManagedSchedules || runners.length > 0),
           runners,
+          runnerLabels,
+          ...(executorWorkspaces ? { executorWorkspaces } : {}),
         }
       } catch (error) {
         return {
@@ -427,6 +505,8 @@ export class XpodTasksClient {
       const primaryExec = await this.getExecutionCatalog(this.apiOrigin, 4_000)
       if (primaryExec?.deviceId) {
         const runners = extractAvailableRunners(primaryExec)
+        const runnerLabels = extractRunnerLabels(primaryExec)
+        const executorWorkspaces = Array.isArray(primaryExec.workspaces) ? primaryExec.workspaces : undefined
         nodes.push({
           deviceId: primaryExec.deviceId,
           label: primaryExec.deviceId === 'cloud' ? 'Xpod 云端' : `当前节点 (${primaryExec.deviceId})`,
@@ -434,22 +514,57 @@ export class XpodTasksClient {
           isCloud: true,
           confirmed: true,
           online: true,
-          workspace: primaryExec.piWorkspace,
+          workspace: primaryExec.piWorkspace || executorWorkspaces?.[0]?.workspace,
           acceptsManagedSchedules: Boolean(primaryExec.acceptsManagedSchedules || runners.length > 0),
           runners,
+          runnerLabels,
+          ...(executorWorkspaces ? { executorWorkspaces } : {}),
         })
       }
     }
 
-    return { nodes, candidates }
+    return { nodes, candidates, pairingUnavailable }
+  }
+
+  public async readTaskOverview(targetDevice?: string) {
+    const discovered = await this.discoverExecutionNodes()
+    const origins = new Set([this.apiOrigin])
+    let offline = 0
+    for (const node of discovered.nodes) {
+      if (targetDevice && node.deviceId !== targetDevice) continue
+      if (node.confirmed && !node.online) offline++
+      if (node.online && node.origin) origins.add(node.origin)
+    }
+    const results = await Promise.allSettled([...origins].map(origin => this.listTasks(origin)))
+    const merged = new Map<string, XpodTaskSummary>()
+    let failed = 0
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        failed++
+        continue
+      }
+      for (const task of result.value.tasks) {
+        if (targetDevice && task.deviceId && task.deviceId !== targetDevice) continue
+        merged.set(task.id, task)
+      }
+    }
+    const tasks = [...merged.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    const warnings = [
+      discovered.pairingUnavailable ? '设备配对列表读取失败' : '',
+      failed ? `${failed} 个任务接口读取失败` : '',
+      offline ? `${offline} 台已配对设备离线` : '',
+    ].filter(Boolean)
+    const warning = warnings.length ? `${warnings.join('，')}，无法确认全部任务状态。` : null
+    return { ...discovered, tasks, warning }
   }
 
   public async listTasks(origin = this.apiOrigin): Promise<XpodTasksListResponse> {
     const payload = await this.requestJson<XpodTasksListResponse>(origin, '/api/tasks', { timeoutMs: 10_000 })
+    if (!Array.isArray(payload?.tasks)) throw new Error('任务列表响应格式错误')
     const normalizedOrigin = normalizeOrigin(origin)
     return {
       ...payload,
-      tasks: (Array.isArray(payload.tasks) ? payload.tasks : []).map((task) => ({
+      tasks: payload.tasks.map((task) => ({
         ...task,
         origin: normalizedOrigin,
       })),
@@ -511,7 +626,10 @@ export class XpodTasksClient {
       `/api/tasks/runs?id=${encodeURIComponent(taskId)}`,
       { timeoutMs: 10_000 },
     )
-    return Array.isArray(payload.runs) ? payload.runs : []
+    if (!Array.isArray(payload?.runs) || !payload.runs.every(hasRunReceipt)) {
+      throw new Error('执行记录响应格式错误')
+    }
+    return payload.runs
   }
 
   public async listRunSteps(runId: string, origin = this.apiOrigin): Promise<XpodTaskStep[]> {
@@ -554,7 +672,11 @@ export class XpodTasksClient {
       throw new Error('任务指令不能为空。')
     }
 
-    const { nodes } = await this.discoverExecutionNodes()
+    const { nodes, candidates, pairingUnavailable } = await this.discoverExecutionNodes()
+    if (!nodes.length) {
+      if (pairingUnavailable || !candidates.length) throw new Error(this.pairingHint(pairingUnavailable))
+      throw new Error('有工作站等待授权，请到「设备与后台任务」确认配对。')
+    }
     const onlineNodes = nodes.filter((node) => node.online && node.runners.length > 0)
 
     let targetNode: DiscoveredExecutionNode | undefined
@@ -576,18 +698,20 @@ export class XpodTasksClient {
     }
 
     if (!targetNode) {
-      const pairingHint = nodes.length > 0
-        ? `当前已发现 ${nodes.length} 台设备但均离线或未完成确认（${nodes.map((n) => `${n.label}: ${n.error ?? '离线'}`).join('；')}）。`
-        : '当前还没有在线的执行工作站。请在 Mac mini 或开发机运行 `xpod login --device` 并用手机打开 /device 扫码配对，再启动工作站 Xpod 服务。'
+      if (input.origin?.trim()) throw new Error('指定的工作站地址没有可用的执行器。')
+      const pairingHint = `当前已发现 ${nodes.length} 台设备但均离线或未就绪（${nodes.map((n) => `${n.label}: ${n.error ?? '无可用执行器'}`).join('；')}）。`
       throw new Error(pairingHint)
     }
 
     const runner = pickPreferredRunner(targetNode.runners, input.runner)
     if (!runner) {
-      throw new Error(`设备 ${targetNode.label} 未检测到可用的执行器（pi / agy / claude / codex）。`)
+      throw new Error(`设备 ${targetNode.label} 未检测到可用的执行器。`)
     }
 
-    const workspace = input.workspace?.trim() || targetNode.workspace || this.podUrl || '/'
+    const runnerWorkspace = targetNode.executorWorkspaces?.find(
+      (item) => item.runner.toLowerCase() === runner.toLowerCase(),
+    )?.workspace
+    const workspace = input.workspace?.trim() || runnerWorkspace || targetNode.workspace || this.podUrl || '/'
     const role: 'superagent' | 'worker' = input.role === 'worker' ? 'worker' : 'superagent'
     const title = input.title?.trim() || instruction.slice(0, 60)
 
@@ -602,9 +726,36 @@ export class XpodTasksClient {
       agentRole: role,
       agentId: role === 'superagent' ? 'superagent' : 'worker',
       ...(input.model?.trim() ? { model: input.model.trim() } : {}),
-    }, targetNode.origin)
+    }, targetNode.origin).catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : '未收到创建回执'
+      throw new DispatchUnconfirmedError(`任务创建未确认（${detail}）。请先查询任务列表（origin=${targetNode.origin}），不要重复派发。`, { cause: error })
+    })
 
-    const started = await this.runTaskNow(created.task.id, targetNode.origin)
+    const taskId = created.task.id
+    if (typeof taskId !== 'string' || !taskId.trim()) {
+      throw new DispatchUnconfirmedError(`未收到有效任务编号，请先查询任务列表（origin=${targetNode.origin}），不要重复派发。`)
+    }
+
+    let started: Awaited<ReturnType<XpodTasksClient['runTaskNow']>>
+    try {
+      started = await this.runTaskNow(taskId, targetNode.origin)
+      if (started.task.id !== taskId || !hasRunReceipt(started.run)) {
+        throw new Error('启动回执与任务不匹配')
+      }
+    } catch (error) {
+      // A lost POST response does not imply that execution failed. A task's
+      // runs show observed state, but cannot identify this invocation by ID.
+      let observation: string
+      try {
+        const runs = await this.listTaskRuns(taskId, targetNode.origin)
+        observation = runs.length
+          ? `查到 ${runs.length} 条执行记录（${runs.slice(0, 3).map(run => `run_id=${run.id} ${run.status}`).join('，')}）`
+          : '暂未查到执行记录'
+      } catch {
+        observation = '无法读取执行记录'
+      }
+      throw new DispatchUnconfirmedError(`任务已创建（task_id=${taskId}，origin=${targetNode.origin}），启动结果未确认。${observation}。请按任务编号查询进度，不要重复派发。`, { cause: error })
+    }
 
     return {
       task: started.task,

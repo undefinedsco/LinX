@@ -44,6 +44,14 @@ describe('inbox utils', () => {
     expect(isActionableInboxItem(auditOnly)).toBe(false)
   })
 
+  it('stops counting a sign-in once it is no longer pending', () => {
+    const signIn = { kind: 'approval' as const, category: 'auth_required' as const }
+    expect(isActionableInboxItem({ ...signIn, status: 'pending' })).toBe(true)
+    for (const status of ['approved', 'rejected', 'expired', 'cancelled']) {
+      expect(isActionableInboxItem({ ...signIn, status })).toBe(false)
+    }
+  })
+
   it('filters pending view to actionable items only', () => {
     const items = [approvalPending, approvalResolved, authRequired, authResolved, auditOnly]
 

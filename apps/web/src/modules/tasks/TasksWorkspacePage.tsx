@@ -26,8 +26,10 @@ import { useSession } from '@/providers/solid-session-provider'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useChatStore } from '@/modules/chat/store'
-import { LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
+import { chatOps, LINX_DEFAULT_SECRETARY } from '@/modules/chat/collections'
 import {
+  DEFAULT_RUNNER_LABELS,
+  pickPreferredRunner,
   resolveXpodApiOrigin,
   XpodTasksClient,
   type DiscoveredExecutionNode,
@@ -44,15 +46,9 @@ interface TaskDetailState {
   error?: string
 }
 
-const RUNNER_LABELS: Record<string, string> = {
-  'acp:agy': 'AGY (SuperAgent)',
-  'acp:claude': 'Claude Code',
-  'acp:codex': 'Codex',
-  'pi:pi': 'Pi 内置执行器',
-}
-
-function formatRunnerLabel(runner: string): string {
-  return RUNNER_LABELS[runner.toLowerCase()] ?? runner
+function formatRunnerLabel(runner: string, runnerLabels?: Record<string, string>): string {
+  const key = runner.toLowerCase()
+  return runnerLabels?.[key] ?? DEFAULT_RUNNER_LABELS[key] ?? runner
 }
 
 function formatTaskStatus(status: string, waiting?: boolean): { label: string; className: string } {
@@ -95,6 +91,7 @@ export function TasksWorkspacePage() {
   const { session } = useSession()
   const { db } = useSolidDatabase()
   const selectChat = useChatStore((state) => state.selectChat)
+  const selectThread = useChatStore((state) => state.selectThread)
 
   const webId = session.info.webId ?? null
   const podUrl = db ? resolveCurrentPodBaseUrl(db) : null
@@ -113,6 +110,7 @@ export function TasksWorkspacePage() {
   const [nodes, setNodes] = useState<DiscoveredExecutionNode[]>([])
   const [candidates, setCandidates] = useState<XpodDeviceCandidate[]>([])
   const [tasks, setTasks] = useState<XpodTaskSummary[]>([])
+  const [coverageWarning, setCoverageWarning] = useState<string | null>(null)
   const [globalError, setGlobalError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -124,6 +122,7 @@ export function TasksWorkspacePage() {
   const [workspaceInput, setWorkspaceInput] = useState('')
   const [dispatching, setDispatching] = useState(false)
   const [pairingDeviceId, setPairingDeviceId] = useState<string | null>(null)
+  const [startingChatDeviceId, setStartingChatDeviceId] = useState<string | null>(null)
 
   // Expanded task details (runs & steps)
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
@@ -144,27 +143,11 @@ export function TasksWorkspacePage() {
       setGlobalError(null)
     }
     try {
-      const discovered = await client.discoverExecutionNodes()
-      setNodes(discovered.nodes)
-      setCandidates(discovered.candidates)
-
-      const origins = new Set<string>([client.apiOrigin])
-      for (const node of discovered.nodes) {
-        if (node.online && node.origin) origins.add(node.origin)
-      }
-      const merged = new Map<string, XpodTaskSummary>()
-      await Promise.all([...origins].map(async (origin) => {
-        try {
-          const listed = await client.listTasks(origin)
-          for (const task of listed.tasks) {
-            merged.set(task.id, task)
-          }
-        } catch {
-          // Keep tasks from reachable origins.
-        }
-      }))
-      const sorted = [...merged.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-      setTasks(sorted)
+      const overview = await client.readTaskOverview()
+      setNodes(overview.nodes)
+      setCandidates(overview.candidates)
+      setTasks(overview.tasks)
+      setCoverageWarning(overview.warning)
     } catch (error) {
       if (!silent) {
         setGlobalError(error instanceof Error ? error.message : '加载设备与任务状态失败。')
@@ -266,7 +249,7 @@ export function TasksWorkspacePage() {
         role: selectedRole,
       })
       setInstruction('')
-      setNotice(`已派发到 ${result.deviceId}（${formatRunnerLabel(result.runner)}），Run ${result.run.id.slice(0, 8)} 正在执行。`)
+      setNotice(`已派发到 ${result.deviceId}（${formatRunnerLabel(result.runner, activeNode?.runnerLabels)}），Run ${result.run.id.slice(0, 8)} 正在执行。`)
       await refreshAll(true)
       setExpandedTaskId(result.task.id)
       void loadTaskDetails(result.task)
@@ -345,6 +328,43 @@ export function TasksWorkspacePage() {
   const openAssistantChat = () => {
     selectChat(LINX_DEFAULT_SECRETARY.chatId)
     void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+  }
+
+  const startDeviceChat = async (node: DiscoveredExecutionNode) => {
+    if (!node.online || !node.origin) {
+      openAssistantChat()
+      return
+    }
+    setStartingChatDeviceId(node.deviceId)
+    setGlobalError(null)
+    try {
+      const preferredRunner = pickPreferredRunner(node.runners)
+      const runnerWorkspace = preferredRunner
+        ? node.executorWorkspaces?.find((item) => item.runner.toLowerCase() === preferredRunner.toLowerCase())?.workspace
+        : undefined
+      const created = await chatOps.createThread(
+        LINX_DEFAULT_SECRETARY.chatId,
+        `${node.label} 对话`,
+        {
+          metadata: {
+            superagentRemote: {
+              origin: node.origin,
+              deviceId: node.deviceId,
+              label: node.label,
+              ...(preferredRunner ? { runner: preferredRunner } : {}),
+              ...(runnerWorkspace || node.workspace ? { workspace: runnerWorkspace || node.workspace } : {}),
+            },
+          },
+        },
+      )
+      selectChat(LINX_DEFAULT_SECRETARY.chatId)
+      selectThread(created.id)
+      void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+    } catch (error) {
+      setGlobalError(error instanceof Error ? error.message : '发起设备对话失败，请稍后重试。')
+    } finally {
+      setStartingChatDeviceId(null)
+    }
   }
 
   return (
@@ -447,9 +467,25 @@ export function TasksWorkspacePage() {
                         />
                         <span className="truncate text-sm font-medium">{node.label}</span>
                       </div>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {node.online ? '在线' : node.confirmed ? '离线' : '待确认'}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {node.online ? '在线' : node.confirmed ? '离线' : '待确认'}
+                        </span>
+                        {node.online && node.origin ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2 text-xs"
+                            aria-label={`与 ${node.label} 发起对话`}
+                            disabled={startingChatDeviceId === node.deviceId}
+                            onClick={() => void startDeviceChat(node)}
+                          >
+                            <MessageCircle className="h-3 w-3" aria-hidden="true" />
+                            <span>{startingChatDeviceId === node.deviceId ? '连接中…' : '发起对话'}</span>
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                     {node.workspace ? (
                       <div className="truncate font-mono text-[11px] text-muted-foreground">
@@ -464,7 +500,7 @@ export function TasksWorkspacePage() {
                             className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground"
                           >
                             <Cpu className="h-3 w-3" aria-hidden="true" />
-                            {formatRunnerLabel(runner)}
+                            {formatRunnerLabel(runner, node.runnerLabels)}
                           </span>
                         ))}
                       </div>
@@ -504,11 +540,11 @@ export function TasksWorkspacePage() {
           </section>
 
           {/* Quick Bootstrap Task Dispatch */}
-          <section aria-label="派发自举任务" className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+          <section aria-label="派发后台任务" className="rounded-2xl border border-border bg-card p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
-                <h2 className="text-sm font-semibold">派发 SuperAgent / 自举任务</h2>
+                <h2 className="text-sm font-semibold">派发后台任务</h2>
               </div>
               <Button
                 type="button"
@@ -565,7 +601,7 @@ export function TasksWorkspacePage() {
                     {!activeNode || activeNode.runners.length === 0 ? (
                       <option value="">无可用执行器</option>
                     ) : activeNode.runners.map((runner) => (
-                      <option key={runner} value={runner}>{formatRunnerLabel(runner)}</option>
+                      <option key={runner} value={runner}>{formatRunnerLabel(runner, activeNode.runnerLabels)}</option>
                     ))}
                   </select>
                 </div>
@@ -578,8 +614,8 @@ export function TasksWorkspacePage() {
                     onChange={(e) => setSelectedRole(e.target.value === 'worker' ? 'worker' : 'superagent')}
                     className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
                   >
-                    <option value="superagent">主脑统筹 (SuperAgent)</option>
-                    <option value="worker">专项执行 (Worker)</option>
+                    <option value="superagent">统筹拆解</option>
+                    <option value="worker">直接执行</option>
                   </select>
                 </div>
               </div>
@@ -620,7 +656,8 @@ export function TasksWorkspacePage() {
               <span className="text-xs text-muted-foreground">{tasks.length} 项</span>
             </div>
 
-            {tasks.length === 0 ? (
+            {coverageWarning && <p role="status" className="py-2 text-xs text-muted-foreground">{coverageWarning}</p>}
+            {tasks.length === 0 && !coverageWarning ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 暂无后台任务。你可以在上方直接派发，或在对话中让主脑助手帮你拆单执行。
               </p>

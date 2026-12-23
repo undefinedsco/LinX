@@ -11,6 +11,7 @@ import {
   useResolveInboxApproval,
   useResolveInboxInputRequest,
 } from '@/modules/inbox/collections'
+import { encryptAgentSignInCode } from '@/modules/inbox/domain/agent-sign-in'
 import { updateExactRecord } from '@/lib/data/exact-records'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
@@ -74,6 +75,12 @@ export function useDecisionActions() {
     [resolveApproval],
   )
 
+  /** Seals the one-time code for the device that asked; only that ciphertext is stored. Null: nothing to hand back. */
+  const submitLoginCode = useCallback(async (approval: ApprovalRow, code: string | null, publicKey: string) => {
+    const reason = code === null ? undefined : await encryptAgentSignInCode(code, publicKey)
+    await resolveApproval.mutateAsync({ approval, decision: 'approved', reason })
+  }, [resolveApproval])
+
   const answer = useCallback(
     (inputRequest: InputRequestRow, response: string) => resolveInput.mutateAsync({ inputRequest, response }),
     [resolveInput],
@@ -99,7 +106,7 @@ export function useDecisionActions() {
   }, [db])
 
   return useMemo(
-    () => ({ approve, reject, answer, takeOver, revokeGrant }),
-    [answer, approve, reject, revokeGrant, takeOver],
+    () => ({ approve, reject, submitLoginCode, answer, takeOver, revokeGrant }),
+    [answer, approve, reject, revokeGrant, submitLoginCode, takeOver],
   )
 }

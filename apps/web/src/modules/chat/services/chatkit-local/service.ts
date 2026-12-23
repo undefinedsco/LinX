@@ -39,7 +39,8 @@ import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
 import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thread-stream-events'
-import { normalizeToolCallArguments } from './tool-call-protocol'
+import { pairingMarker, relayNotice } from './relay-commands'
+import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
 import {
   CLOUD_POD_DISK_TOOLS,
   describePodFileToolProgress,
@@ -47,11 +48,12 @@ import {
   isPodFileTool,
 } from './pod-file-tools'
 import {
-  describeSuperAgentToolProgress,
-  executeSuperAgentTool,
-  isSuperAgentTool,
-  SUPERAGENT_ORCHESTRATION_TOOLS,
-} from './superagent-tools'
+  createTurnDispatcher,
+  describeTaskManagementToolProgress,
+  executeTaskManagementTool,
+  isTaskManagementTool,
+  TASK_MANAGEMENT_TOOLS,
+} from './task-management-tools'
 import {
   XpodTasksClient,
   type RemoteSuperAgentChatConfig,
@@ -1203,6 +1205,17 @@ export class LocalChatKitService {
   ): AsyncIterable<ThreadStreamEvent> {
     // A chat with a human contact only stores/delivers the message; no AI run.
     if (await this.isHumanOnlyThread(args[0])) return
+    const notice = relayNotice(readChatIdFromThread(args[0]), args[1], Boolean(readRemoteSuperAgentConfig(args[0])))
+    if (notice) {
+      // A fresh secretary topic may exist only in the composer cache. The
+      // relay discovers topics by their persisted Thread and parent in the index.
+      if (args[1].type === 'user_message' && args[1].content[0]?.type === 'input_text'
+        && pairingMarker.test(args[1].content[0].text.trim())) {
+        await this.store.saveThread(args[0], args[2])
+      }
+      yield { type: 'progress_update', icon: 'inbox', text: notice }
+      return
+    }
     const waitingItemId = generateId('waiting-toolbar')
     yield createWaitingToolbarEvent(args[0].id, waitingItemId)
     let waiting = true
@@ -1357,8 +1370,8 @@ export class LocalChatKitService {
         await ensureAssistantPersisted()
         yield {
           type: 'progress_update',
-          icon: 'bot',
-          text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '工作站'} 主脑…`,
+          icon: 'settings-slider',
+          text: `正在连接 ${remoteSuperAgent.label || remoteSuperAgent.deviceId || '设备'}…`,
         } as ThreadStreamEvent
         const podUrl = resolveCurrentPodBaseUrl(this.db)
         const client = new XpodTasksClient({
@@ -1402,7 +1415,7 @@ export class LocalChatKitService {
             continue
           }
           if (remoteEvent.type === 'error') {
-            const message = (remoteEvent as any).error?.message || '工作站 SuperAgent 返回错误'
+            const message = (remoteEvent as any).error?.message || '设备对话返回错误'
             throw new Error(message)
           }
         }
@@ -1415,7 +1428,7 @@ export class LocalChatKitService {
           await this.store.saveThread(thread, context)
         }
         if (!fullText.trim()) {
-          throw new Error('工作站 SuperAgent 未返回文本回复，请检查设备在线状态。')
+          throw new Error('设备未返回文本回复，请检查设备在线状态。')
         }
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'
@@ -1694,7 +1707,7 @@ export class LocalChatKitService {
       }
       assistantItem.content = [{
         type: 'output_text',
-        text: fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
+        text: error instanceof ToolTextError ? error.message : fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
         annotations: [],
       }]
       // A stop keeps its partial text as 'incomplete'; a failure is marked
@@ -1709,7 +1722,7 @@ export class LocalChatKitService {
       // the cancelled stream close without another UI event.
       if (isAbortError(error)) return
       yield { type: 'thread.item.done', item: assistantItem }
-      if (retryableGenerationFailure || serviceAccessRequired) return
+      if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
       yield {
         type: 'error',
@@ -1836,7 +1849,7 @@ export class LocalChatKitService {
         parent_item_id: parentItem.id,
         branch_id: readBranchId(parentItem) ?? `branch:${parentItem.id}`,
       } : {}),
-      created_at: nowTimestamp(),
+      created_at: readChatIdFromThread(thread) === '__secretary__' ? Date.now() / 1000 : nowTimestamp(),
     } as ThreadItem
   }
 
@@ -2460,9 +2473,10 @@ export class LocalChatKitService {
     ) => AsyncIterable<ModelStreamChunk>
   }): AsyncGenerator<ThreadStreamEvent, void> {
     const MAX_TOOL_ROUNDS = 5
+    const dispatch = createTurnDispatcher()
     const loopMessages: ModelMessage[] = [...input.messages]
     const tools = input.enablePodDiskTools
-      ? [...CLOUD_POD_DISK_TOOLS, ...SUPERAGENT_ORCHESTRATION_TOOLS]
+      ? [...CLOUD_POD_DISK_TOOLS, ...TASK_MANAGEMENT_TOOLS]
       : undefined
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
@@ -2470,7 +2484,7 @@ export class LocalChatKitService {
       const pendingTools = new Map<number, { id: string; name: string; argumentsText: string }>()
       const stream = input.openStream(loopMessages, round < MAX_TOOL_ROUNDS ? tools : undefined)
 
-      for await (const chunk of stream) {
+      for await (const chunk of guardToolText(stream)) {
         const normalizedChunk = coerceModelStreamChunk(chunk)
         if (normalizedChunk.text || normalizedChunk.annotations.length > 0) {
           roundText += normalizedChunk.text
@@ -2513,17 +2527,18 @@ export class LocalChatKitService {
       })
 
       for (const call of calls) {
-        const isSuperAgent = isSuperAgentTool(call.name)
+        const isTaskManagement = isTaskManagementTool(call.name)
         yield {
           type: 'progress_update',
-          icon: isSuperAgent ? 'bot' : 'folder',
-          text: isSuperAgent
-            ? describeSuperAgentToolProgress(call.name)
+          icon: isTaskManagement ? 'settings-slider' : 'folder',
+          text: isTaskManagement
+            ? describeTaskManagementToolProgress(call.name)
             : describePodFileToolProgress(call.name),
         } as ThreadStreamEvent
         const parsedArgs = parseJsonToolArguments(call.argumentsText)
-        const output = isSuperAgent
-          ? await executeSuperAgentTool(call.name, parsedArgs, {
+        const output = isTaskManagement
+          ? await executeTaskManagementTool(call.name, parsedArgs, {
+              dispatch,
               webId: this.webId,
               podRootUri: resolveCurrentPodBaseUrl(this.db),
               authFetch: this.authFetch,
@@ -2549,7 +2564,7 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const buildInit = (includeTools: boolean): RequestInit => ({
+    const init: RequestInit = {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -2559,21 +2574,19 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
-        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+        ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    })
+    }
 
     const sendRequest = (init: RequestInit) => (runtimeLocation === 'server'
       ? this.fetchServerOriginatedLinxRuntime(init)
       : this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init))
 
-    let response = await sendRequest(buildInit(Boolean(tools?.length)))
-    if (tools?.length && (response.status === 400 || response.status === 422)) {
-      response = await sendRequest(buildInit(false))
-    }
+    // Retrying without tools leaves the model with instructions it cannot execute.
+    const response = await sendRequest(init)
 
     if (!response.ok) {
       const text = await response.text()
@@ -3108,7 +3121,7 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const buildInit = (includeTools: boolean): RequestInit => ({
+    const init: RequestInit = {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -3119,17 +3132,15 @@ export class LocalChatKitService {
         model,
         messages,
         stream: true,
-        ...(includeTools && tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+        ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    })
-
-    let response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(Boolean(tools?.length)))
-    if (tools?.length && (response.status === 400 || response.status === 422)) {
-      response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(false))
     }
+
+    // Retrying without tools leaves the model with instructions it cannot execute.
+    const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init)
 
     if (!response.ok) {
       const text = await response.text()
@@ -3177,6 +3188,9 @@ export class LocalChatKitService {
       const anchoredIndex = activeItems.findIndex((item) => item.id === anchoredUserItemId)
       if (anchoredIndex >= 0) activeItems = activeItems.slice(0, anchoredIndex + 1)
     }
+    const chatId = readChatIdFromThread(thread)
+    const remote = Boolean(readRemoteSuperAgentConfig(thread))
+    activeItems = activeItems.filter(item => !relayNotice(chatId, item, remote))
     const userItemIndexes = activeItems
       .map((item, index) => item.type === 'user_message' ? index : -1)
       .filter((index) => index >= 0)
@@ -3228,7 +3242,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与 SuperAgent 调度能力\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **SuperAgent 跨端自举与工作站调度工具**：\n   - superagent_list_devices：查看已配对的执行工作站（如 Mac mini）、在线状态、工作区目录和可用执行器（acp:agy / acp:claude / acp:codex / pi:pi）。\n   - superagent_dispatch_task：向在线工作站派发真实可执行的代码/自举任务（默认 superagent 主脑角色或 worker 角色），立即启动后台 Run。\n   - superagent_list_tasks / superagent_get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - superagent_approve_run / superagent_stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户希望自举迭代功能或改代码时，先查看可用设备与相关文档，给出简短的 3–5 步计划并调用 superagent_dispatch_task 真实派发执行；如果没有在线工作站，引导用户到「设备与后台任务」或 /device 扫码配对工作站。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户需要管理设备、派发或查询后台任务、推进代码迭代时，直接使用这些管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
@@ -3378,7 +3392,11 @@ export class LocalChatKitService {
         ? { inference_options: inferenceOptions }
         : {}),
       ...(normalizeMessageCitation(citation) ? { citation: normalizeMessageCitation(citation) } : {}),
-      created_at: nowTimestamp(),
+      // The relay only accepts commands strictly after a pairing marker.
+      // Preserve subsecond order for successive secretary turns in the Pod.
+      created_at: thread && readChatIdFromThread(thread) === '__secretary__'
+        ? Date.now() / 1000
+        : nowTimestamp(),
     } as ThreadItem
   }
 }
