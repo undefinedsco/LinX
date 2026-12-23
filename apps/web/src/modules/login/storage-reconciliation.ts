@@ -19,6 +19,7 @@ const SOLID_STORAGE_IRI = 'http://www.w3.org/ns/solid/terms#storage'
 const PROFILE_AUTH_FALLBACK_STATUSES = new Set([401, 403])
 const PROFILE_AUTH_RETRY_ATTEMPTS = 4
 const PROFILE_AUTH_RETRY_DELAY_MS = 250
+const PROFILE_FETCH_TIMEOUT_MS = 5_000
 
 export async function detectStorageConflict(
   input: StorageConflictDetectionInput,
@@ -154,12 +155,39 @@ function formatProfileStorageReadError(status: number): string {
   return '无法读取账号的空间信息。请稍后重试。'
 }
 
-function fetchProfile(webId: string, fetcher: typeof fetch): Promise<Response> {
-  return fetcher(webId, {
-    headers: {
-      Accept: 'application/ld+json, application/json;q=0.9, text/turtle;q=0.8',
-    },
+async function fetchProfile(webId: string, fetcher: typeof fetch): Promise<Response> {
+  const controller = new AbortController()
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let didTimeout = false
+
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      didTimeout = true
+      controller.abort()
+      reject(new Error(`Profile fetch timed out after ${PROFILE_FETCH_TIMEOUT_MS} ms`))
+    }, PROFILE_FETCH_TIMEOUT_MS)
   })
+
+  try {
+    return await Promise.race([
+      fetcher(webId, {
+        headers: {
+          Accept: 'application/ld+json, application/json;q=0.9, text/turtle;q=0.8',
+        },
+        signal: controller.signal,
+      }),
+      timeoutPromise,
+    ])
+  } catch (error) {
+    if (didTimeout) {
+      throw new Error(`Profile fetch timed out after ${PROFILE_FETCH_TIMEOUT_MS} ms`)
+    }
+    throw error
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId)
+    }
+  }
 }
 
 async function parseProfileStorageUrl(response: Response): Promise<string | null> {

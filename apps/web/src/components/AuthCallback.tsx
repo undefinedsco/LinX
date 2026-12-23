@@ -36,9 +36,10 @@ interface AuthCallbackProps {
 
 const CURRENT_SOLID_SESSION_KEY = 'solidClientAuthn:currentSession'
 const SOLID_SESSION_PREFIX = 'solidClientAuthenticationUser:'
+const SECURE_SOLID_SESSION_PREFIX = 'solidClientAuthn:secure:'
 const CALLBACK_RESTORE_TIMEOUT_MS = 15_000
 const SILENT_RESTORE_FALLBACK_KEY = 'linx-auth-silent-restore-fallback'
-const SESSION_CURRENT_KEY_TIMEOUT_MS = 10_000
+const SESSION_CURRENT_KEY_TIMEOUT_MS = 1_500
 const SESSION_CURRENT_KEY_POLL_MS = 100
 const CALLBACK_REDIRECT_RETRY_ATTEMPTS = 3
 const CALLBACK_REDIRECT_RETRY_DELAY_MS = 500
@@ -648,20 +649,33 @@ function getCurrentSessionPersistence(sessionId: string): CurrentSessionPersiste
 }
 
 function hasStoredSolidSessionRecord(sessionId: string): boolean {
-  const raw = window.localStorage.getItem(`${SOLID_SESSION_PREFIX}${sessionId}`)
-  if (!raw) {
-    return false
+  const keys = [
+    `${SOLID_SESSION_PREFIX}${sessionId}`,
+    `${SECURE_SOLID_SESSION_PREFIX}${SOLID_SESSION_PREFIX}${sessionId}`,
+  ]
+
+  for (const key of keys) {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) {
+      continue
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      if (
+        parsed.isLoggedIn === 'true'
+        || parsed.isLoggedIn === true
+        || typeof parsed.webId === 'string'
+        || typeof parsed.refreshToken === 'string'
+      ) {
+        return true
+      }
+    } catch {
+      // continue checking other keys
+    }
   }
 
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    return parsed.isLoggedIn === 'true'
-      || parsed.isLoggedIn === true
-      || typeof parsed.webId === 'string'
-      || typeof parsed.refreshToken === 'string'
-  } catch {
-    return false
-  }
+  return false
 }
 
 async function captureDesktopCallbackFailure<T>(
