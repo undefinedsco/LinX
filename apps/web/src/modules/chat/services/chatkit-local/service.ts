@@ -81,7 +81,10 @@ import { attachmentToModelParts, MAX_ATTACHMENT_BYTES, type ModelContentPart } f
 import {
   DEFAULT_AGENT_AI_RUNTIME_LOCATION,
   readAgentAiRuntimeLocation,
+  readAgentReasoningEffort,
+  resolveWireReasoningEffort,
   type AgentAiRuntimeLocation,
+  type AgentReasoningEffort,
 } from '../../agent-runtime-location'
 import { classifyRuntimeTool } from '../../domain/runtime-tool-category'
 import { THREAD_HANDOFF_METADATA, mergeThreadTimelines } from '../../domain/chat-threads'
@@ -264,6 +267,7 @@ interface ModelStreamChunk {
   text: string
   annotations: ChatKitAnnotation[]
   toolCalls?: ModelToolCallDelta[]
+  reasoningDelta?: string
 }
 
 interface ModelResponse {
@@ -450,6 +454,7 @@ function coerceModelStreamChunk(chunk: ModelStreamChunk | string): ModelStreamCh
         text: typeof chunk?.text === 'string' ? chunk.text : '',
         annotations: Array.isArray(chunk?.annotations) ? chunk.annotations : [],
         ...(Array.isArray(chunk?.toolCalls) && chunk.toolCalls.length > 0 ? { toolCalls: chunk.toolCalls } : {}),
+        ...(typeof chunk?.reasoningDelta === 'string' && chunk.reasoningDelta ? { reasoningDelta: chunk.reasoningDelta } : {}),
       }
 }
 
@@ -511,6 +516,7 @@ interface ThreadAgentConfig {
   instructions?: string
   contextRound?: number
   aiRuntimeLocation: AgentAiRuntimeLocation
+  reasoningEffort?: AgentReasoningEffort
 }
 
 /** Thread metadata: files LinX created in this chat (written directly, no draft). */
@@ -1379,10 +1385,16 @@ export class LocalChatKitService {
           podUrl,
           authFetch: this.authFetch,
         })
+        const effectiveReasoningEffort = resolveWireReasoningEffort(
+          inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
+          platformModel ?? selectedModel,
+        )
         let discoveredRemoteThreadId = remoteSuperAgent.remoteThreadId
-        for await (const remoteEvent of client.streamRemoteSuperAgentTurn({
+        for await (const remoteEvent of client.streamChatKitTurn({
           config: remoteSuperAgent,
           userText: originalUserText || userText,
+          model: platformModel ?? (typeof selectedModel === 'string' ? selectedModel : undefined),
+          reasoningEffort: effectiveReasoningEffort,
           signal: context.signal as AbortSignal | undefined,
         })) {
           if (remoteEvent.type === 'thread.created' && (remoteEvent as any).thread?.id) {
@@ -1565,6 +1577,14 @@ export class LocalChatKitService {
           return
         }
 
+        const effectiveReasoningEffort = resolveWireReasoningEffort(
+          inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
+          platformModel ?? selectedModel,
+        )
+        const effectiveInferenceOptions = effectiveReasoningEffort
+          ? { ...(inferenceOptions ?? {}), reasoning_effort: effectiveReasoningEffort }
+          : inferenceOptions
+
         if (platformModel) {
           const enablePodDiskTools = Boolean(resolveCurrentPodBaseUrl(this.db))
           yield* this.streamChatCompletionsWithPodTools({
@@ -1580,7 +1600,7 @@ export class LocalChatKitService {
             openStream: (turnMessages, tools) => this.streamFromLinxRuntime(
               platformModel,
               turnMessages,
-              inferenceOptions,
+              effectiveInferenceOptions,
               agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION,
               context.signal as AbortSignal | undefined,
               tools,
@@ -1644,7 +1664,7 @@ export class LocalChatKitService {
               provider,
               providerModel,
               turnMessages,
-              inferenceOptions,
+              effectiveInferenceOptions,
               context.signal as AbortSignal | undefined,
               tools,
             ),
@@ -2320,6 +2340,7 @@ export class LocalChatKitService {
             instructions: typeof agent.instructions === 'string' ? agent.instructions : undefined,
             contextRound: normalizeContextRound(agent.contextRound),
             aiRuntimeLocation: readAgentAiRuntimeLocation((agent as Record<string, unknown>).metadata),
+            reasoningEffort: readAgentReasoningEffort((agent as Record<string, unknown>).metadata),
           }
         }
       }
@@ -2330,6 +2351,7 @@ export class LocalChatKitService {
         instructions: typeof agent.instructions === 'string' ? agent.instructions : undefined,
         contextRound: normalizeContextRound(agent.contextRound),
         aiRuntimeLocation: readAgentAiRuntimeLocation((agent as Record<string, unknown>).metadata),
+        reasoningEffort: readAgentReasoningEffort((agent as Record<string, unknown>).metadata),
       }
     }
 
@@ -2349,7 +2371,12 @@ export class LocalChatKitService {
       const provider = normalizeAIConfigProviderId(typeof agent?.provider === 'string' ? agent.provider : '')
       const model = normalizeAIConfigResourceId(typeof agent?.model === 'string' ? agent.model : '')
       if (provider && model) {
-        return { provider, model, aiRuntimeLocation: DEFAULT_AGENT_AI_RUNTIME_LOCATION }
+        return {
+          provider,
+          model,
+          aiRuntimeLocation: DEFAULT_AGENT_AI_RUNTIME_LOCATION,
+          reasoningEffort: readAgentReasoningEffort((agent as Record<string, unknown> | null | undefined)?.metadata),
+        }
       }
     }
 
@@ -2481,11 +2508,20 @@ export class LocalChatKitService {
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
       let roundText = ''
+      let notifiedThinking = false
       const pendingTools = new Map<number, { id: string; name: string; argumentsText: string }>()
       const stream = input.openStream(loopMessages, round < MAX_TOOL_ROUNDS ? tools : undefined)
 
       for await (const chunk of guardToolText(stream)) {
         const normalizedChunk = coerceModelStreamChunk(chunk)
+        if (normalizedChunk.reasoningDelta && !notifiedThinking && !roundText) {
+          notifiedThinking = true
+          yield {
+            type: 'progress_update',
+            icon: 'sparkles',
+            text: '正在思考…',
+          } as ThreadStreamEvent
+        }
         if (normalizedChunk.text || normalizedChunk.annotations.length > 0) {
           roundText += normalizedChunk.text
           input.onDelta(normalizedChunk.text, normalizedChunk.annotations)
@@ -2575,6 +2611,9 @@ export class LocalChatKitService {
         messages,
         stream: true,
         ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
+        ...(typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
+          ? { reasoning_effort: inferenceOptions.reasoning_effort }
+          : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
@@ -3040,14 +3079,14 @@ export class LocalChatKitService {
 
       for (const line of lines) {
         const chunk = parseChunk(line)
-        if (chunk.text || chunk.annotations.length || chunk.toolCalls?.length) yield chunk
+        if (chunk.text || chunk.annotations.length || chunk.toolCalls?.length || chunk.reasoningDelta) yield chunk
       }
     }
 
     const tail = decoder.decode()
     if (tail) buffer += tail
     const finalChunk = parseChunk(buffer)
-    if (finalChunk.text || finalChunk.annotations.length || finalChunk.toolCalls?.length) yield finalChunk
+    if (finalChunk.text || finalChunk.annotations.length || finalChunk.toolCalls?.length || finalChunk.reasoningDelta) yield finalChunk
   }
 
   private parseRuntimeStreamLine(line: string, streamedTextLength = 0): ModelStreamChunk {
@@ -3076,12 +3115,18 @@ export class LocalChatKitService {
       const deltaObject = parsed.choices?.[0]?.delta
       const messageObject = parsed.choices?.[0]?.message
       const toolCalls = extractToolCallDeltas(deltaObject?.tool_calls ?? messageObject?.tool_calls)
+      const reasoningDelta = typeof deltaObject?.reasoning_content === 'string' && deltaObject.reasoning_content
+        ? deltaObject.reasoning_content
+        : typeof deltaObject?.reasoning === 'string' && deltaObject.reasoning
+          ? deltaObject.reasoning
+          : undefined
       const delta = deltaObject?.content
       if (typeof delta === 'string') {
         return {
           text: delta,
           annotations: normalizeModelAnnotations(deltaObject?.annotations, streamedTextLength + delta.length),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          ...(reasoningDelta ? { reasoningDelta } : {}),
         }
       }
 
@@ -3091,6 +3136,7 @@ export class LocalChatKitService {
           text,
           annotations: normalizeModelAnnotations(messageObject?.annotations, text.length),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          ...(reasoningDelta ? { reasoningDelta } : {}),
         }
       }
 
@@ -3099,6 +3145,7 @@ export class LocalChatKitService {
           text: parsed.text,
           annotations: normalizeModelAnnotations(parsed.annotations, streamedTextLength + parsed.text.length),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          ...(reasoningDelta ? { reasoningDelta } : {}),
         }
       }
 
@@ -3109,6 +3156,7 @@ export class LocalChatKitService {
           streamedTextLength,
         ),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(reasoningDelta ? { reasoningDelta } : {}),
       }
     }
   }
@@ -3133,6 +3181,9 @@ export class LocalChatKitService {
         messages,
         stream: true,
         ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
+        ...(typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
+          ? { reasoning_effort: inferenceOptions.reasoning_effort }
+          : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
@@ -3242,7 +3293,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户需要管理设备、派发或查询后台任务、推进代码迭代时，直接使用这些管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())

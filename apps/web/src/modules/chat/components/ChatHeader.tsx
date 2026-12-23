@@ -43,9 +43,14 @@ import {
 import { DEFAULT_LINX_PLATFORM_MODEL_ID, LINX_PLATFORM_PROVIDER_ID, findAgentProviderForModel, getAgentProviderInfo, normalizeChatModelId } from '@/lib/agent-providers'
 import { formatLoginErrorForUser } from '@/modules/login/error-messages'
 import {
+  DEFAULT_AGENT_REASONING_EFFORT,
+  describeAgentReasoningEffort,
   describeAgentWorkspaceAccess,
+  normalizeAgentReasoningEffort,
   readAgentAiRuntimeLocation,
+  readAgentReasoningEffort,
   type AgentAiRuntimeLocation,
+  type AgentReasoningEffort,
 } from '../agent-runtime-location'
 
 const LINX_DEFAULT_MODEL_NAMES: Record<string, string> = {
@@ -141,6 +146,7 @@ export function ChatHeader() {
   const isCompactViewport = useCompactViewport()
   const [agentNameDraft, setAgentNameDraft] = useState('')
   const [aiRuntimeLocationDraft, setAiRuntimeLocationDraft] = useState<AgentAiRuntimeLocation>('client')
+  const [reasoningEffortDraft, setReasoningEffortDraft] = useState<AgentReasoningEffort>(DEFAULT_AGENT_REASONING_EFFORT ?? 'auto')
   const openAgentMethod = useOpenAgentMethod()
   const [modelDraft, setModelDraft] = useState('')
 
@@ -194,6 +200,9 @@ export function ChatHeader() {
   const provider = normalizeAIConfigProviderId(typeof resolvedAgent?.provider === 'string' ? resolvedAgent.provider : '') || LINX_PLATFORM_PROVIDER_ID
   const model = normalizeChatModelId(normalizeAIConfigResourceId(typeof resolvedAgent?.model === 'string' ? resolvedAgent.model : '') || DEFAULT_LINX_PLATFORM_MODEL_ID)
   const agentAiRuntimeLocation = readAgentAiRuntimeLocation((resolvedAgent as Record<string, unknown> | null | undefined)?.metadata)
+  const agentReasoningEffort = typeof readAgentReasoningEffort === 'function'
+    ? readAgentReasoningEffort((resolvedAgent as Record<string, unknown> | null | undefined)?.metadata)
+    : 'auto'
   const configuredModelOptions = useMemo(
     () => buildChatModelOptions(configuredProviders, provider, model),
     [configuredProviders, model, provider],
@@ -222,7 +231,8 @@ export function ChatHeader() {
     if (!isModelDialogOpen) return
     setModelDraft(`${provider}/${model}`)
     setAiRuntimeLocationDraft(agentAiRuntimeLocation)
-  }, [agentAiRuntimeLocation, isModelDialogOpen, model, provider])
+    setReasoningEffortDraft(agentReasoningEffort)
+  }, [agentAiRuntimeLocation, agentReasoningEffort, isModelDialogOpen, model, provider])
 
   const handleOpenAgentDialog = useCallback(() => {
     if (!agentId || !selectedChatId) {
@@ -333,12 +343,13 @@ export function ChatHeader() {
         provider: nextProvider,
         model: normalizedModel,
       })
-      if (aiRuntimeLocationDraft !== agentAiRuntimeLocation) {
+      if (aiRuntimeLocationDraft !== agentAiRuntimeLocation || reasoningEffortDraft !== agentReasoningEffort) {
         await mutations.updateAgentProfile.mutateAsync({
           agentId,
           currentAgent: resolvedAgent ?? undefined,
           name: displayName,
           aiRuntimeLocation: aiRuntimeLocationDraft,
+          ...(reasoningEffortDraft !== agentReasoningEffort ? { reasoningEffort: reasoningEffortDraft } : {}),
           chatId: selectedChatId,
           contactId: contactId ?? undefined,
         })
@@ -362,6 +373,8 @@ export function ChatHeader() {
     modelDraft,
     aiRuntimeLocationDraft,
     agentAiRuntimeLocation,
+    reasoningEffortDraft,
+    agentReasoningEffort,
     displayName,
     mutations.updateAgentProfile,
     mutations.updateAgentModel,
@@ -489,6 +502,29 @@ export function ChatHeader() {
             {configuredBuiltinDirectory.status === 'failed' ? (
               <p className="text-xs text-muted-foreground">当前默认使用内置模型，也可以切换已连接的模型提供商。</p>
             ) : null}
+            <div className="space-y-2">
+              <Label htmlFor="chat-header-reasoning-effort">思考强度</Label>
+              <select
+                id="chat-header-reasoning-effort"
+                aria-label="思考强度"
+                value={reasoningEffortDraft}
+                onChange={(event) => setReasoningEffortDraft(
+                  typeof normalizeAgentReasoningEffort === 'function'
+                    ? normalizeAgentReasoningEffort(event.target.value)
+                    : (event.target.value as AgentReasoningEffort),
+                )}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="auto">自动（默认）</option>
+                <option value="none">关闭（最快）</option>
+                <option value="low">低</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+              </select>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {typeof describeAgentReasoningEffort === 'function' ? describeAgentReasoningEffort(reasoningEffortDraft) : ''}
+              </p>
+            </div>
             {!isCompactViewport ? (
               <div className="space-y-2">
                 <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>

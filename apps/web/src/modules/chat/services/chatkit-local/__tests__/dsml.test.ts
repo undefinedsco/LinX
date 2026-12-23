@@ -33,3 +33,37 @@ it('flushes a literal less-than sign without duplicating a structured call', asy
   expect(result.map(chunk => chunk.text).join('')).toBe('<')
   expect(result.flatMap(chunk => chunk.toolCalls ?? [])).toEqual([1])
 })
+
+it('rejects single-pipe DSML and mid-stream tool markup emitted after opening prose', async () => {
+  const variants = [
+    '好的，我来帮你查看设备。\n<｜DSML｜function_calls>\n<｜DSML｜invoke name="list_devices">',
+    '正在处理…<｜tool▁calls▁begin｜>list_devices',
+    '先看看：<tool_call>{"name":"list_devices"}</tool_call>',
+  ]
+  for (const sample of variants) {
+    const visible: string[] = []
+    async function* stream() {
+      for (let i = 0; i < sample.length; i += 4) {
+        yield { text: sample.slice(i, i + 4) }
+      }
+    }
+    await expect((async () => {
+      for await (const chunk of guardToolText(stream())) visible.push(chunk.text)
+    })()).rejects.toThrow('工具调用')
+    expect(visible.join('')).not.toContain('DSML')
+    expect(visible.join('')).not.toContain('tool_call')
+    expect(visible.join('')).not.toContain('tool▁calls')
+  }
+})
+
+it('preserves DSML or tool_call examples inside fenced markdown code blocks', async () => {
+  const prose = '示例：\n```xml\n<｜DSML｜function_calls>\n<tool_call>ok</tool_call>\n```\n结束。'
+  async function* stream() {
+    for (let i = 0; i < prose.length; i += 7) {
+      yield { text: prose.slice(i, i + 7) }
+    }
+  }
+  const chunks: string[] = []
+  for await (const chunk of guardToolText(stream())) chunks.push(chunk.text)
+  expect(chunks.join('')).toBe(prose)
+})
