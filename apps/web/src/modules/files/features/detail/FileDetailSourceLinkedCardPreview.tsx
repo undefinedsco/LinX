@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { ExternalLink, FileText, GitBranch, Pencil, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -9,7 +10,9 @@ import {
   ModeCard,
   RawTextBlock,
 } from '../../ui/FileDetailPreviewPrimitives'
-import { BlockNoteFileEditor } from '@/modules/files/ui/BlockNoteFileEditor'
+const BlockNoteFileEditor = lazy(() =>
+  import('@/modules/files/ui/BlockNoteFileEditor').then((mod) => ({ default: mod.BlockNoteFileEditor })),
+)
 import type { SourceLinkedCardPrimaryActionIcon } from './source-linked-card-preview-model'
 import { useCardLinkOpener } from '../card-dialog/useCardLinkOpener'
 import { useSourceLinkedCardPreviewController } from './useSourceLinkedCardPreviewController'
@@ -80,13 +83,21 @@ export function SourceLinkedCardPreview({ file }: { file: FilesDetail }) {
           </p>
         ) : null}
         <div className="mt-3">
-          <BlockNoteFileEditor
-            content={content.bodyRichEditorContent}
-            warning={content.bodyRichTextWarning}
-            editable={false}
-            onOpenLink={openLink}
-            className="min-h-[220px] border-border/30 bg-background/70 shadow-none"
-          />
+          <Suspense
+            fallback={(
+              <div className="min-h-[220px] rounded-md border border-border/30 bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+                正在加载正文…
+              </div>
+            )}
+          >
+            <BlockNoteFileEditor
+              content={content.bodyRichEditorContent}
+              warning={content.bodyRichTextWarning}
+              editable={false}
+              onOpenLink={openLink}
+              className="min-h-[220px] border-border/30 bg-background/70 shadow-none"
+            />
+          </Suspense>
         </div>
       </ModeCard>
       <div className="flex flex-wrap justify-between gap-2">

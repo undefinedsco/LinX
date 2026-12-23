@@ -347,10 +347,10 @@ beforeEach(() => {
 })
 
 describe('FileDetailPane rich text save wiring', () => {
-  it('saves serialized markdown from the rich editor through the raw resource mutation', () => {
+  it('saves serialized markdown from the rich editor through the raw resource mutation', async () => {
     render(<FileDetailPane />)
 
-    expect(screen.getByTestId('rich-text-file-editor')).toBeInTheDocument()
+    expect(await screen.findByTestId('rich-text-file-editor')).toBeInTheDocument()
     editRichText(screen, '# Project note\n\n- first\n- second')
 
     expect(mockMutateRaw).toHaveBeenCalledWith({
@@ -390,6 +390,7 @@ describe('FileDetailPane rich text save wiring', () => {
   it('autosaves the person\'s own rich edits with a save line and no AI review button', async () => {
     render(<FileDetailPane />)
 
+    await screen.findByTestId('rich-text-file-editor')
     setRichDraft(screen, '# Own edit\n\n- typed by the person')
 
     expect(screen.queryByRole('button', { name: '提交 AI 修改审批' })).not.toBeInTheDocument()
@@ -407,13 +408,13 @@ describe('FileDetailPane rich text save wiring', () => {
     render(<FileDetailPane />)
 
     expect(screen.queryByRole('dialog', { name: 'Quarterly report' })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
     expect(screen.getByText(/Ingest draft body/)).toBeInTheDocument()
     expect(screen.queryByText(/Ingest staged body/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '编辑正文' }))
     const editorDialog = screen.getByRole('dialog', { name: 'Quarterly report' })
     expect(editorDialog).toBeInTheDocument()
-    expect(within(editorDialog).getByTestId('rich-text-file-editor')).toBeInTheDocument()
+    expect(await within(editorDialog).findByTestId('rich-text-file-editor')).toBeInTheDocument()
     expect(screen.getAllByText('Source').length).toBeGreaterThan(0)
     expect(screen.getAllByText('https://source.example/report.pdf').length).toBeGreaterThan(0)
     expect(screen.queryByLabelText('文件 meta')).not.toBeInTheDocument()
@@ -482,12 +483,12 @@ describe('FileDetailPane rich text save wiring', () => {
     render(<FileDetailPane />)
 
     expect(screen.queryByRole('dialog', { name: 'Quarterly report' })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Quarterly report' })).toBeInTheDocument()
     expect(screen.getByText(/Ingest staged body/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '编辑正文' }))
     const editorDialog = screen.getByRole('dialog', { name: 'Quarterly report' })
     expect(editorDialog).toBeInTheDocument()
-    expect(within(editorDialog).getByTestId('rich-text-file-editor')).toBeInTheDocument()
+    expect(await within(editorDialog).findByTestId('rich-text-file-editor')).toBeInTheDocument()
     expect(screen.queryByText('完整内容暂时不可用，不能进入编辑。')).not.toBeInTheDocument()
 
     setRichDraft(within(editorDialog), '# AI candidate\n\n- serialized rich draft')

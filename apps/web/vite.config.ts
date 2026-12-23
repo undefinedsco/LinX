@@ -132,7 +132,15 @@ export function resolveVendorChunk(id: string): string | undefined {
     return 'vendor-math'
   }
 
-  if (pkg === 'mermaid' || pkg === 'd3' || pkg.startsWith('d3-')) {
+  if (pkg.startsWith('@blocknote/') || pkg.startsWith('@mantine/')) {
+    return 'vendor-blocknote'
+  }
+
+  if (pkg === 'd3' || pkg.startsWith('d3-')) {
+    return 'vendor-d3'
+  }
+
+  if (pkg === 'mermaid') {
     return 'vendor-mermaid'
   }
 
@@ -226,6 +234,16 @@ export default defineConfig({
               name: 'vendor-math',
               priority: 45,
               test: (id: string) => resolveVendorChunk(id) === 'vendor-math',
+            },
+            {
+              name: 'vendor-blocknote',
+              priority: 43,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-blocknote',
+            },
+            {
+              name: 'vendor-d3',
+              priority: 42,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-d3',
             },
             {
               name: 'vendor-mermaid',

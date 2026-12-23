@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { FilesEmptyState } from '../../ui/FilesEmptyState'
 import type { FilesDetail } from '../../domain/resource/resource-model'
@@ -17,7 +17,9 @@ import { StructuredProjectionTable } from './StructuredProjectionTable'
 import { StructuredResourceToolbar } from './StructuredResourceToolbar'
 import { StructuredSubjectPeekActions } from './StructuredSubjectPeekActions'
 import { StructuredSubjectPeekDrawer } from './StructuredSubjectPeek'
-import { StructuredWhiteboardView } from './StructuredWhiteboardView'
+const StructuredWhiteboardView = lazy(() =>
+  import('./StructuredWhiteboardView').then((mod) => ({ default: mod.StructuredWhiteboardView })),
+)
 import { projectStructuredCardClassLabels, projectStructuredResourcePreviewHeaderModel, projectStructuredTableWithoutNameColumn } from './structured-resource-preview-header-model'
 import { STRUCTURED_TABLE_ROW_ORDER_KEY } from './structured-row-selection-model'
 import { localRdfName } from '../../domain/card/rdf-term-tokens'
@@ -614,25 +616,33 @@ export function StructuredResourcePreview({ file }: { file: FilesDetail }) {
             />
           )}
           {viewMode === 'whiteboard' && (
-            <StructuredWhiteboardView
-              documentUri={file.uri}
-              layout={whiteboardPositions}
-              projection={cardProjection}
-              selectedSubjects={whiteboardSubjects}
-              visualRelations={whiteboardVisualRelations}
-              snapshot={whiteboardSnapshot}
-              relationPredicateOptions={whiteboardRelationPredicateOptions}
-              predicateLabel={columnLabelOf}
-              onAddSubject={addWhiteboardSubjectFromUi}
-              onCreateSubject={structuredWritesSupported ? createWhiteboardSubject : undefined}
-              onRemoveSubject={removeWhiteboardSubjectFromUi}
-              onClearSubjects={clearWhiteboardSubjectsFromUi}
-              onNodePositionChange={setWhiteboardNodePositionFromUi}
-              onVisualRelationsChange={setWhiteboardVisualRelationsFromUi}
-              onSnapshotChange={setWhiteboardSnapshotFromUi}
-              onOpenSubject={subjectNavigation.openAlternativeViewSubject}
-              onCommitCellWriteProposal={structuredWritesSupported ? commitViewCellWriteProposal : undefined}
-            />
+            <Suspense
+              fallback={(
+                <div className="flex min-h-[240px] items-center justify-center rounded-md border border-border/30 bg-muted/10 text-xs text-muted-foreground">
+                  正在加载白板…
+                </div>
+              )}
+            >
+              <StructuredWhiteboardView
+                documentUri={file.uri}
+                layout={whiteboardPositions}
+                projection={cardProjection}
+                selectedSubjects={whiteboardSubjects}
+                visualRelations={whiteboardVisualRelations}
+                snapshot={whiteboardSnapshot}
+                relationPredicateOptions={whiteboardRelationPredicateOptions}
+                predicateLabel={columnLabelOf}
+                onAddSubject={addWhiteboardSubjectFromUi}
+                onCreateSubject={structuredWritesSupported ? createWhiteboardSubject : undefined}
+                onRemoveSubject={removeWhiteboardSubjectFromUi}
+                onClearSubjects={clearWhiteboardSubjectsFromUi}
+                onNodePositionChange={setWhiteboardNodePositionFromUi}
+                onVisualRelationsChange={setWhiteboardVisualRelationsFromUi}
+                onSnapshotChange={setWhiteboardSnapshotFromUi}
+                onOpenSubject={subjectNavigation.openAlternativeViewSubject}
+                onCommitCellWriteProposal={structuredWritesSupported ? commitViewCellWriteProposal : undefined}
+              />
+            </Suspense>
           )}
           {viewMode === 'raw' && (
             structuredSourceUnavailable
