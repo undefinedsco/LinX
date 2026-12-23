@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   process: vi.fn(),
   addThreadItem: vi.fn(),
+  loadChatConversation: vi.fn(),
   generateItemId: vi.fn(() => 'assistant-artifact'),
   setAgentAccess: vi.fn(),
   getSolidDataset: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('../service', () => ({
       mocks.serviceOptions = options
     }
     process = mocks.process
+    loadChatConversation = mocks.loadChatConversation
   },
 }))
 
@@ -428,6 +430,20 @@ describe('LocalChatKitFetch service access and artifacts', () => {
     expect(mocks.addThreadItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
       id: 'assistant-artifact',
       artifacts: [expect.objectContaining({ resourceUri: result.uri, type: 'artifact' })],
+    }), {})
+  })
+
+  it('adds a note once, whichever thread of the chat already holds it', async () => {
+    mocks.addThreadItem.mockReset().mockResolvedValue(undefined)
+    mocks.loadChatConversation.mockResolvedValue({ items: [{ item: { id: 'task-1-completed' }, threadId: 'thread-0' }], alternates: [] })
+    const localFetch = createLocalChatKitFetch({ db: {} as any, webId: 'https://pod.example/alice#me', authFetch: vi.fn() as any })
+    await localFetch.conversation.addNotes?.('chat-1', 'thread-1', [
+      { id: 'task-1-completed', text: '已经在了', createdAt: 1 },
+      { id: 'task-2-completed', text: '改好了', createdAt: 2 },
+    ])
+    expect(mocks.addThreadItem).toHaveBeenCalledOnce()
+    expect(mocks.addThreadItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
+      id: 'task-2-completed', type: 'assistant_message', status: 'completed', created_at: 2,
     }), {})
   })
 })

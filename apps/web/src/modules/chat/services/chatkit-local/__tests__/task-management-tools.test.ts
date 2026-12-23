@@ -150,7 +150,9 @@ describe('phone workspace discovery before dispatch', () => {
       podRootUri: 'https://id.example/phone/?secret=hidden',
       apiOrigin: 'https://api.example',
       authFetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-        requests.push(init?.method ?? 'GET')
+        // A SPARQL query is a read, although it is sent with POST.
+        if (!String(input).endsWith('/sparql')) requests.push(init?.method ?? 'GET')
+        expect(String(input)).not.toContain('hidden')
         return String(input).endsWith('/device-pairings')
           ? Response.json({ pairings: [], candidates: [] }, { status })
           : new Response(null, { status: 404 })
@@ -174,7 +176,8 @@ it('does not submit a task to an unconfirmed candidate', async () => {
     podRootUri: 'https://id.example/phone/',
     apiOrigin: 'https://api.example',
     authFetch: async (input, init) => {
-      requests.push(init?.method ?? 'GET')
+      // A SPARQL query is a read, although it is sent with POST.
+      if (!String(input).endsWith('/sparql')) requests.push(init?.method ?? 'GET')
       return String(input).endsWith('/device-pairings')
         ? Response.json({ pairings: [], candidates: [{ deviceId: 'mini' }] })
         : new Response(null, { status: 404 })

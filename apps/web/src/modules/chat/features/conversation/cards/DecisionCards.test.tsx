@@ -23,6 +23,18 @@ describe('approval card', () => {
     expect(inbox.resolveApproval.mock.calls[0][0]).toMatchObject({ decision: 'approved', approval: { id: '2026/10/16.ttl#ap1' } })
   })
 
+  it('offers a grant, except to a device, which only takes the person\'s own answer', () => {
+    const request = approvalItem()
+    resetInbox([request])
+    const { unmount } = render(<ApprovalCard uri={APPROVAL_URI} />)
+    expect(screen.getByRole('checkbox')).toBeTruthy()
+    unmount()
+    resetInbox([{ ...request, approval: { ...request.approval, action: 'urn:xpod:acp:permission:edit' } as never }])
+    render(<ApprovalCard uri={APPROVAL_URI} />)
+    expect(screen.getByRole('button', { name: '批准这一次' })).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
   it('rejects with the same resource write', async () => {
     resetInbox([approvalItem()])
     render(<ApprovalCard uri={APPROVAL_URI} />)

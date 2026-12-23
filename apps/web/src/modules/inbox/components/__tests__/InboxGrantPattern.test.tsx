@@ -149,6 +149,17 @@ describe('InboxContentPane approval resolution', () => {
     })
   })
 
+  it('offers no grant for a device, which only takes the person\'s own answer', () => {
+    mockUseInboxItems.mockReturnValue({
+      data: [{ ...pendingApproval, approval: { ...pendingApproval.approval, action: 'urn:xpod:acp:permission:edit' } }],
+      isLoading: false,
+    })
+    render(<InboxContentPane />)
+
+    expect(screen.getByText('批准这一次')).toBeTruthy()
+    expect(screen.queryByLabelText('以后这类交给 LinX 判断（授权）')).toBeNull()
+  })
+
   it('asks once more before granting sending, spending or deleting', async () => {
     mockUseInboxItems.mockReturnValue({
       data: [{

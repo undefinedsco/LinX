@@ -312,6 +312,21 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
       const attachment = JSON.parse(created.json) as Attachment
       return service.uploadAttachment(attachment.id, file.blob, file.mimeType, signal)
     },
+    async addNotes(chatId, threadId, notes) {
+      if (!isAvailable()) throw new Error('当前空间连接尚未恢复，请稍后重试。')
+      const { items, alternates } = await service.loadChatConversation(chatId, threadId, {})
+      const saved = new Set([...items, ...alternates].map(({ item }) => item.id))
+      for (const note of notes.filter(({ id }) => !saved.has(id))) {
+        await store.addThreadItem(threadId, {
+          id: note.id,
+          thread_id: threadId,
+          type: 'assistant_message',
+          content: [{ type: 'output_text', text: note.text }],
+          status: 'completed',
+          created_at: note.createdAt,
+        } as ThreadItem, {})
+      }
+    },
     async feedback(threadId, itemIds, kind) {
       if (!isAvailable()) throw new Error('当前空间连接尚未恢复，请稍后重试。')
       const result = await service.process(JSON.stringify({
@@ -554,6 +569,13 @@ export type LocalChatKitFetch = typeof fetch & {
   dispose: () => void
 }
 
+export interface ConversationNote {
+  id: string
+  text: string
+  /** Seconds, like every ChatKit item. */
+  createdAt: number
+}
+
 export interface LocalConversationApi {
   /** Signals when a remote writer has delivered new conversation items. */
   subscribe?: (listener: () => void) => () => void
@@ -575,6 +597,8 @@ export interface LocalConversationApi {
   /** Two-phase upload collapsed into one call; returns the stored attachment. */
   uploadAttachment: (file: { name: string; mimeType: string; blob: Blob }, signal?: AbortSignal) => Promise<Attachment>
   run: (request: StreamingReq, signal?: AbortSignal) => AsyncIterable<ThreadStreamEvent>
+  /** Saves messages the assistant did not generate in a run; one the chat already has is left alone. */
+  addNotes?: (chatId: string, threadId: string, notes: readonly ConversationNote[]) => Promise<void>
   /** 👍 / 👎 on saved items; written to the item's rich content in the Pod. */
   feedback?: (threadId: string, itemIds: string[], kind: 'positive' | 'negative') => Promise<void>
 }

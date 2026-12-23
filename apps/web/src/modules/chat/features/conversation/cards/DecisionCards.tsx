@@ -5,6 +5,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { decisionKind, decisionOutcome, describeDecisionOutcome } from '@/modules/inbox/domain/decision-card'
+import { isDevicePermission } from '@/modules/inbox/domain/device-permission'
+import { isGrantableApproval } from '@/modules/inbox/domain/grant-shape'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { isSecretInputRequest, parseInputRequestOptions } from '@/modules/inbox/domain/input-request'
 import { AgentSignInForm } from '@/modules/inbox/ui/AgentSignInForm'
@@ -59,6 +61,8 @@ function useActionState() {
 }
 
 function plainDetail(item: InboxItem): Array<[string, string]> {
+  // Its context is a fixed notice for every request; the card already says it.
+  if (isDevicePermission(item.approval?.action)) return []
   const context = item.approval?.context ?? item.inputRequest?.context
   if (!context) return []
   try {
@@ -168,6 +172,7 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
 
   const busy = state.busy
   const detail = plainDetail(item)
+  const grantable = isGrantableApproval(approval)
   const command = variant === 'command' ? readPermissionCommand(approval) : null
 
   const decide = (withDelegate: boolean) => {
@@ -228,7 +233,9 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
           <Button size="sm" disabled={busy !== null} onClick={() => askApprove(false)}>
             {busy === 'approve' ? '正在允许…' : '允许这一次'}
           </Button>
-          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => askApprove(true)}>以后交给 LinX 判断</Button>
+          {grantable ? (
+            <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => askApprove(true)}>以后交给 LinX 判断</Button>
+          ) : null}
         </div>
       ) : (
         <>
@@ -240,16 +247,18 @@ export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCa
               {busy === 'approve' ? '正在批准…' : state.error ? '再试一次' : '批准这一次'}
             </Button>
           </div>
-          <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              className="h-3.5 w-3.5 accent-primary"
-              checked={delegate}
-              disabled={busy !== null}
-              onChange={(event) => setDelegate(event.target.checked)}
-            />
-            以后这类交给 LinX 判断（授权）
-          </label>
+          {grantable ? (
+            <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={delegate}
+                disabled={busy !== null}
+                onChange={(event) => setDelegate(event.target.checked)}
+              />
+              以后这类交给 LinX 判断（授权）
+            </label>
+          ) : null}
         </>
       )}
       <ConfirmDialog

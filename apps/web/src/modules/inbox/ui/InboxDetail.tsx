@@ -8,6 +8,8 @@ import { SlideToApprove } from '@/components/ui/slide-to-approve'
 import { Textarea } from '@/components/ui/textarea'
 import { formatLoginErrorForUser } from '@/modules/login/error-messages'
 import { isAgentSignInAction } from '../domain/agent-sign-in'
+import { devicePermissionTitle } from '../domain/device-permission'
+import { isGrantableApproval } from '../domain/grant-shape'
 import type { InboxItem } from '../domain/inbox-item'
 import type { InputRequestOption } from '../domain/input-request'
 import type { AuditPresentation } from '../domain/presentation'
@@ -237,7 +239,7 @@ export function InboxDetail({
               <div className="grid gap-4 rounded-xl border border-border/50 bg-muted/20 p-4 sm:grid-cols-2">
                 <div>
                   <div className="text-xs text-muted-foreground">工具</div>
-                  <div className="mt-1 font-medium text-foreground">{selectedItem.approval.toolName}</div>
+                  <div className="mt-1 font-medium text-foreground">{devicePermissionTitle(selectedItem.approval.action) ?? selectedItem.approval.toolName}</div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">风险</div>
@@ -319,15 +321,17 @@ export function InboxDetail({
 
             {isPendingApproval && autoDetail?.kind !== 'waiting' && (
               <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={grantChecked}
-                    onChange={(event) => setGrantChecked?.(event.target.checked)}
-                    className="accent-primary"
-                  />
-                  以后这类交给 LinX 判断（授权）
-                </label>
+                {selectedItem.approval && isGrantableApproval(selectedItem.approval) && (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={grantChecked}
+                      onChange={(event) => setGrantChecked?.(event.target.checked)}
+                      className="accent-primary"
+                    />
+                    以后这类交给 LinX 判断（授权）
+                  </label>
+                )}
                 {compact && (Boolean(impactLabel) || selectedItem.approval?.risk === 'high' || selectedItem.approval?.risk === 'critical') ? (
                   <div className="space-y-2.5">
                     <p className="text-xs font-medium text-destructive">

@@ -119,6 +119,7 @@ export class LinxConversationAgent {
   private runsStartedCount = 0
   private idleWaiters = new Set<() => void>()
   private stopListeners = new Set<(state: 'idle' | 'stopping') => void>()
+  private runEndListeners = new Set<() => void>()
 
   constructor(options: LinxConversationAgentOptions) {
     this.threadId = options.threadUri
@@ -233,6 +234,12 @@ export class LinxConversationAgent {
   onStopRequested(listener: (state: 'idle' | 'stopping') => void): () => void {
     this.stopListeners.add(listener)
     return () => this.stopListeners.delete(listener)
+  }
+
+  /** Called each time a run ended and none is in flight. */
+  onRunEnded(listener: () => void): () => void {
+    this.runEndListeners.add(listener)
+    return () => this.runEndListeners.delete(listener)
   }
 
   abortRun(): void {
@@ -390,6 +397,7 @@ export class LinxConversationAgent {
         const waiters = [...this.idleWaiters]
         this.idleWaiters.clear()
         for (const resolve of waiters) resolve()
+        for (const listener of this.runEndListeners) listener()
       }
     }
   }

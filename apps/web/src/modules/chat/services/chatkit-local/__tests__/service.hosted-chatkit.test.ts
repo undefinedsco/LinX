@@ -597,4 +597,59 @@ describe('LocalChatKitService hosted Xpod /v1/chatkit thin-client routing', () =
     expect(completionCount).toBe(1)
     expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('桌面本地路径')
   })
+
+  const workerRow = {
+    target: { value: 'https://id.undefineds.cn/alice/data/worker/worker-1.ttl#target-1' },
+    device: { value: 'worker-1' },
+    workspace: { value: 'https://id.undefineds.cn/alice/workspaces/repo/' },
+    runner: { value: 'acp:claude' },
+    modified: { value: '2026-12-23T00:00:00.000Z' },
+  }
+  it.each([
+    ['keeps dispatch tools for a Pod whose owner has a worker', () => Response.json({ results: { bindings: [workerRow] } }), true],
+    ['stays local when the Pod cannot say whether it has a worker', () => new Response('', { status: 503 }), true],
+    ['uses hosted chat for a Pod without a worker', () => Response.json({ results: { bindings: [] } }), false],
+  ])('%s', async (_name, answerWorkers, local) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let chatKitCount = 0
+    let workerLookups = 0
+    const offeredTools: string[][] = []
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url.endsWith('/worker/-/sparql')) {
+        workerLookups += 1
+        return answerWorkers()
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCount += 1
+        return createHostedChatKitSse([{
+          type: 'thread.item.done',
+          item: { id: 'remote-a1', type: 'assistant_message', content: [{ type: 'output_text', text: '云端', annotations: [] }] },
+        }])
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        const { tools = [] } = JSON.parse(String(init?.body))
+        offeredTools.push(tools.map((tool: any) => tool.function.name))
+        return createOpenAiSse('本地')
+      }
+      return new Response('', { status: 404 })
+    })
+    const service = new LocalChatKitService({ store: store as any, db: db as any, webId, authFetch: authFetch as any })
+    const send = () => collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: '让 mini 跑一下测试' }], attachments: [] } },
+    })
+
+    expect(findAssistantDone(await send())?.item?.content?.[0]?.text).toBe(local ? '本地' : '云端')
+    expect(chatKitCount).toBe(local ? 0 : 1)
+    if (local) expect(offeredTools[0]).toEqual(expect.arrayContaining(['list_devices', 'dispatch_task']))
+
+    if (_name.startsWith('stays local')) return
+    await send()
+    expect(workerLookups).toBe(1)
+  })
 })

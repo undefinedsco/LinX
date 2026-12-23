@@ -13,6 +13,7 @@ import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
 import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
+import { usePodWorkerResults } from './usePodWorkerResults'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
 import { LinxConversationAgent } from './ag-ui/agent'
@@ -171,6 +172,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   })
   runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
   useLiveChatSync({ agent, rows: chatRows, ready: firstLoadDone, refresh: refreshFromPod })
+  usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
   usePersistVersionChoice(
     assistantRuntime,
     agent,

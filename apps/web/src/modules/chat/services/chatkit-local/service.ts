@@ -1577,7 +1577,7 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
-        if (hostedChatKitTarget && platformModel) {
+        if (hostedChatKitTarget && platformModel && !(await this.hasPodWorker(hostedChatKitTarget.podUrl))) {
           const effectiveReasoningEffort = resolveWireReasoningEffort(
             inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
             platformModel,
@@ -2014,6 +2014,27 @@ export class LocalChatKitService {
       podUrl,
       workspace,
       remoteThreadId: readHostedChatKitThreadId(input.thread, origin),
+    }
+  }
+
+  /**
+   * Hosted Pi cannot hand work to the owner's own devices, so a Pod with a worker keeps its turns in
+   * the local tool loop. When the Pod cannot say, the last answer holds; without one the turn stays
+   * local, where every tool is available.
+   */
+  private async hasPodWorker(podUrl: string): Promise<boolean> {
+    const cached = this.runtimeCache.podWorkerPresence
+    if (cached && cached.expiresAt > Date.now()) return cached.value
+    try {
+      const { knownPodWorkerTargets, PodWorkerTasksClient } = await import('@/modules/tasks/pod-worker-tasks')
+      const client = new PodWorkerTasksClient({ podUrl, authFetch: this.authFetch })
+      const [tasks, announced] = await Promise.all([client.listTasks(), client.listTargets([])])
+      const value = announced.length > 0 || knownPodWorkerTargets(tasks).length > 0
+      this.runtimeCache.podWorkerPresence = { value, expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS }
+      return value
+    } catch (error) {
+      console.warn('[ChatKit] Could not check for a Pod worker:', error)
+      return cached?.value ?? true
     }
   }
 
@@ -2957,12 +2978,16 @@ export class LocalChatKitService {
     let podFileTools: typeof import('./pod-file-tools') | null = null
     let taskManagementTools: typeof import('./task-management-tools') | null = null
     let dispatch: ReturnType<typeof import('./task-management-tools').createTurnDispatcher> | undefined
+    let dispatchToPodWorker: ReturnType<typeof import('./task-management-tools').createPodWorkerTurnDispatcher> | undefined
+    let threadUri: string | undefined
     if (input.enablePodDiskTools) {
       ;[podFileTools, taskManagementTools] = await Promise.all([
         import('./pod-file-tools'),
         import('./task-management-tools'),
       ])
       dispatch = taskManagementTools.createTurnDispatcher()
+      dispatchToPodWorker = taskManagementTools.createPodWorkerTurnDispatcher()
+      threadUri = await this.store.resolveThreadUri?.(input.thread.id).catch(() => undefined)
     }
     const tools = podFileTools && taskManagementTools
       ? [...podFileTools.CLOUD_POD_DISK_TOOLS, ...taskManagementTools.TASK_MANAGEMENT_TOOLS]
@@ -3047,7 +3072,9 @@ export class LocalChatKitService {
         const output = isTaskManagement
           ? await taskManagementTools.executeTaskManagementTool(call.name, parsedArgs, {
               dispatch,
+              dispatchToPodWorker,
               webId: this.webId,
+              threadUri,
               podRootUri: resolveCurrentPodBaseUrl(this.db),
               authFetch: this.authFetch,
               apiOrigin: this.resolveRuntimeBaseUrl().replace(/\/v1\/?$/u, ''),
@@ -3402,7 +3429,12 @@ export class LocalChatKitService {
         method: 'GET',
         headers: { Accept: 'application/json' },
       })
-      if (!response.ok) throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      if (!response.ok) {
+        if (response.status === 403 && hasServiceAccessMissingCode(await response.text())) {
+          throw new ServiceAccessRequiredError()
+        }
+        throw new Error(`模型目录读取失败（HTTP ${response.status}）。`)
+      }
       const payload = await response.json() as { data?: Array<Record<string, unknown>> }
       const entries = (Array.isArray(payload.data) ? payload.data : []).flatMap((entry) => {
         const rawId = typeof entry.id === 'string' ? entry.id.trim() : ''
@@ -3787,7 +3819,7 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向在线设备派发真实可执行的后台任务并立即启动 Run（可通过 runner 指定任意该设备可用的执行器）。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果没有在线设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向已配对的设备或 xpod worker 派发真实可执行的后台任务（可通过 runner 指定任意该设备可用的执行器）。派给 xpod worker 的任务，审批和登录卡片会直接出现在当前对话，结束后结果会自动发回，不要让用户去别处查看；用户说“重试”时，先用 list_tasks 和 get_task_result 取回原指令、设备、工作区和执行器，再照原样重新派发，不要凭标题改写。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果 list_devices 没有列出任何设备，引导用户到「设备与后台任务」或 /device 扫码配对。`
     }
 
     const withdrawnContext = await (withdrawnContextPromise ?? this.readWithdrawnCardsContext())
