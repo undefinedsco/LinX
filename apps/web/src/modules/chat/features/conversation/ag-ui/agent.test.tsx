@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { Observable } from 'rxjs'
 import { ExportedMessageRepository } from '@assistant-ui/react'
-import { fromAgUiMessages, useAgUiRuntime } from '@assistant-ui/react-ag-ui'
-import { buildLinxCardSurface, readLinxCardSurface } from '@linx/agent-runtime/ag-ui'
+import { buildLinxCardSurface, readLinxCardSurface, type AgUiEvent } from '@linx/agent-runtime/ag-ui'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../services/chatkit-local/fetch-handler'
 import { LinxConversationAgent } from './agent'
+import { fromAgUiMessages, useLinxConversationRuntime } from './runtime'
 import { setComposerCitation } from '../../../domain/message-citation'
+
+async function drain(events: AsyncIterable<AgUiEvent>): Promise<AgUiEvent[]> {
+  const out: AgUiEvent[] = []
+  for await (const event of events) out.push(event)
+  return out
+}
 
 const THREAD = 'https://alice.example/.data/chat/c1/index.ttl#t1'
 const APPROVAL = 'https://alice.example/.data/approvals/a1.ttl#it'
@@ -52,7 +57,7 @@ describe('LinxConversationAgent with assistant-ui', () => {
       load: async () => ExportedMessageRepository.fromArray(fromAgUiMessages(loaded.messages)),
       append: async () => undefined,
     }
-    const { result } = renderHook(() => useAgUiRuntime({ agent, adapters: { history } }))
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent, adapters: { history } }))
     await waitFor(() => expect(result.current.thread.getState().messages).toHaveLength(2))
     expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual([
       'https://alice.example/m1',
@@ -72,15 +77,12 @@ describe('LinxConversationAgent with assistant-ui', () => {
   it('exposes a bound card as a part we can map back to its Pod resource', async () => {
     const operations = buildLinxCardSurface({ card: 'approval', resource: APPROVAL, fallbackText: '发送排班日历邀请？' })
     const agent = new LinxConversationAgent({ localThreadId: 't1', threadUri: THREAD, backend: backend([]) })
-    agent.run = (() => (
-      new Observable((subscriber) => {
-        subscriber.next({ type: 'RUN_STARTED', threadId: THREAD, runId: 'r1' })
-        subscriber.next({ type: 'ACTIVITY_SNAPSHOT', messageId: `${APPROVAL}#a2ui-card`, activityType: 'a2ui-surface', content: { a2ui_operations: operations } })
-        subscriber.next({ type: 'RUN_FINISHED', threadId: THREAD, runId: 'r1' })
-        subscriber.complete()
-      })
-    )) as typeof agent.run
-    const { result } = renderHook(() => useAgUiRuntime({ agent }))
+    agent.stream = (async function* () {
+      yield { type: 'RUN_STARTED', threadId: THREAD, runId: 'r1' }
+      yield { type: 'ACTIVITY_SNAPSHOT', messageId: `${APPROVAL}#a2ui-card`, activityType: 'a2ui-surface', content: { a2ui_operations: operations } }
+      yield { type: 'RUN_FINISHED', threadId: THREAD, runId: 'r1' }
+    }) as typeof agent.stream
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent }))
     await act(async () => {
       result.current.thread.append('发邀请')
     })
@@ -120,12 +122,11 @@ describe('LinxConversationAgent one continuous chat', () => {
     expect(loads).toEqual([['t2', 'chat-1']])
     expect(loaded.messages.map((message) => message.id)).toEqual(['https://alice.example/old', 'https://alice.example/new'])
 
-    await new Promise<void>((resolve) => {
-      agent.run({
-        threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-        messages: [{ id: 'https://alice.example/old', role: 'user', content: '上周的问题' }],
-      }).subscribe({ complete: resolve })
-    })
+    await drain(agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id: 'https://alice.example/old', role: 'user', content: '上周的问题' }],
+    }))
     expect(requests[0]).toMatchObject({
       type: 'threads.custom_action',
       params: { action: { type: 'message.regenerate', payload: { thread_id: 't1', item_id: 'i-old' } } },
@@ -143,15 +144,14 @@ describe('LinxConversationAgent requests', () => {
       threadUri: THREAD,
       backend: { ...base, uploadAttachment: async (file) => { uploaded.push(file.name); return { id: 'att-9', type: 'file', name: file.name, mime_type: file.mimeType } } },
     })
-    await new Promise<void>((resolve) => {
-      agent.run({
-        threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-        messages: [{ id: 'local-1', role: 'user', content: [
-          { type: 'text', text: '看一下' },
-          { type: 'document', source: { type: 'data', value: btoa('hello'), mimeType: 'text/plain' }, metadata: { filename: '名单.txt' } },
-        ] }],
-      } as never).subscribe({ complete: resolve })
-    })
+    await drain(agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id: 'local-1', role: 'user', content: [
+        { type: 'text', text: '看一下' },
+        { type: 'document', source: { type: 'data', value: btoa('hello'), mimeType: 'text/plain' }, metadata: { filename: '名单.txt' } },
+      ] }],
+    }))
     expect(uploaded).toEqual(['名单.txt'])
     expect(requests[0]).toMatchObject({ type: 'threads.add_user_message', params: { input: { attachments: ['att-9'] } } })
   })
@@ -160,12 +160,11 @@ describe('LinxConversationAgent requests', () => {
     const requests: StreamingReq[] = []
     const agent = new LinxConversationAgent({ localThreadId: 't1', threadUri: THREAD, backend: backend([], requests) })
     setComposerCitation({ sourceUri: 'https://alice.example/docs/a.pdf', locator: { page: 3, quote: '第三条' }, title: 'a.pdf' })
-    const send = (id: string) => new Promise<void>((resolve) => {
-      agent.run({
-        threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-        messages: [{ id, role: 'user', content: '这是什么意思' }],
-      } as never).subscribe({ complete: resolve })
-    })
+    const send = (id: string) => drain(agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id, role: 'user', content: '这是什么意思' }],
+    }))
     await send('local-1')
     await send('local-2')
     expect(requests[0]).toMatchObject({
@@ -185,12 +184,11 @@ describe('LinxConversationAgent requests', () => {
     const requests: StreamingReq[] = []
     const agent = new LinxConversationAgent({ localThreadId: 't1', threadUri: THREAD, backend: backend([], requests) })
     await agent.load()
-    await new Promise<void>((resolve) => {
-      agent.run({
-        threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-        messages: [{ id: 'https://alice.example/m1', role: 'user', content: '早' }],
-      } as never).subscribe({ complete: resolve })
-    })
+    await drain(agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id: 'https://alice.example/m1', role: 'user', content: '早' }],
+    }))
     expect(requests[0]).toMatchObject({ type: 'threads.custom_action', params: { action: { type: 'message.regenerate' } } })
   })
   it('passes the composer\'s web search choice with the next new message only', async () => {
@@ -203,12 +201,11 @@ describe('LinxConversationAgent requests', () => {
       takeInferenceOptions: () => { const options = on ? { tool_choice: { id: 'web_search' } } : undefined; on = false; return options },
     })
     for (const id of ['local-1', 'local-2']) {
-      await new Promise<void>((resolve) => {
-        agent.run({
-          threadId: THREAD, runId: 'r', state: {}, tools: [], context: [], forwardedProps: {},
-          messages: [{ id, role: 'user', content: '查一下' }],
-        } as never).subscribe({ complete: resolve })
-      })
+      await drain(agent.stream({
+        threadId: THREAD,
+        runId: 'r',
+        messages: [{ id, role: 'user', content: '查一下' }],
+      }))
     }
     expect(requests[0]).toMatchObject({ params: { input: { inference_options: { tool_choice: { id: 'web_search' } } } } })
     expect(requests[1]).toMatchObject({ params: { input: { inference_options: {} } } })
@@ -282,7 +279,7 @@ describe('LinxConversationAgent versions of a message', () => {
       ], { headId: shown[shown.length - 1].id }),
       append: async () => undefined,
     }
-    const { result } = renderHook(() => useAgUiRuntime({ agent, adapters: { history } }))
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent, adapters: { history } }))
     await waitFor(() => expect(result.current.thread.getState().messages).toHaveLength(2))
     const thread = result.current.thread
     expect(thread.getState().messages[0].id).toBe('https://alice.example/u2')

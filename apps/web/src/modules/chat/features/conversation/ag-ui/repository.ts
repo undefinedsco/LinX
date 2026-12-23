@@ -1,5 +1,5 @@
 import { ExportedMessageRepository } from '@assistant-ui/react'
-import { fromAgUiMessages } from '@assistant-ui/react-ag-ui'
+import { fromAgUiMessages } from './runtime'
 import type { LoadedConversation } from './agent'
 import { withSavedFeedback } from '../ui/message-actions/feedback'
 

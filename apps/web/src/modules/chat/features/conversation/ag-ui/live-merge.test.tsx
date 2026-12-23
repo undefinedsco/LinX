@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { ExportedMessageRepository } from '@assistant-ui/react'
-import { fromAgUiMessages, useAgUiRuntime } from '@assistant-ui/react-ag-ui'
 import type { StreamingReq, ThreadItem } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../services/chatkit-local/fetch-handler'
 import { LinxConversationAgent } from './agent'
+import { fromAgUiMessages, useLinxConversationRuntime } from './runtime'
 
 const THREAD = 'https://alice.example/.data/chat/c1/index.ttl#t1'
 
@@ -38,7 +38,7 @@ describe('live merge of other internal threads', () => {
     const agent = new LinxConversationAgent({ localThreadId: 't1', threadUri: THREAD, chatId: 'c1', backend: makeBackend(() => store) })
     const first = await agent.load()
     const history = { load: async () => ExportedMessageRepository.fromArray(fromAgUiMessages(first.messages)), append: async () => undefined }
-    const { result } = renderHook(() => useAgUiRuntime({ agent, adapters: { history } }))
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent, adapters: { history } }))
     await waitFor(() => expect(result.current.thread.getState().messages).toHaveLength(2))
     act(() => result.current.thread.composer.setText('还没发的草稿'))
 
@@ -65,7 +65,7 @@ describe('live merge of other internal threads', () => {
       prepareSendThread: async (current) => (current === 't1' ? 't2' : null),
     })
     await agent.load()
-    const { result } = renderHook(() => useAgUiRuntime({ agent }))
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent }))
     await act(async () => { result.current.thread.append('继续') })
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]).toMatchObject({ type: 'threads.add_user_message', params: { thread_id: 't2' } })

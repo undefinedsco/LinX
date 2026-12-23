@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import { AssistantRuntimeProvider, WebSpeechDictationAdapter, type ThreadHistoryAdapter } from '@assistant-ui/react'
-import { useAgUiRuntime, type UseAgUiRuntimeOptions } from '@assistant-ui/react-ag-ui'
+import { useLinxConversationRuntime } from './ag-ui/runtime'
 import { selectConversationBanner } from './conversation-banner'
 import { ConversationBanner } from './ConversationBanner'
 import { describeConversationLoadError } from '../../domain/conversation-load-error'
@@ -174,9 +174,8 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     () => (WebSpeechDictationAdapter.isSupported() ? new WebSpeechDictationAdapter({ language: 'zh-CN', continuous: true, interimResults: true }) : undefined),
     [],
   )
-  const assistantRuntime = useAgUiRuntime({
-    // assistant-ui resolves a second copy of @ag-ui/core's types; the class is the same.
-    agent: agent as unknown as UseAgUiRuntimeOptions['agent'],
+  const assistantRuntime = useLinxConversationRuntime({
+    agent,
     adapters: { history, attachments: localAttachmentAdapter, dictation, feedback: createFeedbackAdapter(agent) },
     onError: (error) => toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' }),
   })

@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react'
+import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -23,7 +23,9 @@ import { displayResourceName } from '../../domain/resource/resource-semantics'
 import { projectCardSaveLabel } from '../../domain/card/card-dialog-model'
 import { AccessPolicyDialog } from '../sidecars/ResourceSidecars'
 import { useResourceSidecarActionsController } from '../sidecars/useResourceSidecarActionsController'
-import { BlockNoteFileEditor } from '@/modules/files/ui/BlockNoteFileEditor'
+const BlockNoteFileEditor = lazy(() =>
+  import('@/modules/files/ui/BlockNoteFileEditor').then((mod) => ({ default: mod.BlockNoteFileEditor })),
+)
 import { FileEditorRawSourceEditor } from './FileEditorRawSourceEditor'
 import { useCardLinkOpener } from '../card-dialog/useCardLinkOpener'
 import { useFileEditorSheetController, type FileEditorSourceLinkedDescriptor } from './useFileEditorSheetController'
@@ -166,22 +168,30 @@ export const FileEditorSurface = forwardRef<FileEditorSurfaceHandle, {
     }
 
     return (
-      <BlockNoteFileEditor
-        content={editor.richEditorContent}
-        editable
-        warning={editor.richEditorWarning}
-        onOpenLink={openLink}
-        onSaveText={editor.canSaveRichText ? editor.saveRichTextContent : undefined}
-        onDirtyChange={setRichTextDirty}
-        onSaveStatusChange={setRichTextSaveStatus}
-        // The person's own edits save themselves; only a source-linked card sends changes for review.
-        autoSaveDelayMs={editor.canSaveRichText ? RICH_AUTOSAVE_MS : undefined}
-        hideStatusBar={editor.canSaveRichText}
-        onSubmitProposal={editor.isSourceLinkedEditor ? editor.submitChangeProposal : undefined}
-        proposalPending={editor.proposalPending}
-        proposalLabel={editor.proposalLabel}
-        className="min-h-[360px] border-0 px-0 py-0 shadow-none"
-      />
+      <Suspense
+        fallback={(
+          <div className="min-h-[360px] rounded-md border border-border/30 bg-muted/10 px-3 py-2 text-xs text-muted-foreground">
+            正在加载编辑器…
+          </div>
+        )}
+      >
+        <BlockNoteFileEditor
+          content={editor.richEditorContent}
+          editable
+          warning={editor.richEditorWarning}
+          onOpenLink={openLink}
+          onSaveText={editor.canSaveRichText ? editor.saveRichTextContent : undefined}
+          onDirtyChange={setRichTextDirty}
+          onSaveStatusChange={setRichTextSaveStatus}
+          // The person's own edits save themselves; only a source-linked card sends changes for review.
+          autoSaveDelayMs={editor.canSaveRichText ? RICH_AUTOSAVE_MS : undefined}
+          hideStatusBar={editor.canSaveRichText}
+          onSubmitProposal={editor.isSourceLinkedEditor ? editor.submitChangeProposal : undefined}
+          proposalPending={editor.proposalPending}
+          proposalLabel={editor.proposalLabel}
+          className="min-h-[360px] border-0 px-0 py-0 shadow-none"
+        />
+      </Suspense>
     )
   }
 

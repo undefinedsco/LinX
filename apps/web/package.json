@@ -19,10 +19,7 @@
     "lint:chat": "oxlint src/modules/chat --react-plugin -A all -D no-var -D prefer-const -D no-unused-vars -D react/rules-of-hooks -D react/exhaustive-deps --report-unused-disable-directives"
   },
   "dependencies": {
-    "@ag-ui/client": "1.0.2",
-    "@ag-ui/core": "1.0.2",
     "@assistant-ui/react": "0.15.27",
-    "@assistant-ui/react-ag-ui": "0.0.67",
     "@blocknote/core": "0.52.1",
     "@blocknote/mantine": "0.52.1",
     "@blocknote/react": "0.52.1",
@@ -31,10 +28,8 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@inrupt/solid-client": "^3.0.0",
     "@inrupt/solid-client-authn-browser": "^4.0.0",
-    "@inrupt/vocab-common-rdf": "^1.0.5",
     "@linx/agent-runtime": "*",
     "@linx/stores": "^0.1.0",
-    "@lobehub/icons": "^5.8.0",
     "@mantine/core": "^8.3.11",
     "@mantine/hooks": "^8.3.11",
     "@radix-ui/react-avatar": "^1.1.11",
@@ -62,7 +57,6 @@
     "@undefineds.co/shared-ui": "0.1.5",
     "@undefineds.co/solid-sdk": "0.1.5",
     "@xyflow/react": "12.12.0",
-    "ai": "^6.0.188",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -81,7 +75,6 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "rxjs": "7.8.1",
     "tailwind-merge": "^3.6.0",
     "zustand": "^5.0.13"
   },

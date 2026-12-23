@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, History, Link2, Maximize2, MoreHorizontal, Share2, Undo2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useRouterState } from '@tanstack/react-router'
 
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useCardDialog, type CardDialogRequest } from '@/lib/card-dialog'
 import { useWithdrawnCards } from '@/lib/use-withdrawn-cards'
-import { BlockNoteFileEditor } from '@/modules/files/ui/BlockNoteFileEditor'
+const BlockNoteFileEditor = lazy(() =>
+  import('@/modules/files/ui/BlockNoteFileEditor').then((mod) => ({ default: mod.BlockNoteFileEditor })),
+)
 
 import {
   projectCardLocatorLabel,
@@ -322,33 +324,37 @@ function CardDialog({ request }: { request: CardDialogRequest }) {
             onCopyLink={() => { void card.copyQuoteLink() }}
           />
           {card.subject && (card.kind !== 'table' || card.subject.bodyText) ? (
-            <BlockNoteFileEditor
-              key={request.uri}
-              content={{ inputFormat: 'markdownish', saveFormat: 'markdown', text: card.subject.bodyText }}
-              editable
-              hideStatusBar
-              onOpenLink={openLink}
-              autoSaveDelayMs={AUTOSAVE_MS}
-              onSaveText={card.saveSubjectBody}
-              onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
-              className="min-h-[200px] border-0 px-0 py-0 shadow-none"
-            />
+            <Suspense fallback={<div className="min-h-[200px] py-4 text-xs text-muted-foreground">正在加载编辑器…</div>}>
+              <BlockNoteFileEditor
+                key={request.uri}
+                content={{ inputFormat: 'markdownish', saveFormat: 'markdown', text: card.subject.bodyText }}
+                editable
+                hideStatusBar
+                onOpenLink={openLink}
+                autoSaveDelayMs={AUTOSAVE_MS}
+                onSaveText={card.saveSubjectBody}
+                onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
+                className="min-h-[200px] border-0 px-0 py-0 shadow-none"
+              />
+            </Suspense>
           ) : card.subject ? null : card.kind === 'document' && card.aiDraft?.state === 'draft' ? (
             <AiDraftReview key={card.aiDraft.updatedAt} draft={card.aiDraft} onEdit={card.keepAiDraftAndEdit} />
           ) : card.documentPlainText ? (
             <CardTextViewer text={card.documentText} locator={request.locator} />
           ) : card.kind === 'document' ? (
-            <BlockNoteFileEditor
-              key={request.uri}
-              content={{ inputFormat: card.documentMimeType === 'text/html' ? 'html' : 'markdownish', saveFormat: 'markdown', text: card.documentText }}
-              editable={card.documentEditable}
-              hideStatusBar
-              onOpenLink={openLink}
-              autoSaveDelayMs={AUTOSAVE_MS}
-              onSaveText={card.documentEditable ? card.saveDocumentText : undefined}
-              onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
-              className="min-h-[320px] border-0 px-0 py-0 shadow-none"
-            />
+            <Suspense fallback={<div className="min-h-[320px] py-4 text-xs text-muted-foreground">正在加载编辑器…</div>}>
+              <BlockNoteFileEditor
+                key={request.uri}
+                content={{ inputFormat: card.documentMimeType === 'text/html' ? 'html' : 'markdownish', saveFormat: 'markdown', text: card.documentText }}
+                editable={card.documentEditable}
+                hideStatusBar
+                onOpenLink={openLink}
+                autoSaveDelayMs={AUTOSAVE_MS}
+                onSaveText={card.documentEditable ? card.saveDocumentText : undefined}
+                onSaveStatusChange={(status) => card.setSaveStatus(status === 'dirty' ? 'idle' : status)}
+                className="min-h-[320px] border-0 px-0 py-0 shadow-none"
+              />
+            </Suspense>
           ) : card.subjectList ? (
             <section aria-label="内容" className="divide-y divide-border/30">
               {card.subjectList.map((row) => (

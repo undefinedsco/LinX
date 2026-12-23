@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ChatKitTurnHttpError,
   DispatchUnconfirmedError,
   extractAvailableRunners,
   pickPreferredRunner,
   resolveXpodApiOrigin,
+  resolveXpodCloudApiOrigin,
   XpodTasksClient,
 } from './xpod-tasks-client'
 
@@ -16,6 +18,53 @@ describe('XpodTasksClient', () => {
     expect(resolveXpodApiOrigin(POD)).toBe('https://api.undefineds.cn')
     expect(resolveXpodApiOrigin('https://id.undefineds.co/alice/')).toBe('https://api.undefineds.co')
     expect(resolveXpodApiOrigin(null, 'https://id.undefineds.cn/gcloud/profile/card#me')).toBe('https://api.undefineds.cn')
+    expect(resolveXpodCloudApiOrigin(POD)).toBe('https://api.undefineds.cn')
+    expect(resolveXpodCloudApiOrigin('https://pods.undefineds.co/alice/')).toBe('https://api.undefineds.co')
+    expect(resolveXpodCloudApiOrigin('https://node-0000.undefineds.co/alice/')).toBeNull()
+    expect(resolveXpodCloudApiOrigin('http://localhost:5737/alice/')).toBeNull()
+  })
+
+  it('omits metadata.runtime for hosted Cloud Pi turns and throws structured ChatKitTurnHttpError on failure', async () => {
+    const authFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'))
+      expect(body).toEqual({
+        type: 'threads.create',
+        params: {
+          workspace: POD,
+          input: {
+            content: [{ type: 'input_text', text: 'hello cloud' }],
+            inference_options: { model: 'linx-lite', reasoning_effort: 'none' },
+          },
+        },
+      })
+      expect(body.metadata).toBeUndefined()
+      return new Response(JSON.stringify({
+        error: { code: 'runtime_required', message: 'Hosted Pi runtime unavailable' },
+      }), { status: 422, headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const client = new XpodTasksClient({
+      apiOrigin: API,
+      podUrl: POD,
+      authFetch: authFetch as unknown as typeof fetch,
+    })
+
+    let caught: unknown
+    try {
+      for await (const _ of client.streamChatKitTurn({
+        config: { origin: API, workspace: POD },
+        userText: 'hello cloud',
+        model: 'linx-lite',
+        reasoningEffort: 'none',
+      })) {
+        // unreachable
+      }
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(ChatKitTurnHttpError)
+    expect((caught as ChatKitTurnHttpError).status).toBe(422)
+    expect((caught as ChatKitTurnHttpError).code).toBe('runtime_required')
   })
 
   it('extracts all selectable Xpod executors without AGY bias and respects availability status', () => {

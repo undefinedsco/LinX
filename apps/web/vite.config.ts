@@ -132,7 +132,15 @@ export function resolveVendorChunk(id: string): string | undefined {
     return 'vendor-math'
   }
 
-  if (pkg === 'mermaid' || pkg === 'd3' || pkg.startsWith('d3-')) {
+  if (pkg.startsWith('@blocknote/') || pkg.startsWith('@mantine/')) {
+    return 'vendor-blocknote'
+  }
+
+  if (pkg === 'd3' || pkg.startsWith('d3-')) {
+    return 'vendor-d3'
+  }
+
+  if (pkg === 'mermaid') {
     return 'vendor-mermaid'
   }
 
@@ -165,24 +173,27 @@ export default defineConfig({
     // Keep workspace-linked packages under this app's node_modules tree so their
     // peer dependencies resolve to the patched app-level installs.
     preserveSymlinks: true,
-    // Pod schemas and collections must share one drizzle-solid runtime. Besides
-    // avoiding split class identities, this invalidates Vite's optimized graph
-    // when either shared runtime changes.
-    dedupe: ['@undefineds.co/drizzle-solid', '@undefineds.co/models'],
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-      '@linx/agent-runtime': path.resolve(repoRoot, 'packages/agent-runtime/src'),
-      '@linx/agent-runtime/pod-resource-identity': path.resolve(
-        repoRoot,
-        'packages/agent-runtime/src/pod-resource-identity.ts',
-      ),
-      '@linx/stores/current-pod-base': path.resolve(repoRoot, 'packages/stores/src/current-pod-base.ts'),
-      '@linx/stores/exact-records': path.resolve(repoRoot, 'packages/stores/src/exact-records.ts'),
-      '@linx/stores/pod-db': path.resolve(repoRoot, 'packages/stores/src/pod-collection.ts'),
-      '@linx/stores/pod-write-guard': path.resolve(repoRoot, 'packages/stores/src/pod-write-guard.ts'),
-      '@linx/stores': path.resolve(__dirname, '../../packages/stores/src'),
-      '@inrupt/solid-client-authn-browser': inruptAuthnBrowser,
-    },
+    // Pod schemas and collections must share one drizzle-solid runtime, and
+    // drizzle-solid + models should share the single root zod package rather
+    // than bundling a second nested zod copy inside dist.
+    dedupe: ['@undefineds.co/drizzle-solid', '@undefineds.co/models', 'zod'],
+    alias: [
+      { find: '@', replacement: path.resolve(__dirname, './src') },
+      {
+        find: '@linx/agent-runtime/pod-resource-identity',
+        replacement: path.resolve(repoRoot, 'packages/agent-runtime/src/pod-resource-identity.ts'),
+      },
+      { find: '@linx/agent-runtime', replacement: path.resolve(repoRoot, 'packages/agent-runtime/src') },
+      { find: '@linx/stores/current-pod-base', replacement: path.resolve(repoRoot, 'packages/stores/src/current-pod-base.ts') },
+      { find: '@linx/stores/exact-records', replacement: path.resolve(repoRoot, 'packages/stores/src/exact-records.ts') },
+      { find: '@linx/stores/pod-db', replacement: path.resolve(repoRoot, 'packages/stores/src/pod-collection.ts') },
+      { find: '@linx/stores/pod-write-guard', replacement: path.resolve(repoRoot, 'packages/stores/src/pod-write-guard.ts') },
+      { find: '@linx/stores', replacement: path.resolve(__dirname, '../../packages/stores/src') },
+      { find: '@inrupt/solid-client-authn-browser', replacement: inruptAuthnBrowser },
+      // Force exact `zod` imports (including nested copies under drizzle-solid)
+      // to resolve to root `zod` while keeping subpaths like `zod/v4` intact.
+      { find: /^zod$/, replacement: path.resolve(repoRoot, 'node_modules/zod') },
+    ],
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
   },
   build: {
@@ -226,6 +237,16 @@ export default defineConfig({
               name: 'vendor-math',
               priority: 45,
               test: (id: string) => resolveVendorChunk(id) === 'vendor-math',
+            },
+            {
+              name: 'vendor-blocknote',
+              priority: 43,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-blocknote',
+            },
+            {
+              name: 'vendor-d3',
+              priority: 42,
+              test: (id: string) => resolveVendorChunk(id) === 'vendor-d3',
             },
             {
               name: 'vendor-mermaid',

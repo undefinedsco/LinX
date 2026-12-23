@@ -10,9 +10,12 @@ describe('resolveVendorChunk', () => {
     expect(resolveVendorChunk('\0commonjsHelpers.js')).toBe('runtime-helpers')
   })
 
-  it('still routes mermaid and d3 to the lazy vendor chunk', () => {
+  it('splits d3 out of vendor-mermaid and isolates blocknote/mantine into vendor-blocknote', () => {
     expect(resolveVendorChunk('/repo/node_modules/mermaid/dist/mermaid.js')).toBe('vendor-mermaid')
-    expect(resolveVendorChunk('/repo/node_modules/d3-scale/src/index.js')).toBe('vendor-mermaid')
+    expect(resolveVendorChunk('/repo/node_modules/d3/dist/d3.js')).toBe('vendor-d3')
+    expect(resolveVendorChunk('/repo/node_modules/d3-scale/src/index.js')).toBe('vendor-d3')
+    expect(resolveVendorChunk('/repo/node_modules/@blocknote/core/dist/index.js')).toBe('vendor-blocknote')
+    expect(resolveVendorChunk('/repo/node_modules/@mantine/core/esm/index.mjs')).toBe('vendor-blocknote')
   })
 
   it('splits heavy math rendering (katex) out of core markdown so chat and entry stay lean', () => {
