@@ -45,7 +45,7 @@ interface TaskDetailState {
 }
 
 const RUNNER_LABELS: Record<string, string> = {
-  'acp:agy': 'AGY (SuperAgent)',
+  'acp:agy': 'AGY',
   'acp:claude': 'Claude Code',
   'acp:codex': 'Codex',
   'pi:pi': 'Pi 内置执行器',
@@ -504,11 +504,11 @@ export function TasksWorkspacePage() {
           </section>
 
           {/* Quick Bootstrap Task Dispatch */}
-          <section aria-label="派发自举任务" className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+          <section aria-label="派发后台任务" className="rounded-2xl border border-border bg-card p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
-                <h2 className="text-sm font-semibold">派发 SuperAgent / 自举任务</h2>
+                <h2 className="text-sm font-semibold">派发后台任务</h2>
               </div>
               <Button
                 type="button"
@@ -578,8 +578,8 @@ export function TasksWorkspacePage() {
                     onChange={(e) => setSelectedRole(e.target.value === 'worker' ? 'worker' : 'superagent')}
                     className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
                   >
-                    <option value="superagent">主脑统筹 (SuperAgent)</option>
-                    <option value="worker">专项执行 (Worker)</option>
+                    <option value="superagent">统筹拆解</option>
+                    <option value="worker">直接执行</option>
                   </select>
                 </div>
               </div>
