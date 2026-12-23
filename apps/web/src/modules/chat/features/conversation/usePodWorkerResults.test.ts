@@ -53,6 +53,17 @@ describe('describeWorkerOutcome', () => {
     expect(describeWorkerOutcome(task({ status: 'blocked', notes: 'Directory is not approved' }))?.id).toBe('task-1-blocked')
   })
 
+  it.each([
+    ['acp:codex cannot start on this device', '设备上的 codex 现在启动不了'],
+    ['acp:claude in https://alice.example/workspaces/a/ is not approved on this device', '没有批准 claude 使用这个目录：https://alice.example/workspaces/a/'],
+    ['https://alice.example/workspaces/a/ is not approved on this device', '没有批准使用这个目录'],
+    ['Model opus is not approved on this device; it runs sonnet', '没有批准使用模型 opus，批准的是 sonnet。'],
+    ['Model opus is not approved on this device', '没有批准使用模型 opus。'],
+    ['A reason from a newer device', 'A reason from a newer device'],
+  ])('explains why a device holds a task back: %s', (notes, expected) => {
+    expect(describeWorkerOutcome(task({ status: 'blocked', notes }))?.text).toContain(expected)
+  })
+
   it('says nothing about running, cancelled, old or undated tasks', () => {
     expect(describeWorkerOutcome(task({ status: 'active' }))).toBeNull()
     expect(describeWorkerOutcome(task({ status: 'cancelled' }))).toBeNull()

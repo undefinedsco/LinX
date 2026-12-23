@@ -19,6 +19,18 @@ const REMEMBERED = 200
 /** The device's own code for a turn that ended because nobody finished the sign-in in time. */
 const SIGN_IN_REQUIRED = 'Reason: sign-in-required'
 
+/** The device writes its reasons in English; one it learns later is shown as written. */
+function describeBlockedReason(reason: string): string {
+  if (reason === 'This task names no workspace') return '任务没有指定工作区。'
+  const [, model, approved] = /^Model (\S+) is not approved on this device(?:; it runs (\S+))?$/u.exec(reason) ?? []
+  if (model) return `设备没有批准使用模型 ${model}${approved ? `，批准的是 ${approved}` : ''}。`
+  const [, unavailable] = /^acp:(\S+) cannot start on this device$/u.exec(reason) ?? []
+  if (unavailable) return `设备上的 ${unavailable} 现在启动不了，可能是没有安装好，或者网络代理没有开。`
+  const [, runner, workspace] = /^(?:acp:(\S+) in )?(\S+) is not approved on this device$/u.exec(reason) ?? []
+  if (workspace) return `设备没有批准${runner ? ` ${runner} ` : ''}使用这个目录：${workspace}`
+  return reason
+}
+
 /** What to say about a Task now; null while there is nothing to report. */
 export function describeWorkerOutcome(task: PodWorkerTask, now = Date.now()): ConversationNote | null {
   const at = Date.parse(task.updatedAt ?? '')
@@ -32,7 +44,7 @@ export function describeWorkerOutcome(task: PodWorkerTask, now = Date.now()): Co
   if (task.status === 'failed') {
     return note(`「${task.title}」没有完成。\n\n${detail || '设备没有留下原因。'}\n\n想再试一次，直接回复“重试”。`)
   }
-  if (task.status === 'blocked') return note(`「${task.title}」暂时没能开始，条件满足后设备会自动继续。\n\n原因：${detail}`)
+  if (task.status === 'blocked') return note(`「${task.title}」暂时没能开始，条件满足后设备会自动继续。\n\n原因：${describeBlockedReason(detail)}`)
   return null
 }
 
