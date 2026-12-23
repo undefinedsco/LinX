@@ -15,10 +15,18 @@ vi.mock('@/modules/inbox/collections', () => ({
   useResolveInboxApproval: () => ({ mutateAsync: (input: unknown) => inbox.resolveApproval(input) }),
   useResolveInboxInputRequest: () => ({ mutateAsync: (input: unknown) => inbox.resolveInput(input) }),
 }))
-vi.mock('@/providers/solid-database-provider', () => ({ useSolidDatabase: () => ({ db: null }) }))
-vi.mock('@/providers/solid-session-context', () => ({ useSession: () => ({ session: { info: { webId: 'https://alice.example/profile/card#me' } } }) }))
+const db = { value: null as object | null }
+const sources = vi.fn(async () => new Map<string, string>())
+vi.mock('@/lib/data/current-pod-base', () => ({ resolveCurrentPodBaseUrl: () => 'https://alice.example/' }))
+vi.mock('@/modules/tasks/pod-worker-tasks', () => ({ PodWorkerTasksClient: class { listExecutionSources = () => sources() } }))
+vi.mock('@/providers/solid-database-provider', () => ({ useSolidDatabase: () => ({ db: db.value }) }))
+vi.mock('@/providers/solid-session-context', () => ({ useSession: () => ({ session }) }))
+
+const session = { info: { webId: 'https://alice.example/profile/card#me' }, fetch: vi.fn() }
 
 beforeEach(() => {
+  db.value = null
+  sources.mockReset()
   resetInbox()
   append.mockReset()
   thread.messages = []
@@ -34,6 +42,22 @@ describe('requests no message shows', () => {
     expect(screen.queryByText('别的聊天')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '批准这一次' }))
     await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows what a device asks in the chat that gave it the task, and nowhere else', async () => {
+    db.value = {}
+    sources.mockResolvedValue(new Map([['task_offer_1', 'https://alice.example/.data/chat/c1/index.ttl#t1']]))
+    const raised = approvalItem('pending', {
+      chatId: null,
+      thread: 'https://alice.example/.data/task/task_offer_1/index.ttl#thread_offer_1',
+    })
+    resetInbox([raised])
+    const view = render(<TailDecisions chatId="c1" threadId="t1" />)
+    expect(await screen.findByText('发送周报给王芳？')).toBeTruthy()
+    view.unmount()
+    const other = render(<TailDecisions chatId="c2" threadId="t1" />)
+    await waitFor(() => expect(sources).toHaveBeenCalledTimes(2))
+    expect(other.container.firstChild).toBeNull()
   })
 
   it('skips a request that a message card already shows', () => {

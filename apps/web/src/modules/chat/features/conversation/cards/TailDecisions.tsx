@@ -5,12 +5,15 @@ import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { decisionKind } from '@/modules/inbox/domain/decision-card'
 import { isActionableInboxItem } from '@/modules/inbox/utils'
 import { resourceMatches } from './card-model'
+import { useWorkerTaskChats, workerTaskKey } from './useWorkerTaskChats'
 import { ApprovalBody, InputBody, LoginBody } from './DecisionCards'
 
 // The chat is one timeline over its internal threads, so a request raised in
 // any of them (a scheduled run, a successor thread) is waiting in this chat.
-function sameTopic(item: InboxItem, chatId: string): boolean {
-  return item.chatId === chatId && decisionKind(item) !== null
+// A device raises its requests in the thread of its own task; the task knows the chat that asked.
+function sameTopic(item: InboxItem, chatId: string, taskChats: ReadonlyMap<string, string>): boolean {
+  const key = workerTaskKey(item)
+  return (key ? taskChats.get(key) : item.chatId) === chatId && decisionKind(item) !== null
 }
 
 function shownInMessages(item: InboxItem, shownUris: readonly string[]): boolean {
@@ -29,6 +32,7 @@ const NO_ITEMS: never[] = []
 
 export function TailDecisions({ chatId }: { chatId: string; threadId?: string }) {
   const { data: items = NO_ITEMS } = useInboxItems('all')
+  const taskChats = useWorkerTaskChats(items)
   const aui = useAui()
   // Select a string, not a fresh array: a new array every snapshot makes the
   // store look changed on each render and loops forever.
@@ -40,8 +44,8 @@ export function TailDecisions({ chatId }: { chatId: string; threadId?: string })
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set())
 
   const topicItems = useMemo(
-    () => items.filter((item) => sameTopic(item, chatId)),
-    [chatId, items],
+    () => items.filter((item) => sameTopic(item, chatId, taskChats)),
+    [chatId, items, taskChats],
   )
   useEffect(() => {
     const pending = topicItems.filter(isActionableInboxItem).map((item) => item.id)

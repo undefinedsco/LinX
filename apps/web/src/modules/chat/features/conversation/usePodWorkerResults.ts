@@ -1,0 +1,107 @@
+/**
+ * Brings the outcome of Tasks this chat gave to a device back into the chat.
+ *
+ * The device only writes on the Task. Whichever client has the chat open turns
+ * that into one assistant message, so the outcome is waiting even when no
+ * client was open when the Task ended.
+ */
+import { useEffect, useRef } from 'react'
+import { extractChatThreadRef } from '@undefineds.co/models'
+import { PodWorkerTasksClient, type PodWorkerTask } from '@/modules/tasks/pod-worker-tasks'
+import type { ConversationNote, LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
+import type { LinxConversationAgent } from './ag-ui/agent'
+
+const POLL_MS = 15_000
+/** Older outcomes were read long ago; a message someone deleted must not come back either. */
+const DELIVER_WITHIN_MS = 7 * 24 * 60 * 60_000
+const REMEMBERED = 200
+
+/** What to say about a Task now; null while there is nothing to report. */
+export function describeWorkerOutcome(task: PodWorkerTask, now = Date.now()): ConversationNote | null {
+  const at = Date.parse(task.updatedAt ?? '')
+  if (!task.notes || !(now - at < DELIVER_WITHIN_MS)) return null
+  const note = (text: string) => ({ id: `${task.id}-${task.status}`, text, createdAt: Math.floor(at / 1000) })
+  // The first line only repeats the device, the status and an internal id.
+  const detail = task.notes.replace(/^Finished on [^\n]*(?:\n+|$)/u, '').replace(/^Reason: /u, '原因：').trim()
+  if (task.status === 'completed') return note(`「${task.title}」已完成。\n\n${detail || '设备没有留下说明。'}`)
+  if (task.status === 'failed') {
+    return note(`「${task.title}」没有完成。\n\n${detail || '设备没有留下原因。'}\n\n想再试一次，直接回复“重试”。`)
+  }
+  if (task.status === 'blocked') return note(`「${task.title}」暂时没能开始，条件满足后设备会自动继续。\n\n原因：${detail}`)
+  return null
+}
+
+function storageKey(webId: string | undefined): string {
+  return `linx:worker-results:v1:${webId ?? ''}`
+}
+
+function readDelivered(webId: string | undefined): string[] {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(storageKey(webId)) ?? '[]')
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function rememberDelivered(webId: string | undefined, ids: readonly string[]): void {
+  try {
+    const all = [...new Set([...readDelivered(webId), ...ids])]
+    window.localStorage.setItem(storageKey(webId), JSON.stringify(all.slice(-REMEMBERED)))
+  } catch {
+    // The chat itself still tells which messages exist.
+  }
+}
+
+export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId, ready, messageCount, refresh }: {
+  agent: Pick<LinxConversationAgent, 'whenIdle' | 'sendThreadId'>
+  /** A shared room is not ours to write to, and has no `addNotes`. */
+  runtime: { conversation: Pick<LocalConversationApi, 'addNotes'>; authFetch: typeof fetch }
+  podBaseUrl: string | null
+  chatId: string
+  webId: string | undefined
+  ready: boolean
+  /** A new message may have given a device something to do. */
+  messageCount: number
+  refresh: () => Promise<void>
+}) {
+  const { authFetch, conversation: { addNotes } } = runtime
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+
+  useEffect(() => {
+    if (!ready || !addNotes || !podBaseUrl) return
+    const client = new PodWorkerTasksClient({ podUrl: podBaseUrl, authFetch })
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const check = async (): Promise<boolean> => {
+      // A run may be about to dispatch, and its messages come before the outcome.
+      await agent.whenIdle()
+      if (cancelled) return false
+      const tasks = (await client.listTasks()).filter((task) => (
+        task.source && extractChatThreadRef(task.source).chatId === chatId
+      ))
+      const delivered = new Set(readDelivered(webId))
+      const notes = tasks.flatMap((task) => describeWorkerOutcome(task) ?? []).filter((note) => !delivered.has(note.id))
+      if (notes.length > 0) {
+        await agent.whenIdle()
+        if (cancelled) return false
+        await addNotes(chatId, agent.sendThreadId, notes)
+        // Not remembered yet, so the check that replaced this one still shows them.
+        if (cancelled) return false
+        await refreshRef.current()
+        rememberDelivered(webId, notes.map((note) => note.id))
+      }
+      return tasks.some((task) => task.status === 'active' || task.status === 'blocked')
+    }
+    const poll = async () => {
+      const open = document.hidden || await check().catch(() => true)
+      if (open && !cancelled) timer = setTimeout(() => { void poll() }, POLL_MS)
+    }
+    void poll()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [addNotes, agent, authFetch, chatId, messageCount, podBaseUrl, ready, webId])
+}

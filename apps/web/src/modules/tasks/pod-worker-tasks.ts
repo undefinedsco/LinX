@@ -44,6 +44,8 @@ export interface PodWorkerTask {
   deviceId: string
   runner?: string
   workspace?: string
+  /** The chat thread that asked for it. */
+  source?: string
   updatedAt?: string
 }
 
@@ -65,6 +67,8 @@ export interface PodWorkerDispatchInput {
   workspace: string
   runner?: string
   model?: string
+  /** The chat thread that asks, so approvals and the result can go back there. */
+  source?: string
 }
 
 export function describePodWorkerStatus(task: Pick<PodWorkerTask, 'status' | 'notes'>): string {
@@ -86,14 +90,14 @@ function literal(value: string): string {
   return JSON.stringify(value)
 }
 
-function iri(value: string): string {
+function iri(value: string, label = '工作区'): string {
   let parsed: URL
   try {
     parsed = new URL(value)
   } catch {
-    throw new Error(`工作区必须是完整的 URI：${value}`)
+    throw new Error(`${label}必须是完整的 URI：${value}`)
   }
-  if (/[\s<>"{}|\\^`]/u.test(value)) throw new Error(`工作区 URI 含有非法字符：${value}`)
+  if (/[\s<>"{}|\\^`]/u.test(value)) throw new Error(`${label} URI 含有非法字符：${value}`)
   return `<${parsed.href}>`
 }
 
@@ -108,11 +112,12 @@ export class PodWorkerTasksClient {
 
   public async listTasks(): Promise<PodWorkerTask[]> {
     const query = `${PREFIXES}
-SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
+SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?source ?modified WHERE {
   ?task a udfs:Task ; udfs:status ?status ; udfs:metadata ?meta .
   ?meta udfs:executionDeviceId ?device .
   OPTIONAL { ?meta udfs:runner ?runner . }
   OPTIONAL { ?task udfs:workspace ?workspace . }
+  OPTIONAL { ?task dcterms:source ?source . }
   OPTIONAL { ?task dcterms:title ?title . }
   OPTIONAL { ?task dcterms:description ?notes . }
   OPTIONAL { ?task dcterms:modified ?modified . }
@@ -133,10 +138,32 @@ SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
         ...(row.notes?.value ? { notes: row.notes.value } : {}),
         ...(row.runner?.value ? { runner: row.runner.value } : {}),
         ...(row.workspace?.value ? { workspace: row.workspace.value } : {}),
+        ...(row.source?.value ? { source: row.source.value } : {}),
         ...(row.modified?.value ? { updatedAt: row.modified.value } : {}),
       })
     }
     return [...tasks.values()]
+  }
+
+  /**
+   * The chat threads behind running Tasks, keyed by execution Task. A worker runs an offered Task as
+   * an execution Task of its own and raises approvals and sign-ins in that one's thread.
+   */
+  public async listExecutionSources(): Promise<Map<string, string>> {
+    const query = `${PREFIXES}
+SELECT ?execution ?parent WHERE {
+  ?execution udfs:metadata ?meta .
+  ?meta udfs:parentTaskId ?parent .
+  OPTIONAL { ?execution dcterms:modified ?modified . }
+} ORDER BY DESC(?modified) LIMIT ${TASK_LIST_LIMIT}`
+    const [rows, tasks] = await Promise.all([this.select(TASK_CONTAINER, query, '读取 Pod 任务失败'), this.listTasks()])
+    const sourceOf = new Map(tasks.flatMap((task) => (task.source ? [[task.id, task.source] as const] : [])))
+    return new Map(rows.flatMap((row) => {
+      // The worker names the parent relative to the Pod, so only the fragments are comparable.
+      const source = sourceOf.get(row.parent?.value.split('#').pop() ?? '')
+      const execution = row.execution?.value.split('#').pop()
+      return source && execution ? [[execution, source] as const] : []
+    }))
   }
 
   /** Where a Task can go now, most recently seen first. */
@@ -215,7 +242,7 @@ INSERT DATA {
     dcterms:modified ${now} ;
     dcterms:title ${literal(title)} ;
     udfs:workspace ${iri(input.workspace)} ;
-    udfs:metadata ${meta} .
+    ${input.source ? `dcterms:source ${iri(input.source, '来源对话')} ;\n    ` : ''}udfs:metadata ${meta} .
   ${meta} udfs:agentId "worker" ;
     ${input.runner ? `udfs:runner ${literal(input.runner)} ;\n    ` : ''}${input.model ? `udfs:model ${literal(input.model)} ;\n    ` : ''}udfs:executionDeviceId ${literal(input.deviceId)} ;
     udfs:notifyOnFinish true .

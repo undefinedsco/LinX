@@ -49,7 +49,7 @@ export function createTurnDispatcher() {
 export function createPodWorkerTurnDispatcher() {
   const requests = new Map<string, Promise<{ id: string }>>()
   return (client: PodWorkerTasksClient, task: PodWorkerDispatchInput) => {
-    const key = JSON.stringify([client.podUrl, task.instruction, task.deviceId, task.runner, task.workspace, task.model])
+    const key = JSON.stringify([client.podUrl, task.instruction, task.deviceId, task.runner, task.workspace, task.model, task.source])
     const existing = requests.get(key)
     if (existing) return existing
     const request = client.dispatch(task).catch((error: unknown) => {
@@ -65,6 +65,8 @@ export interface TaskManagementToolContext {
   dispatchToPodWorker?: ReturnType<typeof createPodWorkerTurnDispatcher>
   dispatch?: ReturnType<typeof createTurnDispatcher>
   webId: string
+  /** The chat thread the person is talking in. */
+  threadUri?: string
   podRootUri?: string | null
   authFetch?: typeof fetch
   apiOrigin?: string | null
@@ -399,6 +401,7 @@ export async function executeTaskManagementTool(
           workspace: target.workspace,
           runner: target.runner,
           model: str(args.model),
+          source: ctx.threadUri,
         })
         return [
           '任务已写入 Pod，等待设备接收（设备在线时通常十几秒内开始）：',
@@ -406,7 +409,10 @@ export async function executeTaskManagementTool(
           `- 设备: ${target.deviceId}${isPodWorkerRunning(target) === false ? '（可能离线，任务会等它上线）' : ''}`,
           `- 执行器: ${target.runner ?? '由设备决定'}`,
           `- 工作区: ${target.workspace}`,
-          '尚未确认设备已开始，请用 get_task_result 查询。执行中需要用户确认的操作会出现在收件箱。',
+          '尚未确认设备已开始，请用 get_task_result 查询。',
+          ctx.threadUri
+            ? '执行中需要用户确认或登录时，卡片会出现在这个对话里；任务结束后结果会自动发回这个对话，不需要反复查询。'
+            : '执行中需要用户确认的操作会出现在收件箱。',
         ].join('\n')
       }
       const role = str(args.role) === 'worker' ? 'worker' : 'superagent'

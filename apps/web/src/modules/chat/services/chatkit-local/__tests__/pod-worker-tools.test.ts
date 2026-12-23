@@ -7,7 +7,7 @@ const INDEX = `${POD}.data/task/index.ttl`
 const LINX = `${POD}workspaces/linx-12345678/`
 const XPOD = `${POD}workspaces/xpod-87654321/`
 
-type Row = Partial<Record<'task' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'modified', string>>
+type Row = Partial<Record<'task' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'source' | 'modified', string>>
 
 type AnnouncedRow = Partial<Record<'device' | 'workspace' | 'runner' | 'model' | 'modified', string>>
 
@@ -25,7 +25,7 @@ const finished: Row = {
   modified: '2026-12-22T10:00:00.000Z',
 }
 
-function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: number; patchStatus?: number; podStatus?: number; statusOnWrite?: string; announced?: AnnouncedRow[] | number } = {}) {
+function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: number; patchStatus?: number; podStatus?: number; statusOnWrite?: string; threadUri?: string; announced?: AnnouncedRow[] | number } = {}) {
   const patches: Array<{ url: string; body: string }> = []
   const puts: string[] = []
   let version = 1
@@ -88,6 +88,7 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: 
     podRootUri: POD,
     authFetch: authFetch as unknown as typeof fetch,
     dispatchToPodWorker: createPodWorkerTurnDispatcher(),
+    threadUri: options.threadUri,
   }
   return {
     patches,
@@ -128,6 +129,16 @@ describe('Task management tools with Pod workers', () => {
     expect(await run('list_devices')).toContain('可能离线，最近在线 2026-12-22T10:00:00.000Z')
     expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('可能离线，任务会等它上线')
     expect(patches).toHaveLength(1)
+  })
+
+  it('records the chat that asked, and says the result comes back there', async () => {
+    const threadUri = `${POD}.data/chat/linx/index.ttl#thread-1`
+    const { run, patches } = setup([finished], { threadUri })
+    expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('结果会自动发回这个对话')
+    expect(patches[0].body).toContain(`dcterms:source <${threadUri}> ;`)
+    const without = setup([finished])
+    expect(await without.run('dispatch_task', { instruction: '修复登录' })).toContain('会出现在收件箱')
+    expect(without.patches[0].body).not.toContain('dcterms:source')
   })
 
   it('names the approved model instead of sending a task the worker would block', async () => {
