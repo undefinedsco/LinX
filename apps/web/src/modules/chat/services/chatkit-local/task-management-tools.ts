@@ -473,14 +473,18 @@ export async function executeTaskManagementTool(
       if (!taskId) return '缺少 task_id。'
       const explicitOrigin = str(args.origin)
       const workerTask = explicitOrigin ? undefined : await podWorkers?.findTask(taskId)
-      if (workerTask) {
+      if (podWorkers && workerTask) {
+        // Earlier tool calls are not part of the chat history, so a retry reads the instruction here.
+        const instruction = await podWorkers.readInstruction(workerTask).catch(() => undefined)
         return [
           `任务 ${workerTask.id}（${workerTask.title}）：`,
           `- 状态: ${describePodWorkerStatus(workerTask)}`,
           `- 设备: ${workerTask.deviceId}`,
           ...(workerTask.runner ? [`- 执行器: ${workerTask.runner}`] : []),
+          ...(workerTask.workspace ? [`- 工作区: ${workerTask.workspace}`] : []),
           ...(workerTask.updatedAt ? [`- 最近更新: ${workerTask.updatedAt}`] : []),
           workerTask.notes ? `- 设备写回:\n${workerTask.notes}` : '- 设备还没有响应，可能不在线。',
+          instruction ? `- 原指令:\n${instruction}` : '- 没有读到原指令，重试前请先向用户确认任务内容。',
         ].join('\n')
       }
       const candidateOrigins: string[] = []

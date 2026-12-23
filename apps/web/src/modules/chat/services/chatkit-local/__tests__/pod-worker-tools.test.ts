@@ -7,7 +7,7 @@ const INDEX = `${POD}.data/task/index.ttl`
 const LINX = `${POD}workspaces/linx-12345678/`
 const XPOD = `${POD}workspaces/xpod-87654321/`
 
-type Row = Partial<Record<'task' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'source' | 'modified', string>>
+type Row = Partial<Record<'task' | 'instruction' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'source' | 'modified', string>>
 
 type AnnouncedRow = Partial<Record<'device' | 'workspace' | 'runner' | 'model' | 'modified', string>>
 
@@ -33,6 +33,10 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: 
     const url = String(input)
     if (url === `${POD}.data/task/-/sparql`) {
       if (options.podStatus) return new Response('', { status: options.podStatus })
+      if (String(init?.body).includes('SELECT ?instruction')) {
+        const wanted = rows.find((row) => String(init?.body).includes(`<${row.task}>`))?.instruction
+        return Response.json({ results: { bindings: wanted ? [{ instruction: { type: 'literal', value: wanted } }] : [] } })
+      }
       return Response.json({
         results: {
           bindings: rows.map((row) =>
@@ -236,6 +240,17 @@ describe('Task management tools with Pod workers', () => {
     const { run } = setup([finished])
     expect(await run('list_tasks')).toContain('[已完成] 第一次试跑 (task_id=task-aaa')
     expect(await run('get_task_result', { task_id: 'task-aaa' })).toContain('改好了')
+  })
+
+  it('returns the full instruction and its place, which a retry needs', async () => {
+    const output = await setup([{ ...finished, status: 'failed', instruction: '修复登录页，\n并补上测试' }])
+      .run('get_task_result', { task_id: 'task-aaa' })
+    expect(output).toContain('原指令:\n修复登录页，\n并补上测试')
+    expect(output).toContain(`工作区: ${LINX}`)
+  })
+
+  it('asks before a retry whose instruction cannot be read', async () => {
+    expect(await setup([finished]).run('get_task_result', { task_id: 'task-aaa' })).toContain('重试前请先向用户确认')
   })
 
   it('says when no device has answered yet', async () => {

@@ -224,6 +224,14 @@ SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
     return (await this.listTasks()).find((task) => task.id === wanted || task.uri === wanted)
   }
 
+  /** What the Task asked for. Read on its own, because instructions are long and lists are polled. */
+  public async readInstruction(task: Pick<PodWorkerTask, 'uri'>): Promise<string | undefined> {
+    const query = `${PREFIXES}
+SELECT ?instruction WHERE { ${iri(task.uri, '任务')} udfs:instruction ?instruction . } LIMIT 1`
+    const [row] = await this.select(TASK_CONTAINER, query, '读取任务指令失败')
+    return row?.instruction?.value
+  }
+
   public async dispatch(input: PodWorkerDispatchInput): Promise<{ id: string }> {
     const id = `task-${crypto.randomUUID().replace(/-/gu, '').slice(0, 12)}`
     const document = `${this.podUrl}${TASK_CONTAINER}index.ttl`
