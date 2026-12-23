@@ -30,8 +30,8 @@ function Row({ label, onClick, tone }: { label: string; onClick: () => void; ton
       type="button"
       onClick={onClick}
       className={tone === 'center'
-        ? 'flex min-h-12 w-full items-center justify-center px-3.5 text-[15px] hover:bg-layout-list-hover'
-        : 'flex min-h-12 w-full items-center gap-3 px-3.5 text-left text-[15px] hover:bg-layout-list-hover'}
+        ? 'flex min-h-12 w-full items-center justify-center px-3.5 text-[15px] outline-none hover:bg-layout-list-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0'
+        : 'flex min-h-12 w-full items-center gap-3 px-3.5 text-left text-[15px] outline-none hover:bg-layout-list-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0'}
     >
       <span className={tone === 'center' ? undefined : 'flex-1'}>{label}</span>
       {tone === 'center' ? null : <ChevronRight className="h-4 w-4 text-muted-foreground/70" aria-hidden="true" />}
@@ -80,7 +80,7 @@ export function MePage(_props: MicroAppPaneProps) {
       <button
         type="button"
         onClick={() => go('profile')}
-        className="flex items-center gap-3.5 bg-card px-5 py-5 text-left hover:bg-layout-list-hover"
+        className="flex items-center gap-3.5 bg-card px-5 py-5 text-left outline-none hover:bg-layout-list-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0"
       >
         <Avatar className="h-[52px] w-[52px] rounded-lg">
           {previewUrl && !failed ? <AvatarImage src={previewUrl} alt={name} className="object-cover" onError={markFailed} /> : null}

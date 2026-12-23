@@ -30,7 +30,7 @@ function RepeatEditor({ cron, onSave }: { cron?: string | null; onSave: (cron: s
   const [draft, setDraft] = useState<ScheduleRepeatDraft>(parseRepeatDraft(cron) ?? DEFAULT_DRAFT)
   const [saving, setSaving] = useState(false)
   const time = `${String(draft.hour).padStart(2, '0')}:${String(draft.minute).padStart(2, '0')}`
-  const fieldClass = 'h-8 w-full rounded-md border border-input bg-background px-2 text-sm'
+  const fieldClass = 'h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0'
   return (
     <div className="space-y-3">
       <label className="block space-y-1 text-xs text-muted-foreground">
@@ -105,7 +105,7 @@ export function ScheduleInfoGroup({ state }: { state: ThreadScheduleState }) {
       <InfoGroup title="计划">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <button type="button" className="flex w-full items-center justify-between gap-2 border-b border-border/50 px-3 py-2.5 text-left text-sm hover:bg-muted/40">
+            <button type="button" className="flex w-full items-center justify-between gap-2 border-b border-border/50 px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/40 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0">
               <span>重复</span>
               <span className="text-xs text-muted-foreground">{repeat?.label ?? '未设置'} ›</span>
             </button>

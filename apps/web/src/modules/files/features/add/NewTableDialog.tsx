@@ -35,7 +35,7 @@ export function NewTableDialog({ table, destinationLabel }: { table: NewTableDia
           <input
             aria-label="表格名字"
             autoFocus
-            className="h-8 rounded-md border border-border/50 bg-background px-2 text-sm outline-none focus:border-primary/50"
+            className="h-8 rounded-md border border-border/50 bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
             placeholder="比如：供应商"
             value={table.name}
             onChange={(event) => table.setName(event.target.value)}
@@ -50,14 +50,14 @@ export function NewTableDialog({ table, destinationLabel }: { table: NewTableDia
             <div key={index} className="flex items-center gap-2">
               <input
                 aria-label={`第 ${index + 1} 列的名字`}
-                className="h-8 min-w-0 flex-1 rounded-md border border-border/50 bg-background px-2 text-sm outline-none focus:border-primary/50"
+                className="h-8 min-w-0 flex-1 rounded-md border border-border/50 bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                 placeholder="列名，比如：电话"
                 value={column.label}
                 onChange={(event) => table.setColumn(index, { label: event.target.value })}
               />
               <select
                 aria-label={`第 ${index + 1} 列的类型`}
-                className="h-8 rounded-md border border-border/50 bg-background px-1 text-xs"
+                className="h-8 rounded-md border border-border/50 bg-background px-1 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                 value={column.type}
                 onChange={(event) => table.setColumn(index, { type: event.target.value })}
               >

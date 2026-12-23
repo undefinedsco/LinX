@@ -24,7 +24,7 @@ export function FavoriteGroups({ searchText, onSearchChange, group, counts, onGr
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder="搜索收藏"
             aria-label="搜索收藏"
-            className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs focus-visible:ring-1"
+            className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs focus-visible:ring-1 focus-visible:ring-offset-0"
           />
           {searchText ? (
             <button
@@ -50,7 +50,7 @@ export function FavoriteGroups({ searchText, onSearchChange, group, counts, onGr
               aria-label={`${entry.label} ${counts[entry.id] ?? 0}`}
               onClick={() => onGroupChange(entry.id)}
               className={cn(
-                'flex h-9 items-center justify-between rounded-md px-3 text-sm transition-colors',
+                'flex h-9 items-center justify-between rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
                 active ? 'bg-layout-list-selected font-medium text-foreground' : 'text-muted-foreground hover:bg-layout-list-hover',
               )}
             >

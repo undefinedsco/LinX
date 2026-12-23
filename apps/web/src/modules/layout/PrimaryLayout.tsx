@@ -491,7 +491,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
                   type="button"
                   aria-label={profileTriggerLabel}
                   title={spaceLabel}
-                  className="relative w-9 h-9 rounded-md cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all"
+                  className="relative w-9 h-9 rounded-md cursor-pointer outline-none hover:ring-2 hover:ring-primary/20 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 transition-all"
                 >
                   <SelfAvatar className="w-full h-full" />
                   {spaceAttention ? (

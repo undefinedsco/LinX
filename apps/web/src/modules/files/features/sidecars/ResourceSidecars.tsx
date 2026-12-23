@@ -297,7 +297,7 @@ export function AccessPolicyDialog({
                 <span className="text-[11px] text-muted-foreground">访问对象</span>
                 <select
                   aria-label="访问对象"
-                  className="h-8 rounded-md border border-border/50 bg-background px-2 text-xs"
+                  className="h-8 rounded-md border border-border/50 bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   value={accessDialog.audience}
                   onChange={(event) => accessDialog.setAudience(event.target.value)}
                 >
@@ -310,7 +310,7 @@ export function AccessPolicyDialog({
                 <span className="text-[11px] text-muted-foreground">权限级别</span>
                 <select
                   aria-label="权限级别"
-                  className="h-8 rounded-md border border-border/50 bg-background px-2 text-xs"
+                  className="h-8 rounded-md border border-border/50 bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   value={accessDialog.role}
                   onChange={(event) => accessDialog.setRole(event.target.value)}
                 >

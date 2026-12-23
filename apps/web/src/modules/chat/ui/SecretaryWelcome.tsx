@@ -73,7 +73,7 @@ export function SecretaryWelcome({
                 <button
                   key={action.id}
                   type="button"
-                  className="group flex flex-col items-start gap-3 rounded-xl border border-border/70 bg-card/80 px-4 py-3.5 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  className="group flex flex-col items-start gap-3 rounded-xl border border-border/70 bg-card/80 px-4 py-3.5 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   onClick={() => onStarterAction(action)}
                 >
                   <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary transition-colors group-hover:bg-primary/15">
@@ -92,14 +92,14 @@ export function SecretaryWelcome({
               if (canSubmit) onSubmit()
             }}
           >
-            <div className="relative rounded-2xl border border-border/70 bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20">
+            <div className="relative rounded-2xl border border-border/70 bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
               <textarea
                 aria-label="给 LinX 助手发消息"
                 value={composerValue}
                 onChange={(event) => onComposerValueChange(event.target.value)}
                 placeholder="告诉 LinX 助手你想做什么"
                 rows={3}
-                className="block min-h-24 w-full resize-none rounded-2xl bg-transparent px-4 pb-14 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-muted-foreground/80"
+                className="block min-h-24 w-full resize-none rounded-2xl bg-transparent px-4 pb-14 pt-4 text-[15px] leading-6 text-foreground outline-none focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-muted-foreground/80"
               />
               <Button
                 type="submit"
