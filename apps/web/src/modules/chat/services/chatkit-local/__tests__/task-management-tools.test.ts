@@ -1,16 +1,30 @@
 import { describe, expect, it, vi } from 'vitest'
-import { executeSuperAgentTool, isSuperAgentTool } from '../superagent-tools'
+import {
+  executeTaskManagementTool,
+  isTaskManagementTool,
+  TASK_MANAGEMENT_TOOLS,
+} from '../task-management-tools'
 
-describe('SuperAgent chat orchestration tools', () => {
+describe('Task management tools', () => {
   const WEB_ID = 'https://id.undefineds.cn/gcloud/profile/card#me'
   const POD = 'https://id.undefineds.cn/gcloud/'
   const API = 'https://api.undefineds.cn'
   const WORKSTATION = 'https://mac-mini.nodes.undefineds.cn'
 
-  it('recognizes all SuperAgent tools and executes device discovery, dispatch, inspection, approve, and stop', async () => {
-    expect(isSuperAgentTool('superagent_list_devices')).toBe(true)
-    expect(isSuperAgentTool('superagent_dispatch_task')).toBe(true)
-    expect(isSuperAgentTool('unknown_tool')).toBe(false)
+  it('exposes plain management tool names without superagent prefix and executes full workflow', async () => {
+    const toolNames = TASK_MANAGEMENT_TOOLS.map((t) => t.function.name)
+    expect(toolNames).toEqual([
+      'list_devices',
+      'dispatch_task',
+      'list_tasks',
+      'get_task_result',
+      'approve_run',
+      'stop_run',
+    ])
+    expect(isTaskManagementTool('list_devices')).toBe(true)
+    expect(isTaskManagementTool('dispatch_task')).toBe(true)
+    expect(isTaskManagementTool('superagent_list_devices')).toBe(false)
+    expect(isTaskManagementTool('unknown_tool')).toBe(false)
 
     const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -68,26 +82,28 @@ describe('SuperAgent chat orchestration tools', () => {
 
     const ctx = { webId: WEB_ID, podRootUri: POD, authFetch: authFetch as unknown as typeof fetch }
 
-    const devices = await executeSuperAgentTool('superagent_list_devices', {}, ctx)
+    const devices = await executeTaskManagementTool('list_devices', {}, ctx)
     expect(devices).toContain('Mac mini')
     expect(devices).toContain('acp:agy')
 
-    const dispatched = await executeSuperAgentTool('superagent_dispatch_task', { title: '自举任务', instruction: '加新功能' }, ctx)
+    const dispatched = await executeTaskManagementTool('dispatch_task', { title: '自举任务', instruction: '加新功能' }, ctx)
     expect(dispatched).toContain('task_id: t1')
     expect(dispatched).toContain('run_id: r1')
 
-    const listed = await executeSuperAgentTool('superagent_list_tasks', {}, ctx)
+    const listed = await executeTaskManagementTool('list_tasks', {}, ctx)
     expect(listed).toContain('自举任务')
     expect(listed).toContain('[等你拍板]')
 
-    const result = await executeSuperAgentTool('superagent_get_task_result', { task_id: 't1' }, ctx)
+    const result = await executeTaskManagementTool('get_task_result', { task_id: 't1' }, ctx)
     expect(result).toContain('waiting_input')
     expect(result).toContain('运行 vitest 全部通过')
+    expect(result).toContain('approve_run')
+    expect(result).not.toContain('superagent_approve_run')
 
-    const approved = await executeSuperAgentTool('superagent_approve_run', { run_id: 'r1', origin: WORKSTATION }, ctx)
+    const approved = await executeTaskManagementTool('approve_run', { run_id: 'r1', origin: WORKSTATION }, ctx)
     expect(approved).toContain('已批准并恢复运行')
 
-    const stopped = await executeSuperAgentTool('superagent_stop_run', { run_id: 'r1', origin: WORKSTATION }, ctx)
+    const stopped = await executeTaskManagementTool('stop_run', { run_id: 'r1', origin: WORKSTATION }, ctx)
     expect(stopped).toContain('已发送停止指令')
   })
 })
