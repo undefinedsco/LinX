@@ -67,6 +67,7 @@ describe('AuthCallback', () => {
     clearPendingPostLoginMicroAppId()
     window.localStorage.removeItem('solidClientAuthn:currentSession')
     window.localStorage.removeItem('solidClientAuthenticationUser:session-1')
+    window.localStorage.removeItem('solidClientAuthn:secure:solidClientAuthenticationUser:session-1')
     window.sessionStorage.clear()
     window.history.replaceState({}, '', '/auth/callback')
     delete window.xpodDesktop
@@ -129,6 +130,34 @@ describe('AuthCallback', () => {
     await waitFor(() => {
       expect(onSuccessMock).toHaveBeenCalledTimes(1)
     })
+    expect(window.localStorage.getItem('solidClientAuthn:currentSession')).toBe('session-1')
+  })
+
+  it('recognizes Inrupt secure session storage immediately without polling timeout', async () => {
+    vi.useFakeTimers()
+    sessionState.info.isLoggedIn = true
+    window.localStorage.setItem(
+      'solidClientAuthenticationUser:session-1',
+      JSON.stringify({
+        issuer: 'https://id.undefineds.co',
+        redirectUrl: 'https://linx.example/auth/callback',
+        clientId: 'dynamic-client',
+        keepAlive: 'true',
+      }),
+    )
+    window.localStorage.setItem(
+      'solidClientAuthn:secure:solidClientAuthenticationUser:session-1',
+      JSON.stringify({
+        isLoggedIn: 'true',
+        webId: 'https://id.undefineds.co/alice/profile/card#me',
+      }),
+    )
+
+    render(<SolidAuthCallback onSuccess={onSuccessMock} onError={onErrorMock} />)
+    await act(async () => {})
+
+    // Detected on the very first check without waiting for any poll or 1.5s/10s timeout
+    expect(onSuccessMock).toHaveBeenCalledTimes(1)
     expect(window.localStorage.getItem('solidClientAuthn:currentSession')).toBe('session-1')
   })
 
