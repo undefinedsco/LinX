@@ -128,4 +128,111 @@ describe('LinX file tools', () => {
     expect(escaped).toContain('超出')
     expect(authFetch).not.toHaveBeenCalledWith('https://evil.example/secret.txt', expect.anything())
   })
+
+  it('uses Xpod AFS /-/agent-directory/list, /search, HTTP Range reads, and conditional writes', async () => {
+    const seenHeaders: Record<string, Record<string, string>> = {}
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      seenHeaders[`${init?.method ?? 'GET'} ${url.pathname}`] = (init?.headers ?? {}) as Record<string, string>
+
+      if (url.pathname === '/-/agent-directory/list') {
+        expect(url.searchParams.get('root')).toBe(POD)
+        return new Response(JSON.stringify({
+          root: POD,
+          entries: [
+            { path: 'notes/', url: `${POD}notes/`, type: 'container' },
+            { path: 'notes/todo.md', url: `${POD}notes/todo.md`, type: 'file', size: 128, contentType: 'text/markdown', version: '"v1"' },
+            { path: 'notes/sub/deep.md', url: `${POD}notes/sub/deep.md`, type: 'file', size: 64, contentType: 'text/markdown', version: '"v2"' },
+          ],
+          truncated: false,
+          complete: true,
+          scanned: 3,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+
+      if (url.pathname === '/-/agent-directory/search') {
+        expect(url.searchParams.get('root')).toBe(POD)
+        expect(url.searchParams.get('q')).toBe('AFS')
+        expect(url.searchParams.get('mode')).toBe('literal')
+        return new Response(JSON.stringify({
+          root: POD,
+          query: 'AFS',
+          mode: 'literal',
+          ignoreCase: false,
+          matches: [
+            { path: 'notes/todo.md', url: `${POD}notes/todo.md`, line: 3, column: 5, text: '接入 AFS 远程磁盘' },
+          ],
+          truncated: false,
+          complete: true,
+          scannedFiles: 2,
+          skippedUnsupported: 0,
+          hasUnscannedScope: false,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+
+      if (url.pathname === '/notes/todo.md' && (init?.method ?? 'GET') === 'GET') {
+        const range = (init?.headers as Record<string, string>)?.Range
+        if (range === 'bytes=0-2047') {
+          return new Response('# 待办\n接入 AFS', {
+            status: 206,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Content-Range': 'bytes 0-18/40',
+              ETag: '"v1"',
+            },
+          })
+        }
+        return new Response('', {
+          status: 416,
+          headers: { 'Content-Range': 'bytes */40' },
+        })
+      }
+
+      if (url.pathname === '/notes/new.md' && init?.method === 'PUT') {
+        return new Response('', { status: 201, headers: { ETag: '"v-new"' } })
+      }
+
+      if (url.pathname === '/notes/conflict.md' && init?.method === 'PUT') {
+        return new Response('', { status: 412 })
+      }
+
+      return new Response('', { status: 404 })
+    })
+
+    const { ctx } = context({ authFetch: authFetch as unknown as typeof fetch })
+
+    // Direct listing filters out deeper descendants unless recursive: true
+    const direct = await executePodFileTool('pod_list_files', { path: 'notes' }, ctx)
+    expect(direct).toContain('AFS')
+    expect(direct).toContain('/notes/todo.md (128 B, text/markdown)')
+    expect(direct).not.toContain('deep.md')
+
+    const recursive = await executePodFileTool('pod_list_files', { path: 'notes', recursive: true }, ctx)
+    expect(recursive).toContain('/notes/sub/deep.md (64 B, text/markdown)')
+
+    // Server-side literal search
+    const searched = await executePodFileTool('pod_search_files', { query: 'AFS', path: 'notes' }, ctx)
+    expect(searched).toContain('/notes/todo.md:3:5 | 接入 AFS 远程磁盘')
+
+    // HTTP Range read returns ETag & next offset prompt
+    const slice = await executePodFileTool('pod_read_file', { path: 'notes/todo.md', max_chars: 200 }, ctx)
+    expect(seenHeaders['GET /notes/todo.md']?.Range).toBe('bytes=0-2047')
+    expect(slice).toContain('ETag "v1"')
+    expect(slice).toContain('offset=19')
+
+    // 416 at/past EOF returns clean empty slice instead of error
+    const eof = await executePodFileTool('pod_read_file', { path: 'notes/todo.md', offset: 40, max_chars: 200 }, ctx)
+    expect(eof).toContain('offset=40')
+    expect(eof).not.toContain('失败')
+
+    // Conditional create & 412 conflict check on PodAfsClient
+    const { PodAfsClient, PodAfsConflictError } = await import('../pod-afs-client')
+    const afs = new PodAfsClient(POD, authFetch as unknown as typeof fetch)
+    const created = await afs.createConditional('notes/new.md', 'hello', 'text/markdown')
+    expect(created.version).toBe('"v-new"')
+    expect(seenHeaders['PUT /notes/new.md']?.['If-None-Match']).toBe('*')
+    await expect(afs.writeConditional('notes/conflict.md', 'next', '"stale"', 'text/markdown'))
+      .rejects.toBeInstanceOf(PodAfsConflictError)
+    expect(seenHeaders['PUT /notes/conflict.md']?.['If-Match']).toBe('"stale"')
+  })
 })
