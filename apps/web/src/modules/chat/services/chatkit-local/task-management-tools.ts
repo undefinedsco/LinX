@@ -11,6 +11,13 @@ import {
   type DiscoveredExecutionNode,
   type XpodTaskSummary,
 } from '@/modules/tasks/xpod-tasks-client'
+import {
+  describePodWorkerStatus,
+  knownPodWorkerTargets,
+  PodWorkerTasksClient,
+  type PodWorkerTarget,
+  type PodWorkerTask,
+} from '@/modules/tasks/pod-worker-tasks'
 
 export interface TaskManagementToolContext {
   webId: string
@@ -154,7 +161,7 @@ export const TASK_MANAGEMENT_TOOLS = [
         properties: {
           run_id: {
             type: 'string',
-            description: '要停止的 Run ID。',
+            description: '要停止的 Run ID；通过 Pod 派给设备的任务填 task_id。',
           },
           origin: {
             type: 'string',
@@ -203,6 +210,42 @@ function formatTaskLine(task: XpodTaskSummary): string {
   return `- [${task.status}${waitingMark}] ${task.title || task.instruction.slice(0, 48)} (task_id=${task.id}${runnerInfo}${deviceInfo}${originInfo})`
 }
 
+function formatPodWorkerTarget(target: PodWorkerTarget): string {
+  const answered = target.lastAnsweredAt ? ` · 最近响应 ${target.lastAnsweredAt}` : ''
+  return `- [deviceId=${target.deviceId}] · 执行器: ${target.runner ?? '未指定'} · workspace=${target.workspace}${answered}`
+}
+
+function formatPodWorkerTask(task: PodWorkerTask): string {
+  const runnerInfo = task.runner ? ` · ${task.runner}` : ''
+  return `- [${describePodWorkerStatus(task)}] ${task.title} (task_id=${task.id}${runnerInfo} · 设备 ${task.deviceId})`
+}
+
+/** Where a new task goes when a Pod worker should take it; null leaves it to the paired devices. */
+async function choosePodWorkerTarget(
+  args: Record<string, unknown>,
+  client: XpodTasksClient,
+  podWorkers: PodWorkerTasksClient,
+): Promise<PodWorkerTarget | null> {
+  if (str(args.origin)) return null
+  const known = knownPodWorkerTargets(await podWorkers.listTasks())
+  const deviceId = str(args.device_id) ?? str(args.deviceId)
+  const onDevice = deviceId ? known.filter((target) => target.deviceId === deviceId) : known
+  if (onDevice.length === 0) return null
+  if (!deviceId) {
+    const { nodes } = await client.discoverExecutionNodes()
+    if (nodes.some((node) => node.online && !node.isCloud && node.runners.length > 0)) return null
+  }
+  const runner = str(args.runner)
+  const workspace = str(args.workspace)
+  const matching = onDevice.filter((target) =>
+    (!runner || target.runner === runner) && (!workspace || target.workspace === workspace))
+  if (matching.length === 1) return matching[0]
+  throw new Error([
+    matching.length === 0 ? '没有符合条件的目录和执行器，已知可用的有：' : '有多个可用的目录或执行器，请指明 device_id、workspace 和 runner：',
+    ...onDevice.map(formatPodWorkerTarget),
+  ].join('\n'))
+}
+
 function buildClient(ctx: TaskManagementToolContext): XpodTasksClient | null {
   if (!ctx.authFetch) return null
   const apiOrigin = ctx.apiOrigin?.trim() || resolveXpodApiOrigin(ctx.podRootUri, ctx.webId)
@@ -224,10 +267,18 @@ export async function executeTaskManagementTool(
     return '无法访问后台任务服务：缺少已认证的 Solid 会话或服务端地址。'
   }
 
+  const podWorkers = ctx.podRootUri && ctx.authFetch
+    ? new PodWorkerTasksClient({ podUrl: ctx.podRootUri, authFetch: ctx.authFetch })
+    : null
+
   try {
     if (name === 'list_devices') {
-      const { nodes, candidates } = await client.discoverExecutionNodes()
-      if (nodes.length === 0 && candidates.length === 0) {
+      const [{ nodes, candidates }, workerTasks] = await Promise.all([
+        client.discoverExecutionNodes(),
+        podWorkers?.listTasks() ?? [],
+      ])
+      const workers = knownPodWorkerTargets(workerTasks)
+      if (nodes.length === 0 && candidates.length === 0 && workers.length === 0) {
         return '当前还没有已配对的执行设备。请在 Mac mini 或开发机终端运行 `xpod login --device`，然后用手机打开 /device 扫码批准接入，再启动工作站 Xpod 服务。'
       }
       const lines: string[] = []
@@ -239,12 +290,35 @@ export async function executeTaskManagementTool(
         lines.push(`待授权绑定的候选设备（可在「设备与后台任务」一键绑定）：`)
         lines.push(...candidates.map((c) => `- ${c.label || c.deviceId} [deviceId=${c.deviceId}]`))
       }
+      if (workers.length > 0) {
+        lines.push('通过 Pod 接任务的设备（xpod worker，无法探测是否在线，只有最近响应时间；可直接用 dispatch_task 派活）：')
+        lines.push(...workers.map(formatPodWorkerTarget))
+      }
       return lines.join('\n')
     }
 
     if (name === 'dispatch_task') {
       const instruction = str(args.instruction) ?? str(args.prompt)
       if (!instruction) return '缺少任务执行指令 instruction。'
+      const target = podWorkers ? await choosePodWorkerTarget(args, client, podWorkers) : null
+      if (podWorkers && target) {
+        const { id } = await podWorkers.dispatch({
+          instruction,
+          title: str(args.title),
+          deviceId: target.deviceId,
+          workspace: target.workspace,
+          runner: target.runner,
+          model: str(args.model),
+        })
+        return [
+          '任务已写入 Pod，等待设备接收（设备在线时通常十几秒内开始）：',
+          `- task_id: ${id}`,
+          `- 设备: ${target.deviceId}`,
+          `- 执行器: ${target.runner ?? '由设备决定'}`,
+          `- 工作区: ${target.workspace}`,
+          '尚未确认设备已开始，请用 get_task_result 查询。执行中需要用户确认的操作会出现在收件箱。',
+        ].join('\n')
+      }
       const role = str(args.role) === 'worker' ? 'worker' : 'superagent'
       const result = await client.dispatchBootstrapTask({
         instruction,
@@ -271,7 +345,12 @@ export async function executeTaskManagementTool(
 
     if (name === 'list_tasks') {
       const targetDevice = str(args.device_id) ?? str(args.deviceId)
-      const { nodes } = await client.discoverExecutionNodes()
+      const [{ nodes }, listedWorkerTasks] = await Promise.all([
+        client.discoverExecutionNodes(),
+        podWorkers?.listTasks() ?? [],
+      ])
+      const workerTasks = listedWorkerTasks.filter((task) => !targetDevice || task.deviceId === targetDevice)
+      const workerTaskIds = new Set(workerTasks.map((task) => task.id))
       const origins = new Set<string>([client.apiOrigin])
       for (const node of nodes) {
         if (node.online && node.origin) {
@@ -286,6 +365,8 @@ export async function executeTaskManagementTool(
           const listed = await client.listTasks(origin)
           for (const task of listed.tasks) {
             if (targetDevice && task.deviceId && task.deviceId !== targetDevice) continue
+            // The cloud lists the same Pod Task without what the worker wrote on it.
+            if (workerTaskIds.has(task.id.slice(task.id.indexOf('#') + 1))) continue
             allTasks.set(task.id, task)
           }
         } catch {
@@ -293,16 +374,34 @@ export async function executeTaskManagementTool(
         }
       }))
       const sorted = [...allTasks.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-      if (sorted.length === 0) {
+      if (sorted.length === 0 && workerTasks.length === 0) {
         return '当前没有后台任务记录。'
       }
-      return `当前共有 ${sorted.length} 个后台任务（按最近更新排序）：\n${sorted.slice(0, 20).map(formatTaskLine).join('\n')}`
+      return [
+        ...(workerTasks.length > 0
+          ? [`通过 Pod 派给设备的任务 ${workerTasks.length} 个（按最近更新排序）：`, ...workerTasks.slice(0, 20).map(formatPodWorkerTask)]
+          : []),
+        ...(sorted.length > 0
+          ? [`当前共有 ${sorted.length} 个后台任务（按最近更新排序）：`, ...sorted.slice(0, 20).map(formatTaskLine)]
+          : []),
+      ].join('\n')
     }
 
     if (name === 'get_task_result') {
       const taskId = str(args.task_id) ?? str(args.taskId)
       if (!taskId) return '缺少 task_id。'
       const explicitOrigin = str(args.origin)
+      const workerTask = explicitOrigin ? undefined : await podWorkers?.findTask(taskId)
+      if (workerTask) {
+        return [
+          `任务 ${workerTask.id}（${workerTask.title}）：`,
+          `- 状态: ${describePodWorkerStatus(workerTask)}`,
+          `- 设备: ${workerTask.deviceId}`,
+          ...(workerTask.runner ? [`- 执行器: ${workerTask.runner}`] : []),
+          ...(workerTask.updatedAt ? [`- 最近更新: ${workerTask.updatedAt}`] : []),
+          workerTask.notes ? `- 设备写回:\n${workerTask.notes}` : '- 设备还没有响应，可能不在线。',
+        ].join('\n')
+      }
       const candidateOrigins: string[] = []
       if (explicitOrigin) {
         candidateOrigins.push(explicitOrigin)
@@ -364,6 +463,11 @@ export async function executeTaskManagementTool(
     if (name === 'stop_run') {
       const runId = str(args.run_id) ?? str(args.runId)
       if (!runId) return '缺少 run_id。'
+      const workerTask = str(args.origin) ? undefined : await podWorkers?.findTask(runId)
+      if (podWorkers && workerTask) {
+        await podWorkers.cancel(workerTask)
+        return `已把任务 ${workerTask.id} 标记为取消，设备在线时会在十几秒内停止执行。`
+      }
       const origin = str(args.origin) ?? client.apiOrigin
       const res = await client.stopRun(runId, origin)
       return `已发送停止指令：run_id=${res.run.id}，当前状态=${res.run.status}。`
