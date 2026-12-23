@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import * as microAppRegistry from './micro-app-registry'
 import { CompactTabBar, compactTabFor } from './CompactTabBar'
 
 describe('CompactTabBar', () => {
@@ -8,6 +9,21 @@ describe('CompactTabBar', () => {
 
     const names = screen.getAllByRole('button').map((button) => button.textContent)
     expect(names).toEqual(['对话', '文件', '收件箱'])
+  })
+
+  it('preloads the files workspace chunk on pointer/mouse intent', () => {
+    const preloadSpy = vi.spyOn(microAppRegistry, 'preloadMicroApp').mockImplementation(() => undefined)
+    try {
+      render(<CompactTabBar activeId="chat" onNavigate={vi.fn()} />)
+
+      const filesButton = screen.getByRole('button', { name: '文件' })
+      fireEvent.pointerDown(filesButton)
+      fireEvent.mouseEnter(filesButton)
+
+      expect(preloadSpy).toHaveBeenCalledWith('files')
+    } finally {
+      preloadSpy.mockRestore()
+    }
   })
 
   it('maps primary mobile tabs and leaves secondary routes unselected', () => {

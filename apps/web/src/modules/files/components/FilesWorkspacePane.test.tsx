@@ -62,13 +62,15 @@ beforeEach(() => {
 })
 
 describe('FilesWorkspacePane', () => {
-  it('offers the folder tree through an invoked drawer in compact content', () => {
+  it('offers the folder tree through an invoked drawer in compact content', async () => {
     render(<FilesWorkspacePane theme="light" compact />)
+
+    expect(screen.queryByTestId('compact-files-tree')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '浏览文件夹' }))
 
     expect(screen.getByRole('dialog', { name: '文件夹' })).toBeInTheDocument()
-    expect(screen.getByTestId('compact-files-tree')).toHaveAttribute('data-force-expanded', 'true')
+    expect(await screen.findByTestId('compact-files-tree')).toHaveAttribute('data-force-expanded', 'true')
   })
 
   it('keeps compact Files connected to the application module switcher', () => {
@@ -204,10 +206,10 @@ describe('FilesWorkspacePane', () => {
     })
   })
 
-  it('renders the resource detail in the desktop content pane', () => {
+  it('renders the resource detail in the desktop content pane', async () => {
     render(<FilesWorkspacePane theme="light" />)
 
-    expect(screen.getByText('file detail')).toBeInTheDocument()
+    expect(await screen.findByText('file detail')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ingest 来源' })).not.toBeInTheDocument()
     expect(document.querySelector('[data-files-ingest-action="true"]')).toBeNull()
   })
@@ -219,13 +221,13 @@ describe('FilesWorkspacePane', () => {
     expect(screen.getByText('files list')).toBeInTheDocument()
   })
 
-  it('shows the file list first in the compact Files workspace when no file is selected', () => {
+  it('shows the file list first and defers mounting the detail pane in compact Files when no file is selected', () => {
     useFilesStore.setState({ selectedFileId: null })
 
     render(<FilesWorkspacePane theme="light" compact />)
 
     expect(screen.getByLabelText('文件列表').className).toContain('max-md:flex')
-    expect(screen.getByLabelText('文件工作区').className).toContain('max-md:hidden')
+    expect(screen.queryByLabelText('文件工作区')).toBeNull()
   })
 
   it('prioritizes the selected file detail in the compact Files workspace and can return to the list', async () => {

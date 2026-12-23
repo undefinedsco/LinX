@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, FolderTree } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,15 +11,26 @@ import {
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useShellStore } from '@/modules/layout/shell-store'
-import { FilesGrantsView } from '../data/queries'
 import { isGrantsViewUri } from '../domain/list/explorer-virtual-entries'
 import { FilesListPane } from '../features/list/FilesListPane'
-import { FileDetailPane } from '../features/detail/FileDetailPane'
-import { FilesTreePane } from '../features/tree/FilesTreePane'
 import { useFilesStore } from './store'
 import { structuredSubjectRouteFromBrowser, structuredSubjectRouteFromSearchObject } from './route-state'
 import { useFilesRouteBridge } from './FilesRouteContext'
 import { FilesPrivateCloudBenchmark } from './FilesPrivateCloudBenchmark'
+
+const FileDetailPane = lazy(() =>
+  import('../features/detail/FileDetailPane').then((mod) => ({ default: mod.FileDetailPane })),
+)
+const FilesTreePane = lazy(() =>
+  import('../features/tree/FilesTreePane').then((mod) => ({ default: mod.FilesTreePane })),
+)
+const FilesGrantsView = lazy(() =>
+  import('../data/queries/inbox-approval-queries').then((mod) => ({ default: mod.FilesGrantsView })),
+)
+
+function PaneFallback() {
+  return <div className="h-full w-full animate-pulse bg-muted/10" />
+}
 
 function readableUriSegment(raw: string | null | undefined): string | null {
   if (!raw) return null
@@ -115,7 +126,9 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
           <span className="font-medium text-foreground">聊天文件</span>
         </div>
       ) : null}
-      {isGrantsViewUri(selectedFileId) ? <FilesGrantsView /> : <FileDetailPane compact={compact} />}
+      <Suspense fallback={<PaneFallback />}>
+        {isGrantsViewUri(selectedFileId) ? <FilesGrantsView /> : <FileDetailPane compact={compact} />}
+      </Suspense>
     </section>
   )
 
@@ -174,7 +187,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
       >
         <FilesListPane theme={theme} compact={compact} />
       </section>
-      {renderDetailSurface(compactDetailActive ? 'max-md:flex' : 'max-md:hidden')}
+      {compactDetailActive ? renderDetailSurface('max-md:flex') : null}
       </div>
       <Dialog open={compactTreeOpen} onOpenChange={setCompactTreeOpen}>
         <DialogContent variant="sheet-left" className="md:hidden">
@@ -183,7 +196,11 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
             <DialogDescription className="sr-only">选择要浏览的文件夹。</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-hidden">
-            <FilesTreePane theme={theme} forceExpanded />
+            {compactTreeOpen ? (
+              <Suspense fallback={<PaneFallback />}>
+                <FilesTreePane theme={theme} forceExpanded />
+              </Suspense>
+            ) : null}
           </div>
         </DialogContent>
       </Dialog>
