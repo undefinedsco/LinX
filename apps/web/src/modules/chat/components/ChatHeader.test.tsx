@@ -177,13 +177,17 @@ vi.mock('../contacts-port', () => ({
   },
 }))
 
-vi.mock('../agent-runtime-location', () => ({
-  readAgentAiRuntimeLocation: (metadata: any) => metadata?.linx?.aiRuntimeLocation === 'server' ? 'server' : 'client',
-  describeAgentWorkspaceAccess: (runtimeLocation: 'client' | 'server') =>
-    runtimeLocation === 'server'
-      ? '服务端 / xpod：空间在 server 侧按本地文件夹访问。'
-      : '在这台设备上运行：设备关掉时会暂停，读写你的空间仍按你的授权来。',
-}))
+vi.mock('../agent-runtime-location', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../agent-runtime-location')>()
+  return {
+    ...actual,
+    readAgentAiRuntimeLocation: (metadata: any) => metadata?.linx?.aiRuntimeLocation === 'server' ? 'server' : 'client',
+    describeAgentWorkspaceAccess: (runtimeLocation: 'client' | 'server') =>
+      runtimeLocation === 'server'
+        ? '服务端 / xpod：空间在 server 侧按本地文件夹访问。'
+        : '在这台设备上运行：设备关掉时会暂停，读写你的空间仍按你的授权来。',
+  }
+})
 
 vi.mock('../utils/chat-participants', () => ({
   getPrimaryParticipantUri: () => 'contact-iri',
@@ -550,12 +554,14 @@ describe('ChatHeader', () => {
 
     requestConditions(rerender)
     fireEvent.change(screen.getByLabelText('在哪里运行'), { target: { value: 'server' } })
+    fireEvent.change(screen.getByLabelText('思考强度'), { target: { value: 'low' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
 
     await waitFor(() => {
       expect(mockUpdateAgentProfile).toHaveBeenCalledWith(expect.objectContaining({
         agentId: 'agent-1',
         aiRuntimeLocation: 'server',
+        reasoningEffort: 'low',
       }))
     })
   })

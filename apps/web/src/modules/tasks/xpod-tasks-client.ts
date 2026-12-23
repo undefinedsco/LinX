@@ -163,6 +163,36 @@ export interface RemoteSuperAgentChatConfig {
   workspace?: string
   remoteThreadId?: string
   label?: string
+  agentId?: string
+  role?: 'superagent' | 'worker'
+}
+
+export function normalizeChatKitWorkspaceRef(workspace?: string | null, fallbackPodUrl?: string | null): string | undefined {
+  const candidate = workspace?.trim()
+  if (candidate) {
+    if (/^(?:https?|file):\/\//iu.test(candidate)) return candidate
+    if (candidate.startsWith('/')) return `file://${encodeURI(candidate)}`
+  }
+  const pod = fallbackPodUrl?.trim()
+  if (pod && /^https?:\/\//iu.test(pod)) return pod
+  return undefined
+}
+
+export function parseChatKitRunnerObject(runner?: string | null): { protocol: 'pi' | 'acp'; type: string } | undefined {
+  const trimmed = runner?.trim()
+  if (!trimmed) return undefined
+  if (trimmed === 'pi' || trimmed === 'pi:pi') {
+    return { protocol: 'pi', type: 'pi' }
+  }
+  const colonIdx = trimmed.indexOf(':')
+  if (colonIdx > 0) {
+    const protocol = trimmed.slice(0, colonIdx).toLowerCase()
+    const type = trimmed.slice(colonIdx + 1).trim()
+    if ((protocol === 'pi' || protocol === 'acp') && type) {
+      return { protocol, type }
+    }
+  }
+  return { protocol: 'acp', type: trimmed }
 }
 
 function normalizeOrigin(raw: string): string {
@@ -769,17 +799,28 @@ export class XpodTasksClient {
   }
 
   /**
-   * Streams a direct turn against a remote Xpod `/v1/chatkit` SuperAgent host
-   * (`threads.create` when `remoteThreadId` is absent, or `threads.add_user_message`
-   * when continuing an existing remote SuperAgent thread).
+   * Streams a direct turn against a remote Xpod `/v1/chatkit` host (either the
+   * user's paired workstation/local Xpod or Cloud Xpod) using the canonical
+   * Xpod ChatKit wire contract (`WorkspaceRef`, `{ protocol, type }` runner
+   * object, and `inference_options` with `model` / `reasoning_effort`).
    */
-  public async *streamRemoteSuperAgentTurn(input: {
+  public async *streamChatKitTurn(input: {
     config: RemoteSuperAgentChatConfig
     userText: string
+    model?: string
+    reasoningEffort?: string
     signal?: AbortSignal
   }): AsyncGenerator<ThreadStreamEvent, void> {
-    const { config, userText, signal } = input
+    const { config, userText, model, reasoningEffort, signal } = input
     const targetOrigin = normalizeOrigin(config.origin)
+    const inferenceOptions = {
+      ...(model?.trim() ? { model: model.trim() } : {}),
+      ...(reasoningEffort?.trim() ? { reasoning_effort: reasoningEffort.trim() } : {}),
+    }
+    const workspaceRef = normalizeChatKitWorkspaceRef(config.workspace, this.podUrl)
+    const runnerObj = parseChatKitRunnerObject(config.runner)
+    const agentId = config.agentId?.trim() || 'superagent'
+    const agentRole = config.role ?? 'superagent'
     const body = config.remoteThreadId
       ? {
           type: 'threads.add_user_message',
@@ -787,27 +828,31 @@ export class XpodTasksClient {
             thread_id: config.remoteThreadId,
             input: {
               content: [{ type: 'input_text', text: userText }],
+              ...(Object.keys(inferenceOptions).length > 0 ? { inference_options: inferenceOptions } : {}),
             },
           },
         }
       : {
           type: 'threads.create',
           params: {
-            ...(config.workspace ? { workspace: config.workspace } : {}),
+            ...(workspaceRef ? { workspace: workspaceRef } : {}),
             ...(config.deviceId ? { execution_device_id: config.deviceId } : {}),
             input: {
               content: [{ type: 'input_text', text: userText }],
+              ...(Object.keys(inferenceOptions).length > 0 ? { inference_options: inferenceOptions } : {}),
             },
           },
           metadata: {
-            agentId: 'superagent',
-            agentRole: 'superagent',
-            runtime: {
-              agentId: 'superagent',
-              agentRole: 'superagent',
-              ...(config.runner ? { runner: config.runner } : {}),
-              ...(config.deviceId ? { executionDeviceId: config.deviceId } : {}),
-            },
+            agentId,
+            agentRole,
+            ...(runnerObj ? {
+              runtime: {
+                agentId,
+                agentRole,
+                runner: runnerObj,
+                ...(config.deviceId ? { executionDeviceId: config.deviceId } : {}),
+              },
+            } : {}),
           },
         }
 
@@ -873,5 +918,16 @@ export class XpodTasksClient {
     } finally {
       reader.releaseLock()
     }
+  }
+
+  /** Backward-compatible alias for `streamChatKitTurn`. */
+  public streamRemoteSuperAgentTurn(input: {
+    config: RemoteSuperAgentChatConfig
+    userText: string
+    model?: string
+    reasoningEffort?: string
+    signal?: AbortSignal
+  }): AsyncGenerator<ThreadStreamEvent, void> {
+    return this.streamChatKitTurn(input)
   }
 }

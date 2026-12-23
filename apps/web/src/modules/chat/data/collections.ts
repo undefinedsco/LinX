@@ -62,7 +62,9 @@ import { toStringArray } from '@/lib/utils'
 import { ensureAgentHome, updateAgentHomeMetadata } from '@/lib/data/agent-home'
 import {
   type AgentAiRuntimeLocation,
+  type AgentReasoningEffort,
   writeAgentAiRuntimeLocationMetadata,
+  writeAgentReasoningEffortMetadata,
 } from '../domain/agent-runtime-location'
 
 // ============================================================================
@@ -1660,6 +1662,7 @@ export interface UpdateAgentProfileInput {
   name?: string
   instructions?: string
   aiRuntimeLocation?: AgentAiRuntimeLocation
+  reasoningEffort?: AgentReasoningEffort
   chatId?: string
   contactId?: string
 }
@@ -2326,7 +2329,7 @@ export const chatOps = {
    * Update agent profile and keep related contact/chat display fields in sync.
    */
   async updateAgentProfile(input: UpdateAgentProfileInput): Promise<void> {
-    const { agentId, currentAgent, name, instructions, aiRuntimeLocation, chatId, contactId } = input
+    const { agentId, currentAgent, name, instructions, aiRuntimeLocation, reasoningEffort, chatId, contactId } = input
     const normalizedName = name?.trim()
     const nextInstructions = instructions?.trim() ?? ''
 
@@ -2335,8 +2338,18 @@ export const chatOps = {
     const changes: Parameters<typeof updateAgentHomeMetadata>[2] = {}
     if (normalizedName) changes.name = normalizedName
     if (instructions !== undefined) changes.instructions = nextInstructions
+    let nextMetadata: unknown = current.metadata
+    let metadataChanged = false
     if (aiRuntimeLocation) {
-      changes.metadata = writeAgentAiRuntimeLocationMetadata(current.metadata, aiRuntimeLocation)
+      nextMetadata = writeAgentAiRuntimeLocationMetadata(nextMetadata, aiRuntimeLocation)
+      metadataChanged = true
+    }
+    if (reasoningEffort) {
+      nextMetadata = writeAgentReasoningEffortMetadata(nextMetadata, reasoningEffort)
+      metadataChanged = true
+    }
+    if (metadataChanged) {
+      changes.metadata = nextMetadata as Record<string, unknown>
     }
     const db = getDb()
     if (!db) throw new Error('Pod database is not initialized')
