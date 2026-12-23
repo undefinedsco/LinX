@@ -8,6 +8,7 @@
  * So a file-edit approval yields a `modify` grant on the file the change touches.
  */
 import { ODRL } from '@undefineds.co/models'
+import { isAgentSignInAction } from './agent-sign-in'
 
 /** Runtime tool names of LinX's file tools, and the Files proposal tool names. */
 const FILE_EDIT_TOOL_NAMES = new Set([
@@ -32,6 +33,11 @@ export interface GrantShapeApproval {
   toolName?: string | null
   action?: string | null
   target?: string | null
+}
+
+/** A device only takes the person's own answer, so a grant for its requests would never be used. */
+export function isGrantableApproval(approval: Pick<GrantShapeApproval, 'action'>): boolean {
+  return !isAgentSignInAction(approval.action) && !approval.action?.startsWith('urn:xpod:acp:permission:')
 }
 
 export function isFileEditApproval(approval: GrantShapeApproval): boolean {

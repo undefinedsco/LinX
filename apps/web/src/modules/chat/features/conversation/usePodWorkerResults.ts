@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef } from 'react'
 import { extractChatThreadRef } from '@undefineds.co/models'
+import { refreshInboxRequests } from '@/modules/inbox/collections'
 import { PodWorkerTasksClient, type PodWorkerTask } from '@/modules/tasks/pod-worker-tasks'
 import type { ConversationNote, LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import type { LinxConversationAgent } from './ag-ui/agent'
@@ -109,7 +110,10 @@ export function usePodWorkerResults({ agent, runtime, podBaseUrl, chatId, webId,
         await refreshRef.current()
         rememberDelivered(webId, notes.map((note) => note.id))
       }
-      return tasks.some((task) => task.status === 'active' || task.status === 'blocked')
+      const open = tasks.some((task) => task.status === 'active' || task.status === 'blocked')
+      // A phone that slept missed the announcement of a question the device is waiting on.
+      if (open) refreshInboxRequests()
+      return open
     }
     const poll = async () => {
       const open = document.hidden || await check().catch(() => true)

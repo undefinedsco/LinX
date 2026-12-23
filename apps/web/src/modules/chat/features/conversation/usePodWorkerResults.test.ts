@@ -6,6 +6,9 @@ import { describeWorkerOutcome, usePodWorkerResults } from './usePodWorkerResult
 const listTasks = vi.fn<() => Promise<PodWorkerTask[]>>()
 vi.mock('@/modules/tasks/pod-worker-tasks', () => ({ PodWorkerTasksClient: class { listTasks = () => listTasks() } }))
 
+const refreshInboxRequests = vi.fn()
+vi.mock('@/modules/inbox/collections', () => ({ refreshInboxRequests: () => refreshInboxRequests() }))
+
 const POD = 'https://alice.example/'
 const task = (fields: Partial<PodWorkerTask> = {}): PodWorkerTask => ({
   id: 'task-1',
@@ -36,6 +39,7 @@ function open(addNotes: AddNotes = vi.fn(async () => undefined), writable = true
 beforeEach(() => {
   window.localStorage.clear()
   listTasks.mockReset()
+  refreshInboxRequests.mockReset()
 })
 
 describe('describeWorkerOutcome', () => {
@@ -108,6 +112,16 @@ describe('usePodWorkerResults', () => {
     await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(1))
     rerender({ ...props, messageCount: 2 })
     await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2))
+  })
+
+  it('looks for questions of the device while a task of this chat is open', async () => {
+    listTasks.mockResolvedValue([task()])
+    const { rerender, props, refresh } = open()
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(refreshInboxRequests).not.toHaveBeenCalled()
+    listTasks.mockResolvedValue([task({ status: 'active' })])
+    rerender({ ...props, messageCount: 2 })
+    await waitFor(() => expect(refreshInboxRequests).toHaveBeenCalledTimes(1))
   })
 
   it('stays quiet where the chat is not ours to write to', async () => {

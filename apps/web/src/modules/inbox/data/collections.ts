@@ -51,7 +51,7 @@ import {
   type AutoJudgeWindows,
 } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-agent'
-import { grantShapeForApproval, isFileEditApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
+import { grantShapeForApproval, isFileEditApproval, isGrantableApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
 import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
 import { approvalAutoPhase } from '../domain/auto-judge-view'
 import { isRequestExpired } from '../domain/request-state'
@@ -723,7 +723,7 @@ export const inboxOps = {
   }): Promise<GrantRow> {
     const db = getDb()
     if (!db) throw new Error('Database not connected')
-    if (isAgentSignInAction(input.approval.action)) throw new Error('A sign-in cannot be granted')
+    if (!isGrantableApproval(input.approval)) throw new Error('This request cannot be granted')
     const now = new Date()
     const shape = grantShapeForApproval(input.approval, input.fileTarget)
     const target = shape.target.split('#', 1)[0] || shape.target
