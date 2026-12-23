@@ -109,6 +109,14 @@ describe('XpodTasksClient', () => {
         })
       }
       if (url === `${WORKSTATION}/v1/chatkit` && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        expect(body.type).toBe('threads.create')
+        expect(body.params.workspace).toBe('file:///Users/gbb/develop/LinX')
+        expect(body.params.input.inference_options).toEqual({
+          model: 'linx-lite',
+          reasoning_effort: 'none',
+        })
+        expect(body.metadata.runtime.runner).toEqual({ protocol: 'acp', type: 'agy' })
         const stream = new ReadableStream({
           start(controller) {
             const enc = new TextEncoder()
@@ -138,9 +146,11 @@ describe('XpodTasksClient', () => {
     expect(seenHeaders.every((entry) => entry.podHeader === POD)).toBe(true)
 
     const events: unknown[] = []
-    for await (const event of client.streamRemoteSuperAgentTurn({
-      config: { origin: WORKSTATION, deviceId: 'mac-mini', runner: 'acp:agy' },
+    for await (const event of client.streamChatKitTurn({
+      config: { origin: WORKSTATION, deviceId: 'mac-mini', runner: 'acp:agy', workspace: '/Users/gbb/develop/LinX' },
       userText: '帮我检查状态',
+      model: 'linx-lite',
+      reasoningEffort: 'none',
     })) {
       events.push(event)
     }
