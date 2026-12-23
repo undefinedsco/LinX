@@ -115,7 +115,7 @@ export function GrantsView({ agentId }: GrantsViewProps) {
                   id={`auto-judge-window-${key}`}
                   value={windows[key] === null ? 'never' : String(windows[key])}
                   onChange={(event) => setWindow(key, event.target.value === 'never' ? null : Number(event.target.value))}
-                  className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+                  className="h-7 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                 >
                   {AUTO_JUDGE_WINDOW_CHOICES[key].map((ms) => (
                     <option key={ms === null ? 'never' : ms} value={ms === null ? 'never' : String(ms)}>

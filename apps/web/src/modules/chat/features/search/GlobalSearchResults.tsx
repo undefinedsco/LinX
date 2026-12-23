@@ -18,7 +18,7 @@ function Row({ icon, title, subtitle, onClick }: { icon: ReactNode; title: strin
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-layout-list-hover focus-visible:bg-layout-list-hover focus-visible:outline-none"
+      className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-layout-list-hover focus-visible:bg-layout-list-hover focus-visible:ring-0 focus-visible:ring-offset-0"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">{icon}</span>
       <span className="min-w-0 flex-1">

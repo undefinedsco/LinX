@@ -119,7 +119,7 @@ function TreeRow({
               type="button"
               data-folder-tree-row="true"
               data-folder-uri={child.uri}
-              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0"
               onClick={handleOpen}
               onDoubleClick={() => shared.onOpen(child, 'double-click')}
               onContextMenu={() => shared.onContextMenuSelect(child)}

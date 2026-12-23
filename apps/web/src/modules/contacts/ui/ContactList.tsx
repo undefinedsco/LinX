@@ -32,7 +32,7 @@ export interface ContactListProps {
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
 }
 
-const ROW_CLASS = 'group relative flex h-14 w-full cursor-pointer select-none items-center gap-2.5 px-3 text-left transition-colors'
+const ROW_CLASS = 'group relative flex h-14 w-full cursor-pointer select-none items-center gap-2.5 px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0'
 const SELECTED_CLASS = 'bg-accent text-accent-foreground shadow-[inset_2px_0_0_hsl(var(--primary))]'
 
 function RowSeparator() {
@@ -161,7 +161,7 @@ export function ContactList({
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder="搜索联系人"
-            className="h-7 rounded-sm border-transparent bg-muted/30 pl-8 text-xs focus-visible:ring-1"
+            className="h-7 rounded-sm border-transparent bg-muted/30 pl-8 text-xs focus-visible:ring-1 focus-visible:ring-offset-0"
           />
         </div>
         <DropdownMenu>

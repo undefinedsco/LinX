@@ -31,7 +31,7 @@ function FavoriteListHeader({
           value={searchValue}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="搜索收藏"
-          className="pl-8 pr-8 h-8 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 transition-colors"
+          className="pl-8 pr-8 h-8 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 focus-visible:ring-offset-0 transition-colors"
         />
         {searchValue && (
           <button
@@ -73,7 +73,7 @@ function FavoriteGroupNav({
             aria-label={`${entry.label} ${counts[entry.id] ?? 0}`}
             onClick={() => onChange(entry.id)}
             className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors',
+              'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0',
               active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
             )}
           >
@@ -126,7 +126,7 @@ function FavoriteCard({
       onClick={onClick}
       onKeyDown={onKeyDown}
       className={cn(
-        'group flex items-start gap-3 px-3 py-3 cursor-pointer select-none outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+        'group flex items-start gap-3 px-3 py-3 cursor-pointer select-none outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
         isActive
           ? 'bg-layout-list-selected'
           : 'hover:bg-layout-list-hover bg-transparent'

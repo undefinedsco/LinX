@@ -561,7 +561,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
                     role="treeitem"
                     tabIndex={row.kind === 'error' ? 0 : undefined}
                     aria-level={row.depth + 1}
-                    className="flex h-7 items-center truncate px-2 text-xs text-muted-foreground"
+                    className="flex h-7 items-center truncate px-2 text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0"
                     style={{ paddingLeft: `${28 + row.depth * 14}px` }}
                     onKeyDown={(event) => {
                       if (row.kind === 'error' && event.key === 'Enter') {
