@@ -150,15 +150,20 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     append: async () => undefined,
   }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
 
-  // Shared poll announces owner changes; import through the same repository
-  // path the initial history uses (no remount, no second poll owner).
+  // The room adapter and local relay both notify only after reading new
+  // items. Never import a snapshot over a run that is still streaming.
   useEffect(() => {
-    if (!isSharedRoom) return
-    const subscribe = (runtime.conversation as { subscribe?: (listener: () => void) => () => void }).subscribe
-    if (typeof subscribe !== 'function') return undefined
-    if (firstLoadDoneRef.current) void refreshFromPod().catch(() => undefined)
-    return subscribe.call(runtime.conversation, () => { void refreshFromPod().catch(() => undefined) })
-  }, [isSharedRoom, refreshFromPod, runtime.conversation])
+    const conversation = runtime.conversation
+    if (!conversation.subscribe) return
+    let active = true
+    const refresh = async () => {
+      await agent.whenIdle()
+      if (active) await refreshFromPod().catch(() => undefined)
+    }
+    if (isSharedRoom && firstLoadDoneRef.current) void refresh()
+    const unsubscribe = conversation.subscribe(() => { void refresh() })
+    return () => { active = false; unsubscribe() }
+  }, [agent, isSharedRoom, refreshFromPod, runtime.conversation])
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
     sessionFetch,

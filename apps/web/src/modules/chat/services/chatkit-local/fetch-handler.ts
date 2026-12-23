@@ -21,6 +21,7 @@ import {
 import { nowTimestamp, type Attachment, type StreamingReq, type ThreadItem, type ThreadMetadata, type ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { createRelayReceipts } from './relay-receipts'
 import { LocalChatKitStore } from './store'
 import { LocalChatKitService } from './service'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
@@ -83,7 +84,9 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     store.seedKnownThreads(initialThread.metadata.chat_id, knownThreads)
   }
   const runtimeCache = getLocalChatKitRuntimeCache(db, webId)
+  const receipts = createRelayReceipts(db, (thread, uri, signal) => store.readRelayReply(thread, uri, signal))
   const service = new LocalChatKitService({
+    onRelaySaved: receipts.expectReply,
     store,
     db,
     webId,
@@ -284,6 +287,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     return { uri: sourceUrl.href, name: versionName, createdAt }
   }
   const conversation: LocalConversationApi = {
+    subscribe: receipts.subscribe,
     load: (threadId, chatId) => (chatId
       ? service.loadChatConversation(chatId, threadId, {})
       : service.loadConversation(threadId, {})),
@@ -338,6 +342,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
   }
   localFetch.conversation = conversation
   localFetch.dispose = () => {
+    receipts.dispose()
     interruptActiveStreams()
     store.dispose()
   }
@@ -550,6 +555,8 @@ export type LocalChatKitFetch = typeof fetch & {
 }
 
 export interface LocalConversationApi {
+  /** Signals when a remote writer has delivered new conversation items. */
+  subscribe?: (listener: () => void) => () => void
   /** With `chatId`, every thread of the chat merged into one timeline. */
   load: (threadId: string, chatId?: string) => Promise<{
     thread: ThreadMetadata
