@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import { extractChatIdFromChatRef } from '@undefineds.co/models'
 import { useChatInit, useChatList, useMessageIndex, useMessageList, useThreadList } from '@/modules/chat/collections'
@@ -54,15 +54,20 @@ export function useFilesCitingWork(uri: string, enabled: boolean): FilesCitingWo
   useChatInit()
   const messages = useMessageIndex({ enabled })
   const chats = useChatList()
-  const refetchMessages = messages.refetch
+  const refetchMessages = useRef(messages.refetch)
+  refetchMessages.current = messages.refetch
   useEffect(() => {
     if (!enabled) return
+    const read = () => {
+      lastMessageRefetchAt = Date.now()
+      void Promise.resolve(refetchMessages.current()).catch(() => { lastMessageRefetchAt = 0 })
+    }
     // The live message list only holds what the chat has read so far: read it when a card opens (not again within a few seconds).
-    const now = Date.now()
-    if (now - lastMessageRefetchAt < MESSAGE_REFETCH_MS) return
-    lastMessageRefetchAt = now
-    void Promise.resolve(refetchMessages()).catch(() => { lastMessageRefetchAt = 0 })
-  }, [enabled, refetchMessages])
+    if (Date.now() - lastMessageRefetchAt >= MESSAGE_REFETCH_MS) read()
+    // A question sent just before the card opened may still be on its way to the Pod: read once more.
+    const timer = setTimeout(read, MESSAGE_REFETCH_MS)
+    return () => clearTimeout(timer)
+  }, [enabled, uri])
   return useMemo(() => {
     if (!enabled) return []
     // Messages name their chat by address; the chat list is keyed by its own resource id.
