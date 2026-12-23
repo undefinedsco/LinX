@@ -58,7 +58,7 @@ export const TASK_MANAGEMENT_TOOLS = [
     type: 'function',
     function: {
       name: 'list_devices',
-      description: '查看当前账号已配对的执行设备（如 Mac mini）、在线状态、工作区目录和可用执行器（acp:agy / acp:claude / acp:codex / pi:pi）。',
+      description: '查看当前账号已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的全部可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。',
       parameters: {
         type: 'object',
         properties: {},
@@ -87,7 +87,7 @@ export const TASK_MANAGEMENT_TOOLS = [
           },
           runner: {
             type: 'string',
-            description: '可选，指定执行器（如 "acp:agy"、"acp:claude"、"acp:codex"、"pi:pi"）。',
+            description: '可选，指定执行器标识（以 list_devices 返回为准，如 "acp:claude"、"acp:codex"、"acp:agy"、"acp:codebuddy"、"acp:dsh"、"pi:pi" 等）。',
           },
           workspace: {
             type: 'string',
@@ -214,7 +214,12 @@ function str(value: unknown): string | undefined {
 
 function formatNodeLine(node: DiscoveredExecutionNode): string {
   const status = node.online ? '在线' : node.confirmed ? '离线' : '待确认'
-  const runners = node.runners.length > 0 ? node.runners.join(', ') : '无可用执行器'
+  const runners = node.runners.length > 0
+    ? node.runners.map((runner) => {
+        const label = node.runnerLabels?.[runner.toLowerCase()]
+        return label && label !== runner ? `${label} (${runner})` : runner
+      }).join(', ')
+    : '无可用执行器'
   const ws = node.workspace ? ` · 目录 ${node.workspace}` : ''
   const err = !node.online && node.error ? `（${node.error}）` : ''
   return `- ${node.label} [deviceId=${node.deviceId}] · ${status} · 执行器: ${runners}${ws} · origin=${node.origin || '未配置'}${err}`

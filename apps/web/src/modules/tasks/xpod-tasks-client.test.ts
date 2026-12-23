@@ -18,19 +18,23 @@ describe('XpodTasksClient', () => {
     expect(resolveXpodApiOrigin(null, 'https://id.undefineds.cn/gcloud/profile/card#me')).toBe('https://api.undefineds.cn')
   })
 
-  it('extracts and prioritizes SuperAgent runners cleanly', () => {
+  it('extracts all selectable Xpod executors without AGY bias and respects availability status', () => {
     const runners = extractAvailableRunners({
       deviceId: 'mac-mini',
       piWorkspace: '/Users/gbb/develop/LinX',
       executors: [
-        { runner: 'acp:codex', available: true },
-        { runner: 'acp:agy', available: true },
-        { runner: 'acp:claude', available: false },
+        { runner: 'acp:claude', label: 'Claude Code', installed: true, availability: 'unverified' },
+        { runner: 'acp:codex', label: 'Codex', installed: true, availability: 'unverified' },
+        { runner: 'acp:codebuddy', label: 'CodeBuddy', installed: true, availability: 'unverified' },
+        { runner: 'acp:dsh', label: 'DeepSeek Harness', installed: true, availability: 'unverified' },
+        { runner: 'acp:agy', label: 'AGY', installed: false, availability: 'unavailable' },
       ],
     })
-    expect(runners).toEqual(['pi:pi', 'acp:codex', 'acp:agy'])
-    expect(pickPreferredRunner(runners)).toBe('acp:agy')
+    expect(runners).toEqual(['acp:claude', 'acp:codex', 'acp:codebuddy', 'acp:dsh', 'pi:pi'])
+    expect(pickPreferredRunner(runners)).toBe('acp:claude')
     expect(pickPreferredRunner(runners, 'codex')).toBe('acp:codex')
+    expect(pickPreferredRunner(runners, 'dsh')).toBe('acp:dsh')
+    expect(pickPreferredRunner(runners, 'codebuddy')).toBe('acp:codebuddy')
   })
 
   it('discovers paired workstations, dispatches a bootstrap task, and streams remote SuperAgent SSE', async () => {
