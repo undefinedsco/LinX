@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSession } from '@/providers/solid-session-context'
 import { useLiveQuery } from '@tanstack/react-db'
 import { useMutation } from '@tanstack/react-query'
@@ -52,6 +52,7 @@ import {
 } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-agent'
 import { grantShapeForApproval, isFileEditApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
+import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
 import { approvalAutoPhase } from '../domain/auto-judge-view'
 import type { InboxItem, InboxItemCategory, InboxItemKind } from '../domain/inbox-item'
 
@@ -328,11 +329,44 @@ function buildInputRequestDescription(inputRequest: InputRequestRow): string {
   return '等待输入'
 }
 
-function buildInboxItems(
+function buildApprovalItem(approval: ApprovalRow, approvals: ApprovalRow[], now: number): InboxItem {
+  const threadRef = extractApprovalChatThreadRef(approval)
+  const item: InboxItem = {
+    id: `approval:${approval.id}`,
+    kind: 'approval',
+    category: 'approval',
+    title: approval.toolName,
+    description: buildApprovalDescription(approval),
+    timestamp: String(approval.resolvedAt ?? approval.createdAt ?? ''),
+    status: approval.status,
+    autoPhase: approvalAutoPhase(approval),
+    approval,
+    chatId: threadRef.chatId,
+    threadId: threadRef.threadId,
+    thread: approval.thread || approval.target,
+    about: approval.target,
+    approvalId: approval.id,
+  }
+  const signIn = readAgentSignIn(approval)
+  if (!signIn) return item
+  const status = signInStatus(approval, approvals, now)
+  return {
+    ...item,
+    category: 'auth_required',
+    title: `重新登录 ${signIn.agentName}`,
+    description: describeSignInStatus(status) ?? (signIn.request?.message || '登录后任务会继续'),
+    status,
+    autoPhase: null,
+    signIn,
+  }
+}
+
+export function buildInboxItems(
   notifications: InboxNotificationRow[],
   approvals: ApprovalRow[],
   inputRequests: InputRequestRow[],
   audits: AuditRow[],
+  now: number = Date.now(),
 ): InboxItem[] {
   const approvalById = new Map(approvals.map((item) => [item.id, item]))
   const inputRequestById = new Map(inputRequests.map((item) => [item.id, item]))
@@ -348,23 +382,10 @@ function buildInboxItems(
       const itemId = `approval:${approval.id}`
       if (seen.has(itemId)) continue
       seen.add(itemId)
-      const threadRef = extractApprovalChatThreadRef(approval)
       items.push({
-        id: itemId,
-        kind: 'approval',
-        category: 'approval',
-        title: approval.toolName,
-        description: buildApprovalDescription(approval),
+        ...buildApprovalItem(approval, approvals, now),
         timestamp: String(notification.createdAt ?? approval.resolvedAt ?? approval.createdAt ?? ''),
-        status: approval.status,
-        autoPhase: approvalAutoPhase(approval),
-        approval,
         notification,
-        chatId: threadRef.chatId,
-        threadId: threadRef.threadId,
-        thread: approval.thread || approval.target,
-        about: approval.target,
-        approvalId: approval.id,
       })
       continue
     }
@@ -428,23 +449,7 @@ function buildInboxItems(
   for (const approval of approvals) {
     const itemId = `approval:${approval.id}`
     if (seen.has(itemId)) continue
-    const threadRef = extractApprovalChatThreadRef(approval)
-    items.push({
-      id: itemId,
-      kind: 'approval',
-      category: 'approval',
-      title: approval.toolName,
-      description: buildApprovalDescription(approval),
-      timestamp: String(approval.resolvedAt ?? approval.createdAt ?? ''),
-      status: approval.status,
-      autoPhase: approvalAutoPhase(approval),
-      approval,
-      chatId: threadRef.chatId,
-      threadId: threadRef.threadId,
-      thread: approval.thread || approval.target,
-      about: approval.target,
-      approvalId: approval.id,
-    })
+    items.push(buildApprovalItem(approval, approvals, now))
   }
 
   for (const inputRequest of inputRequests) {
@@ -716,6 +721,7 @@ export const inboxOps = {
   }): Promise<GrantRow> {
     const db = getDb()
     if (!db) throw new Error('Database not connected')
+    if (isAgentSignInAction(input.approval.action)) throw new Error('A sign-in cannot be granted')
     const now = new Date()
     const shape = grantShapeForApproval(input.approval, input.fileTarget)
     const target = shape.target.split('#', 1)[0] || shape.target
@@ -799,12 +805,32 @@ export const inboxOps = {
   },
 }
 
+/** The current time, renewed whenever a pending sign-in runs out. */
+function useSignInClock(approvals: readonly ApprovalRow[] | undefined, enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!enabled) return
+    const expiries = (approvals ?? []).flatMap((approval) => {
+      if (approval.status !== 'pending' || !isAgentSignInAction(approval.action)) return []
+      const expiresAt = signInExpiry(approval)
+      return expiresAt !== null && expiresAt > now ? [expiresAt] : []
+    })
+    if (expiries.length === 0) return
+    const next = Math.min(...expiries)
+    // Browsers fire at once for delays past 32 bits; waking early only re-arms the timer.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, next - Date.now()), 2 ** 31 - 1))
+    return () => clearTimeout(timer)
+  }, [approvals, enabled, now])
+  return now
+}
+
 export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?: boolean }) {
   const approvals = useLiveQuery(approvalCollection)
   const audits = useLiveQuery(auditCollection)
   const notifications = useLiveQuery(inboxNotificationCollection)
   const inputRequests = useLiveQuery(inputRequestCollection)
   const enabled = options?.enabled ?? true
+  const now = useSignInClock(approvals.data as ApprovalRow[] | undefined, enabled)
   const data = useMemo(() => {
     if (!enabled) return []
     return filterInboxItems(buildInboxItems(
@@ -812,8 +838,9 @@ export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?:
       (approvals.data ?? []) as ApprovalRow[],
       (inputRequests.data ?? []) as InputRequestRow[],
       (audits.data ?? []) as AuditRow[],
+      now,
     ), filter)
-  }, [approvals.data, audits.data, enabled, filter, inputRequests.data, notifications.data])
+  }, [approvals.data, audits.data, enabled, filter, inputRequests.data, notifications.data, now])
 
   return {
     data,
@@ -872,6 +899,8 @@ export async function continueRuntimeAfterApproval(input: {
   webId: string
   authFetch?: typeof fetch
 }): Promise<void> {
+  // The device that asked reads the answer itself; the sealed code goes nowhere else.
+  if (isAgentSignInAction(input.approval.action)) return
   const runtimeSessionId = extractRuntimeSessionIdFromRef(input.approval.session)
   const threadId = extractApprovalRuntimeThreadId(input.approval)
   const isServiceMode = typeof window !== 'undefined' && !!(window as Window & { __LINX_SERVICE__?: boolean }).__LINX_SERVICE__

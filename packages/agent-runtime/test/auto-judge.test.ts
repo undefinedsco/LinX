@@ -262,3 +262,12 @@ test('grant rows carry the high-impact confirmation in their tags', () => {
   })
   assert.equal(toAutoJudgeGrant({ id: 'g2', target: null, action: SEND }), null)
 })
+
+test('LinX never decides a sign-in: only the person can fetch the code', () => {
+  const approval = { status: 'pending', action: 'urn:xpod:acp:sign-in:claude', context: null }
+  assert.equal(needsAutoJudgePlan(approval), false)
+  const plan = planAutoJudge({ request: readFile, grants: [grant()], confidence: 'high', now: NOW })
+  if (plan.mode !== 'auto') assert.fail('expected an automatic plan')
+  const patch = buildAutoJudgeWaitingPatch({ approval, plan, agentIri: AGENT, now: NOW })
+  assert.equal(isAutoJudgeDue({ ...approval, ...patch }, new Date('2026-10-12T00:00:00.000Z')), false)
+})

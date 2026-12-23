@@ -7,9 +7,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SlideToApprove } from '@/components/ui/slide-to-approve'
 import { Textarea } from '@/components/ui/textarea'
 import { formatLoginErrorForUser } from '@/modules/login/error-messages'
+import { isAgentSignInAction } from '../domain/agent-sign-in'
 import type { InboxItem } from '../domain/inbox-item'
 import type { InputRequestOption } from '../domain/input-request'
 import type { AuditPresentation } from '../domain/presentation'
+import { AgentSignInForm } from './AgentSignInForm'
 
 /** What the detail shows when LinX is waiting to approve, or already did. */
 export type InboxAutoDetail =
@@ -48,6 +50,7 @@ function readableTargetName(target: string | null | undefined): string {
 }
 
 function badgeLabel(item: InboxItem): string {
+  if (item.signIn) return '认证请求'
   if (item.kind === 'approval') return '授权请求'
   if (item.kind === 'input_request') return '需要输入'
   if (item.category === 'auth_required') return '认证请求'
@@ -72,6 +75,11 @@ export interface InboxDetailProps {
   setNoteOpen?: (open: boolean) => void
   isPendingApproval: boolean
   isPendingAuthRequired: boolean
+  isPendingSignIn?: boolean
+  signInBusy?: 'code' | 'reject' | null
+  signInError?: string | null
+  handleSubmitSignInCode?: (code: string | null, publicKey: string) => void
+  handleGiveUpSignIn?: () => void
   isResolvedAuthRequired: boolean
   isPendingInputRequest?: boolean
   inputRequestForm?: InboxInputRequestForm | null
@@ -112,6 +120,11 @@ export function InboxDetail({
   setNoteOpen,
   isPendingApproval,
   isPendingAuthRequired,
+  isPendingSignIn = false,
+  signInBusy = null,
+  signInError = null,
+  handleSubmitSignInCode,
+  handleGiveUpSignIn,
   isResolvedAuthRequired,
   isPendingInputRequest = false,
   inputRequestForm = null,
@@ -139,6 +152,8 @@ export function InboxDetail({
   handleOpenConversation,
   formatAuditActorRole,
 }: InboxDetailProps) {
+  // Its answer is a sealed login code, not a note, and handing one in approves nothing.
+  const isSignInApproval = isAgentSignInAction(selectedItem.approval?.action)
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">
@@ -152,7 +167,7 @@ export function InboxDetail({
               {statusLabel && <Badge variant="outline">{statusLabel}</Badge>}
               {autoDetail?.kind === 'approved' ? (
                 <Badge variant="secondary" data-testid="inbox-decision-source-badge">按你习惯代放行</Badge>
-              ) : selectedItem.approval && selectedItem.approval.status === 'approved' ? (
+              ) : selectedItem.approval && !isSignInApproval && selectedItem.approval.status === 'approved' ? (
                 <Badge variant="outline" data-testid="inbox-decision-source-badge">你已批准</Badge>
               ) : null}
             </div>
@@ -204,7 +219,21 @@ export function InboxDetail({
               </div>
             )}
 
-            {selectedItem.approval && (
+            {isPendingSignIn && selectedItem.signIn && (
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <AgentSignInForm
+                  key={selectedItem.id}
+                  signIn={selectedItem.signIn}
+                  disabled={isMutating}
+                  busy={signInBusy}
+                  error={signInError}
+                  onSubmitCode={(code, publicKey) => handleSubmitSignInCode?.(code, publicKey)}
+                  onGiveUp={() => handleGiveUpSignIn?.()}
+                />
+              </div>
+            )}
+
+            {selectedItem.approval && !isSignInApproval && (
               <div className="grid gap-4 rounded-xl border border-border/50 bg-muted/20 p-4 sm:grid-cols-2">
                 <div>
                   <div className="text-xs text-muted-foreground">工具</div>
