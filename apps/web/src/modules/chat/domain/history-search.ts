@@ -3,6 +3,8 @@ export type HistoryTab = 'all' | 'file' | 'image'
 
 export interface HistoryMessage {
   id: string
+  role?: string | null
+  status?: string | null
   content?: string | null
   createdAt?: string | Date | null
 }
@@ -19,7 +21,13 @@ export function searchHistoryText(messages: readonly HistoryMessage[], query: st
   const term = query.trim().toLocaleLowerCase()
   if (!term) return []
   return messages
-    .filter((message) => typeof message.content === 'string' && message.content.toLocaleLowerCase().includes(term))
+    .filter((message) => {
+      if (message.role === 'system') return false
+      if (message.status === 'failed' || message.status === 'in_progress') return false
+      if (typeof message.content !== 'string') return false
+      if (message.status === 'incomplete' && message.content.trim() === '已停止生成。') return false
+      return message.content.toLocaleLowerCase().includes(term)
+    })
     .slice(0, limit)
 }
 

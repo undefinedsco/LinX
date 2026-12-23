@@ -1864,13 +1864,16 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
       }
     } catch (error: any) {
+      const aborted = isAbortError(error)
       const serviceAccessRequired = error instanceof ServiceAccessRequiredError
       if (serviceAccessRequired) await this.onServiceAccessRequired?.()
-      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !isAbortError(error)
+      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !aborted
       const searchErrorMessage = error instanceof Error ? error.message : ''
       const retryableGenerationFailure = isRetryableGenerationError(error)
       const userFacingMessage = serviceAccessRequired
         ? '需要授权 Xpod AI 服务访问模型配置。授权后请重新发送。'
+        : error instanceof ToolTextError
+        ? error.message
         : error instanceof MatrixUserFacingError
         ? error.message
         : error instanceof ProviderCapabilityError
@@ -1882,13 +1885,26 @@ export class LocalChatKitService {
         : retryableGenerationFailure
         ? '网络或 AI 上游暂不可用，请稍后重试。'
         : formatErrorForUser(error, '消息生成失败。请稍后重试。')
+      const errorCode = serviceAccessRequired
+        ? 'service_access_required'
+        : error instanceof ToolTextError
+        ? 'tool_text_error'
+        : error instanceof MatrixUserFacingError
+        ? 'matrix_error'
+        : error instanceof ProviderCapabilityError
+        ? 'provider_capability_error'
+        : webSearchFailed
+        ? 'web_search_error'
+        : retryableGenerationFailure
+        ? 'retryable_generation_error'
+        : 'generation_error'
       if (webSearchFailed) {
         // Search capability failures are already represented as an inline,
         // retryable assistant item. Emitting a ChatKit stream error as well
         // adds an unrelated generic error card and makes a known upstream
         // capability gap look like a broken conversation.
         console.warn('[LocalChatKitService] Web search unavailable:', userFacingMessage)
-      } else if (!isAbortError(error)) {
+      } else if (!aborted) {
         console.error('[LocalChatKitService] AI/runtime response failed:', error)
       }
       if (webSearchFailed) {
@@ -1898,14 +1914,22 @@ export class LocalChatKitService {
           text: '联网搜索失败',
         } as ThreadStreamEvent
       }
-      assistantItem.content = [{
-        type: 'output_text',
-        text: error instanceof ToolTextError ? error.message : fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
-        annotations: [],
-      }]
+      // Keep assistant.content strictly to real generated output — never write
+      // error prose or cancellation notices into conversation content.
+      const realText = error instanceof ToolTextError ? '' : fullText
+      assistantItem.content = realText
+        ? [{ type: 'output_text', text: realText, annotations }]
+        : []
       // A stop keeps its partial text as 'incomplete'; a failure is marked
-      // 'failed' so a reloaded conversation can still offer 重试.
-      assistantItem.status = isAbortError(error) ? 'incomplete' : 'failed'
+      // 'failed' with structured error metadata so live and reloaded turns render identically.
+      assistantItem.status = aborted ? 'incomplete' : 'failed'
+      assistantItem.error = aborted
+        ? undefined
+        : {
+            code: errorCode,
+            message: userFacingMessage,
+            retryable: retryableGenerationFailure,
+          }
       await ensureAssistantPersisted()
       await this.store.saveItem(thread.id, assistantItem, context)
       // ChatKit owns the UI transition for a cancelled request. Sending a
@@ -1913,14 +1937,14 @@ export class LocalChatKitService {
       // renderer process the same cancellation twice and can trigger a React
       // update loop. Persist the partial item for refresh recovery, then let
       // the cancelled stream close without another UI event.
-      if (isAbortError(error)) return
+      if (aborted) return
       yield { type: 'thread.item.done', item: assistantItem }
       if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
       yield {
         type: 'error',
         error: {
-          code: 'generation_error',
+          code: errorCode,
           message: userFacingMessage,
         },
       } as ThreadStreamEvent
@@ -3727,13 +3751,15 @@ export class LocalChatKitService {
           })
         }
       } else if (item.type === 'assistant_message') {
+        if (item.status === 'failed' || item.status === 'in_progress') continue
         const text = (item as any).content
           .filter((contentPart: any) => contentPart.type === 'output_text')
           .map((contentPart: any) => contentPart.text)
           .join('\n')
-        if (text) {
-          conversation.push({ role: 'assistant', content: text })
-        }
+        const trimmed = text.trim()
+        if (!trimmed) continue
+        if (item.status === 'incomplete' && trimmed === '已停止生成。') continue
+        conversation.push({ role: 'assistant', content: text })
       }
     }
 

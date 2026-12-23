@@ -91,6 +91,39 @@ describe('ChatKit stream → AG-UI', () => {
     const out = translator.stop()
     expect(out.at(-1)).toMatchObject({ type: 'RUN_FINISHED', outcome: { type: 'cancelled' } })
   })
+
+  it('emits RUN_ERROR directly from a failed assistant_message done item and cancelled from an empty incomplete item', () => {
+    const failedEvents = translate([
+      { type: 'thread.item.added', item: assistant('') },
+      {
+        type: 'thread.item.done',
+        item: {
+          ...assistant(''),
+          content: [],
+          status: 'failed',
+          error: { code: 'retryable_generation_error', message: '网络暂不可用，请重试。', retryable: true },
+        },
+      },
+    ])
+    expect(failedEvents.some((event) => event.type === 'TEXT_MESSAGE_CONTENT')).toBe(false)
+    expect(failedEvents.at(-1)).toMatchObject({
+      type: 'RUN_ERROR',
+      code: 'retryable_generation_error',
+      message: '网络暂不可用，请重试。',
+    })
+
+    const cancelledEvents = translate([
+      { type: 'thread.item.added', item: assistant('') },
+      {
+        type: 'thread.item.done',
+        item: { ...assistant(''), content: [], status: 'incomplete' },
+      },
+    ])
+    expect(cancelledEvents.at(-1)).toMatchObject({
+      type: 'RUN_FINISHED',
+      outcome: { type: 'cancelled' },
+    })
+  })
 })
 
 describe('Pod items → AG-UI history', () => {

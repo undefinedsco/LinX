@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { renderConversationHtml, renderConversationMarkdown } from './conversation-export'
+import { searchHistoryText } from './history-search'
 
 describe('conversation export', () => {
   it('exports user and assistant messages while excluding selected messages and tool internals by default', () => {
@@ -51,5 +52,25 @@ describe('conversation export', () => {
 
     expect(renderConversationMarkdown(messages, { title: 'Technical export' })).toContain(content)
     expect(renderConversationHtml(messages, { title: 'Technical export' })).toContain(content)
+  })
+
+  it('skips system, failed, and in_progress rows in export and history search', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: '关键词：用户消息' },
+      { id: 's1', role: 'system', content: '关键词：系统提示' },
+      { id: 'f1', role: 'assistant', status: 'failed', content: '关键词：失败提示' },
+      { id: 'p1', role: 'assistant', status: 'in_progress', content: '关键词：生成中' },
+      { id: 'a1', role: 'assistant', status: 'completed', content: '关键词：有效回复' },
+    ]
+
+    const markdown = renderConversationMarkdown(messages, { title: 'Clean Export' })
+    expect(markdown).toContain('关键词：用户消息')
+    expect(markdown).toContain('关键词：有效回复')
+    expect(markdown).not.toContain('系统提示')
+    expect(markdown).not.toContain('失败提示')
+    expect(markdown).not.toContain('生成中')
+
+    const hits = searchHistoryText(messages, '关键词')
+    expect(hits.map((item) => item.id)).toEqual(['u1', 'a1'])
   })
 })

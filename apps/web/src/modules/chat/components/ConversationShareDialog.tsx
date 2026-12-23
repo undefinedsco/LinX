@@ -47,7 +47,12 @@ export function ConversationShareDialog(props: ConversationShareDialogProps) {
   const [error, setError] = useState<string | null>(null)
   const [copiedShareId, setCopiedShareId] = useState<string | null>(null)
   const exportOptions = useMemo(() => ({ title: props.title, includeToolDetails, excludedMessageIds }), [excludedMessageIds, includeToolDetails, props.title])
-  const visibleMessages = props.messages.filter((message) => message.role === 'user' || message.role === 'assistant')
+  const visibleMessages = props.messages.filter((message) => {
+    if (message.role !== 'user' && message.role !== 'assistant') return false
+    if (message.status === 'failed' || message.status === 'in_progress') return false
+    if (message.role === 'assistant' && !(message.content ?? '').trim()) return false
+    return true
+  })
   const includedMessageCount = visibleMessages.filter((message, index) => (
     !excludedMessageIds.has(message.id ?? `message-${index}`)
   )).length

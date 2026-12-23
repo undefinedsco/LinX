@@ -191,14 +191,14 @@ describe('LinxConversationAgent requests', () => {
     }))
     expect(requests[0]).toMatchObject({ type: 'threads.custom_action', params: { action: { type: 'message.regenerate' } } })
   })
-  it('passes the composer\'s web search choice with the next new message only', async () => {
+  it('passes the composer\'s web search choice across messages while active until turned off', async () => {
     const requests: StreamingReq[] = []
     let on = true
     const agent = new LinxConversationAgent({
       localThreadId: 't1',
       threadUri: THREAD,
       backend: backend([], requests),
-      takeInferenceOptions: () => { const options = on ? { tool_choice: { id: 'web_search' } } : undefined; on = false; return options },
+      takeInferenceOptions: () => (on ? { tool_choice: { id: 'web_search' } } : undefined),
     })
     for (const id of ['local-1', 'local-2']) {
       await drain(agent.stream({
@@ -207,11 +207,18 @@ describe('LinxConversationAgent requests', () => {
         messages: [{ id, role: 'user', content: '查一下' }],
       }))
     }
+    on = false
+    await drain(agent.stream({
+      threadId: THREAD,
+      runId: 'r',
+      messages: [{ id: 'local-3', role: 'user', content: '不用搜了' }],
+    }))
     expect(requests[0]).toMatchObject({ params: { input: { inference_options: { tool_choice: { id: 'web_search' } } } } })
-    expect(requests[1]).toMatchObject({ params: { input: { inference_options: {} } } })
+    expect(requests[1]).toMatchObject({ params: { input: { inference_options: { tool_choice: { id: 'web_search' } } } } })
+    expect(requests[2]).toMatchObject({ params: { input: { inference_options: {} } } })
   })
 
-  it('tells a failed answer from a stopped one when the topic is read again', async () => {
+  it('tells a failed answer (structured or legacy) from a stopped one when the topic is read again', async () => {
     const base = backend([])
     const agent = new LinxConversationAgent({
       localThreadId: 't1',
@@ -222,14 +229,24 @@ describe('LinxConversationAgent requests', () => {
           thread: { id: 't1', status: { type: 'active' }, created_at: 0, updated_at: 0 },
           threadUri: THREAD,
           items: [
-            { uri: 'https://alice.example/failed', item: { ...item('i2', '消息生成失败。请稍后重试。'), status: 'failed' } as ThreadItem },
-            { uri: 'https://alice.example/stopped', item: { ...item('i3', '已停止生成。'), status: 'incomplete' } as ThreadItem },
+            { uri: 'https://alice.example/failed-structured', item: { id: 'i1', thread_id: 't1', type: 'assistant_message', content: [], status: 'failed', error: { code: 'generation_error', message: '上游超时' }, created_at: 1 } as ThreadItem },
+            { uri: 'https://alice.example/failed-legacy', item: { ...item('i2', '消息生成失败。请稍后重试。'), status: 'failed' } as ThreadItem },
+            { uri: 'https://alice.example/stopped', item: { id: 'i3', thread_id: 't1', type: 'assistant_message', content: [], status: 'incomplete', created_at: 2 } as ThreadItem },
           ],
         }),
       },
     })
     const loaded = await agent.load()
-    expect([...loaded.failedByUri.keys()]).toEqual(['https://alice.example/failed'])
+    expect([...loaded.failedByUri.entries()]).toEqual([
+      ['https://alice.example/failed-structured', '上游超时'],
+      ['https://alice.example/failed-legacy', '消息生成失败。请稍后重试。'],
+    ])
+    expect([...(loaded.cancelledUris ?? [])]).toEqual(['https://alice.example/stopped'])
+    expect(loaded.messages).toEqual([
+      { id: 'https://alice.example/failed-structured', role: 'assistant', content: '' },
+      { id: 'https://alice.example/failed-legacy', role: 'assistant', content: '' },
+      { id: 'https://alice.example/stopped', role: 'assistant', content: '' },
+    ])
   })
 })
 

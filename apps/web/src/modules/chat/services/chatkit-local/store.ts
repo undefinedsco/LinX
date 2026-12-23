@@ -452,10 +452,11 @@ function parseStoredThreadItem(value: unknown, fallbackThreadId: string, fallbac
       : parsedValue
     ) as Partial<ThreadItem> | null
     const isStoredMessage = parsed?.type === 'user_message' || parsed?.type === 'assistant_message'
+    const isStoredSystemNotice = parsed?.type === 'system_notice' && typeof (parsed as any).content === 'string'
     const isStoredToolCall = parsed?.type === 'client_tool_call' && typeof (parsed as any).call_id === 'string'
     const isStoredGeneratedImage = parsed?.type === 'generated_image'
       && ((parsed as any).image === null || typeof (parsed as any).image?.id === 'string')
-    if (!parsed || (!isStoredMessage && !isStoredToolCall && !isStoredGeneratedImage)) {
+    if (!parsed || (!isStoredMessage && !isStoredSystemNotice && !isStoredToolCall && !isStoredGeneratedImage)) {
       return null
     }
 
@@ -555,6 +556,7 @@ function threadItemToMessageRecord(item: ThreadItem): {
       ))
     const hasExtendedState = Array.isArray(item.attachments) && item.attachments.length > 0
       || typeof (item as ThreadItem & { feedback?: unknown }).feedback === 'string'
+      || Boolean(item.error)
       || hasConversationMetadata
       || hasAnnotations
       || Array.isArray((item as ThreadItem & { artifacts?: unknown }).artifacts)
@@ -574,12 +576,14 @@ function threadItemToMessageRecord(item: ThreadItem): {
       ? (item as any).name || item.type
       : item.type === 'generated_image'
         ? item.attachment?.name ?? item.image?.id ?? item.type
-        : JSON.stringify(item),
+        : item.type === 'system_notice'
+          ? item.content
+          : JSON.stringify(item),
     role: MessageRole.SYSTEM,
     status: typeof (item as any).status === 'string' ? (item as any).status : null,
     richContent: item.type === 'client_tool_call'
       ? createClientToolCallRichContent(item)
-      : JSON.stringify(item),
+      : JSON.stringify(storageItem),
   }
 }
 
@@ -607,12 +611,24 @@ function messageRecordToItem(record: any, threadId: string): ThreadItem {
       created_at: createdAt,
     } as ThreadItem
   }
+  if (record.role === MessageRole.SYSTEM) {
+    return {
+      id: itemId,
+      thread_id: threadId,
+      ...(maker ? { maker } : {}),
+      type: 'system_notice',
+      content: typeof record.content === 'string' ? record.content : '',
+      ...(typeof record.status === 'string' && record.status ? { status: record.status } : {}),
+      created_at: createdAt,
+    } as ThreadItem
+  }
+  const assistantText = typeof record.content === 'string' ? record.content : ''
   return normalizeAssistantReplay({
     id: itemId,
     thread_id: threadId,
     ...(maker ? { maker } : {}),
     type: 'assistant_message',
-    content: [{ type: 'output_text', text: record.content || '', annotations: [] } as any],
+    content: assistantText ? [{ type: 'output_text', text: assistantText, annotations: [] } as any] : [],
     attachments: [],
     status: record.status || 'completed',
     created_at: createdAt,
@@ -624,7 +640,14 @@ function shouldUpdateAssistantSummary(
   previousItem: ThreadItem | undefined,
   nextRecord: ReturnType<typeof threadItemToMessageRecord>,
 ): boolean {
-  if (item.type !== 'assistant_message' || nextRecord.status === 'in_progress') return false
+  if (
+    item.type !== 'assistant_message'
+    || nextRecord.status === MessageStatus.IN_PROGRESS
+    || nextRecord.status === MessageStatus.FAILED
+    || !nextRecord.content.trim()
+  ) {
+    return false
+  }
   if (!previousItem || previousItem.type !== 'assistant_message') return true
 
   const previousRecord = threadItemToMessageRecord(previousItem)
@@ -1624,7 +1647,16 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     this.recentlyCreatedIds.add(item.id)
     this.upsertCachedThreadItem(threadId, item)
     this.locallyMutatedThreadIds.add(threadId)
-    if (item.type === 'user_message' || (item.type === 'assistant_message' && status !== 'in_progress')) {
+    const shouldUpdateSummary = (
+      (item.type === 'user_message' && content.trim().length > 0)
+      || (
+        item.type === 'assistant_message'
+        && status !== MessageStatus.IN_PROGRESS
+        && status !== MessageStatus.FAILED
+        && content.trim().length > 0
+      )
+    )
+    if (shouldUpdateSummary) {
       await this.updateChatSummaryBestEffort(chatId, messageId, content, createdAt)
     }
   }

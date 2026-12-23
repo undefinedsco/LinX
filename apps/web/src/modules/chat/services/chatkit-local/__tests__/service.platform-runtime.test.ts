@@ -737,9 +737,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(progressTexts(events)).toContain('联网搜索失败')
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: '联网搜索暂不可用。请检查本地 xpod 的 AI 上游配置后重试。',
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: '联网搜索暂不可用。请检查本地 xpod 的 AI 上游配置后重试。',
+      }),
     }))
     expect(events).not.toContainEqual(expect.objectContaining({ type: 'error' }))
     expect(JSON.stringify(events)).not.toContain('TLS details')
@@ -819,9 +820,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(progressTexts(events)).toContain('联网搜索失败')
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: expect.stringContaining('未声明 Responses API 能力'),
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('未声明 Responses API 能力'),
+      }),
     }))
   })
 
@@ -934,7 +936,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(authFetch).not.toHaveBeenCalled()
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({ text: expect.stringContaining('未声明 图片输入 能力') })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('未声明 图片输入 能力'),
+      }),
     }))
   })
 
@@ -1470,9 +1475,10 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: expect.stringContaining('服务没有返回内容'),
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('服务没有返回内容'),
+      }),
     }))
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
@@ -1610,7 +1616,8 @@ describe('LocalChatKitService platform runtime routing', () => {
     const events = await sendMessage(service, { model: 'linx-lite' })
 
     expect(findAssistantDone(events)?.item?.status).toBe('failed')
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text)
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message)
       .toBe('网络或 AI 上游暂不可用，请稍后重试。')
     expect(events.some((event) => event.type === 'error')).toBe(false)
   })
@@ -1633,7 +1640,8 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     const events = await sendMessage(service, { model: 'linx-lite' })
 
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text)
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message)
       .toBe('当前模型密钥不可用，请在“模型服务”中重新验证。')
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
@@ -1665,7 +1673,8 @@ describe('LocalChatKitService platform runtime routing', () => {
     const events = await sendMessage(service, { model: 'linx-lite' })
 
     expect(onServiceAccessRequired).toHaveBeenCalledOnce()
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toContain('授权后请重新发送')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toContain('授权后请重新发送')
     expect(events.some((event) => event.type === 'error')).toBe(false)
   })
 
@@ -2287,7 +2296,8 @@ describe('LocalChatKitService platform runtime routing', () => {
       expect.objectContaining({ method: 'POST' }),
     )
     expect(providerFetch).not.toHaveBeenCalled()
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('还没有连接 AI 模型。请到 设置 → 模型连接 添加一个模型后再试。')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toBe('还没有连接 AI 模型。请到 设置 → 模型连接 添加一个模型后再试。')
   })
 
   it('surfaces shared credential query failures instead of pretending the API key is missing', async () => {
@@ -2312,7 +2322,8 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     expect(providerFetch).not.toHaveBeenCalled()
     expect(findAssistantDone(events)?.item?.status).toBe('failed')
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('消息生成失败。请稍后重试。')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toBe('消息生成失败。请稍后重试。')
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
       error: expect.objectContaining({
