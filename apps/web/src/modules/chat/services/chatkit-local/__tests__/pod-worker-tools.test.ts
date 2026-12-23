@@ -20,8 +20,10 @@ const finished: Row = {
   modified: '2026-12-22T10:00:00.000Z',
 }
 
-function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: number } = {}) {
+function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: number; statusOnWrite?: string } = {}) {
   const patches: Array<{ url: string; body: string }> = []
+  const puts: string[] = []
+  let version = 1
   const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url === `${POD}.data/task/-/sparql`) {
@@ -36,6 +38,22 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: numbe
     if (init?.method === 'PATCH') {
       patches.push({ url, body: String(init.body) })
       return new Response(null, { status: 205 })
+    }
+    if (url === INDEX && init?.method === 'PUT') {
+      if (options.statusOnWrite && version === 1) {
+        version += 1
+        rows = rows.map((row) => ({ ...row, status: options.statusOnWrite }))
+      }
+      if (new Headers(init.headers).get('If-Match') !== `"v${version}"`) return new Response('', { status: 412 })
+      puts.push(String(init.body))
+      return new Response(null, { status: 205 })
+    }
+    if (url === INDEX) {
+      const body = rows.map((row) =>
+        `<${row.task}> <https://undefineds.co/ns#status> "${row.status}" ; <http://purl.org/dc/terms/title> "${row.title}" .`)
+      const response = new Response(body.join('\n'), { headers: { 'Content-Type': 'text/turtle', ETag: `"v${version}"` } })
+      Object.defineProperty(response, 'url', { value: url })
+      return response
     }
     if (url === `${API}/v1/runs/device-pairings`) {
       return Response.json({
@@ -57,6 +75,7 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; podStatus?: numbe
   }
   return {
     patches,
+    puts,
     run: (name: string, args: Record<string, unknown> = {}) => executeTaskManagementTool(name, args, ctx),
   }
 }
@@ -86,7 +105,10 @@ describe('Task management tools with Pod workers', () => {
     expect(patches[0].body).toContain('udfs:executionDeviceId "worker-1"')
     expect(patches[0].body).toContain('udfs:runner "acp:claude"')
     expect(patches[0].body).toContain(`udfs:workspace <${LINX}>`)
-    const id = /<#(task-[0-9a-f]{12})> a udfs:Task/u.exec(patches[0].body)?.[1]
+    const id = /#(task-[0-9a-f]{12})> a udfs:Task/u.exec(patches[0].body)?.[1]
+    expect(patches[0].body).toContain(`<${INDEX}#${id}> a udfs:Task`)
+    expect(patches[0].body).toContain(`udfs:metadata <${INDEX}#${id}-meta>`)
+    expect(patches[0].body).not.toContain('<#')
     expect(output).toContain(`task_id: ${id}`)
     expect(output).toContain('尚未确认设备已开始')
   })
@@ -125,15 +147,22 @@ describe('Task management tools with Pod workers', () => {
     expect(output).toContain('可能不在线')
   })
 
-  it('cancels a running task and leaves a finished one alone', async () => {
-    const running = setup([{ ...finished, status: 'active' }])
+  it('cancels a running task and keeps the rest of the document', async () => {
+    const running = setup([{ ...finished, status: 'active' }, { ...finished, task: `${INDEX}#task-bbb`, title: '另一个', status: 'blocked' }])
     expect(await running.run('stop_run', { run_id: 'task-aaa' })).toContain('标记为取消')
-    expect(running.patches[0].url).toBe(INDEX)
-    expect(running.patches[0].body).toContain(`INSERT { <${INDEX}#task-aaa> udfs:status "cancelled" . }`)
+    expect(running.puts).toHaveLength(1)
+    expect(running.puts[0]).toContain('"cancelled"')
+    expect(running.puts[0]).not.toContain('"active"')
+    expect(running.puts[0]).toContain('"blocked"')
+    expect(running.puts[0]).toContain('另一个')
+  })
 
+  it('leaves a finished task alone, also when it finishes while being cancelled', async () => {
     const done = setup([finished])
     expect(await done.run('stop_run', { run_id: 'task-aaa' })).toContain('已经结束')
-    expect(done.patches).toHaveLength(0)
+    const racing = setup([{ ...finished, status: 'active' }], { statusOnWrite: 'completed' })
+    expect(await racing.run('stop_run', { run_id: 'task-aaa' })).toContain('已经结束')
+    expect([...done.puts, ...racing.puts]).toHaveLength(0)
   })
 
   it('shows a failed Pod read instead of claiming there are no devices', async () => {

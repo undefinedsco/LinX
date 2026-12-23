@@ -4,11 +4,22 @@
  * Such a machine has no address of its own, so it never shows up in the device
  * pairings. It polls the Pod for Tasks that name its device id, runs them in the
  * directories its owner approved there, and writes status and result back onto
- * the same Task. The wire format matches `xpod task dispatch` / `xpod task cancel`.
+ * the same Task. The fields match `xpod task dispatch` / `xpod task cancel`.
  */
 
+import {
+  getSolidDataset,
+  getStringNoLocaleAll,
+  getThing,
+  setStringNoLocale,
+  setThing,
+  solidDatasetAsTurtle,
+} from '@inrupt/solid-client'
+
 const TASK_CONTAINER = '.data/task/'
-const TASK_LIST_LIMIT = 200
+const TASK_LIST_LIMIT = 100
+const CANCEL_ATTEMPTS = 3
+const STATUS = 'https://undefineds.co/ns#status'
 
 const PREFIXES = [
   'PREFIX dcterms: <http://purl.org/dc/terms/>',
@@ -138,11 +149,15 @@ SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
 
   public async dispatch(input: PodWorkerDispatchInput): Promise<{ id: string }> {
     const id = `task-${crypto.randomUUID().replace(/-/gu, '').slice(0, 12)}`
+    const document = `${this.podUrl}${TASK_CONTAINER}index.ttl`
+    // Full IRIs: the server returned a freshly written `<#id>` unresolved, so readers could not match it.
+    const subject = `<${document}#${id}>`
+    const meta = `<${document}#${id}-meta>`
     const now = `${literal(new Date().toISOString())}^^xsd:dateTime`
     const title = input.title?.trim() || input.instruction.slice(0, 60)
-    await this.patch(`${this.podUrl}${TASK_CONTAINER}index.ttl`, `${PREFIXES}
+    await this.patch(document, `${PREFIXES}
 INSERT DATA {
-  <#${id}> a udfs:Task ;
+  ${subject} a udfs:Task ;
     udfs:instruction ${literal(input.instruction)} ;
     udfs:prompt ${literal(input.instruction)} ;
     udfs:status "active" ;
@@ -150,27 +165,48 @@ INSERT DATA {
     dcterms:modified ${now} ;
     dcterms:title ${literal(title)} ;
     udfs:workspace ${iri(input.workspace)} ;
-    udfs:metadata <#${id}-meta> .
-  <#${id}-meta> udfs:agentId "worker" ;
+    udfs:metadata ${meta} .
+  ${meta} udfs:agentId "worker" ;
     ${input.runner ? `udfs:runner ${literal(input.runner)} ;\n    ` : ''}${input.model ? `udfs:model ${literal(input.model)} ;\n    ` : ''}udfs:executionDeviceId ${literal(input.deviceId)} ;
     udfs:notifyOnFinish true .
 }`)
     return { id }
   }
 
-  /** The worker sees the cancelled Task on its next poll and stops the run. */
+  /**
+   * The worker sees the cancelled Task on its next poll and stops the run.
+   *
+   * Replaces the document it read instead of sending a PATCH: the hosted Pod
+   * kept the old status next to the new one, and the worker writes this
+   * document too, so a write based on a stale read has to be refused.
+   */
   public async cancel(task: PodWorkerTask): Promise<void> {
-    if (ENDED_STATUSES.has(task.status)) {
-      throw new Error(`任务 ${task.id} 已经结束（${describePodWorkerStatus(task)}），不需要停止。`)
+    const document = task.uri.split('#')[0]
+    for (let attempt = 0; attempt < CANCEL_ATTEMPTS; attempt += 1) {
+      let etag: string | null = null
+      const dataset = await getSolidDataset(document, {
+        fetch: async (input, init) => {
+          const response = await this.authFetch(input, { ...init, cache: 'no-store' })
+          etag = response.headers.get('ETag')
+          return response
+        },
+      })
+      const thing = getThing(dataset, task.uri)
+      if (!thing) throw new Error(`Pod 里已经没有任务 ${task.id}。`)
+      const status = getStringNoLocaleAll(thing, STATUS).find((value) => ENDED_STATUSES.has(value))
+      if (status) {
+        throw new Error(`任务 ${task.id} 已经结束（${describePodWorkerStatus({ status })}），不需要停止。`)
+      }
+      if (!etag) throw new Error('Pod 没有返回版本标识（ETag），无法安全取消任务。')
+      const response = await this.authFetch(document, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'text/turtle', 'If-Match': etag },
+        body: await solidDatasetAsTurtle(setThing(dataset, setStringNoLocale(thing, STATUS, 'cancelled'))),
+      })
+      if (response.ok) return
+      if (response.status !== 412) throw new Error(`写入 Pod 任务失败（HTTP ${response.status}）`)
     }
-    const subject = `<${task.uri}>`
-    await this.patch(task.uri.split('#')[0], `${PREFIXES}
-DELETE { ${subject} udfs:status ?oldStatus . }
-INSERT { ${subject} udfs:status "cancelled" . }
-WHERE {
-  ${subject} a udfs:Task .
-  OPTIONAL { ${subject} udfs:status ?oldStatus . }
-}`)
+    throw new Error(`任务 ${task.id} 正在被频繁更新，取消没有写入，请重试。`)
   }
 
   private async patch(url: string, body: string): Promise<void> {
