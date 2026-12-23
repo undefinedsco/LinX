@@ -34,9 +34,9 @@ export function InfoRow({
   )
   const content = (
     <>
-      <span className={cn('min-w-0 truncate', tone === 'danger' ? 'text-destructive' : 'text-foreground')}>{label}</span>
-      <span className="flex min-w-0 shrink-0 items-center gap-1 text-xs text-muted-foreground">
-        {value ? <span className="max-w-[160px] truncate">{value}</span> : null}
+      <span className={cn('shrink-0', tone === 'danger' ? 'text-destructive' : 'text-foreground')}>{label}</span>
+      <span className="flex min-w-0 items-center justify-end gap-1 text-xs text-muted-foreground">
+        {value ? <span className="min-w-0 truncate">{value}</span> : null}
         {onClick && tone !== 'danger' ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
       </span>
     </>
