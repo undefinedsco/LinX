@@ -81,7 +81,7 @@ export function CardSelectionToolbar({
       role="toolbar"
       aria-label="选中的文字"
       data-card-selection-toolbar="true"
-      className="absolute z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg ring-1 ring-black/5"
+      className="absolute z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
       style={{ left: selection.left, top: selection.top }}
       onMouseDown={(event) => event.preventDefault()}
     >
@@ -89,7 +89,7 @@ export function CardSelectionToolbar({
         <button
           key={label}
           type="button"
-          className="rounded-md px-2.5 py-1.5 font-medium hover:bg-muted"
+          className="rounded-md px-2.5 py-1.5 font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0"
           onClick={() => handler(selection.text)}
         >
           {label}

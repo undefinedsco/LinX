@@ -174,7 +174,7 @@ export function InboxList({
                 onKeyDown={(event) => onItemKeyDown(index, event)}
                 onClick={() => selectItem(item.id)}
                 className={cn(
-                  'block w-full px-4 py-2.5 text-left transition-colors',
+                  'block w-full px-4 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
                   isSelected ? 'bg-layout-list-selected' : 'hover:bg-layout-list-hover',
                 )}
               >
@@ -204,7 +204,7 @@ export function InboxList({
                     <button
                       type="button"
                       onClick={() => selectItem(row.id)}
-                      className={cn('block w-full text-left', row.id === selectedItemId && 'font-medium')}
+                      className={cn('block w-full rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0', row.id === selectedItemId && 'font-medium')}
                     >
                       <span className="block truncate text-sm text-foreground">{row.title}</span>
                       <span className="block truncate text-xs text-muted-foreground">
@@ -212,9 +212,9 @@ export function InboxList({
                       </span>
                     </button>
                     <div className="mt-1.5 flex gap-1.5">
-                      <button type="button" onClick={() => onApproveWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground hover:bg-layout-list-hover">现在批准</button>
-                      <button type="button" onClick={() => onRejectWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground hover:bg-layout-list-hover">拒绝</button>
-                      <button type="button" onClick={() => onTakeOverWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground hover:bg-layout-list-hover">我来判断</button>
+                      <button type="button" onClick={() => onApproveWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">现在批准</button>
+                      <button type="button" onClick={() => onRejectWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">拒绝</button>
+                      <button type="button" onClick={() => onTakeOverWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">我来判断</button>
                     </div>
                   </li>
                 ))}

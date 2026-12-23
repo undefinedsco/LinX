@@ -41,7 +41,7 @@ export type StructuredScalarEditorKind = 'text' | 'number' | 'date'
 
 function predicateValueEditorClassName(status: StructuredPredicateValueStatus | undefined, className?: string) {
   return cn(
-    'min-h-8 rounded-md border border-border/50 bg-background px-2 text-[11px] outline-none focus-within:border-primary/50',
+    'min-h-8 rounded-md border border-border/50 bg-background px-2 text-[11px] outline-none focus-within:border-ring focus-within:ring-1 focus-within:ring-ring focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0',
     status === 'pending' && 'border-primary/50 bg-primary/5',
     status === 'error' && 'border-destructive/60 bg-destructive/5 focus-within:border-destructive/70',
     className,
@@ -256,7 +256,7 @@ export function StructuredPredicateValueEditor({
           aria-label={ariaLabel}
           aria-expanded={expanded}
           aria-controls={predicateEditorChrome.listbox.id}
-          className="h-7 w-full bg-transparent outline-none"
+          className="h-7 w-full bg-transparent outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
           value={editor.draft}
           placeholder={predicateEditorChrome.input.placeholder}
           onChange={(event) => editor.setDraft(event.target.value)}
@@ -333,7 +333,7 @@ export function StructuredPredicateValueEditor({
             aria-label={ariaLabel}
             aria-expanded={expanded}
             aria-controls={predicateEditorChrome.listbox.id}
-            className="h-6 min-w-24 flex-1 bg-transparent outline-none placeholder:text-muted-foreground/70"
+            className="h-6 min-w-24 flex-1 bg-transparent outline-none focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-muted-foreground/70"
             value={editor.draft}
             placeholder={predicateEditorChrome.multiSelectInput.placeholder}
             onChange={(event) => editor.setDraft(event.target.value)}
@@ -440,7 +440,7 @@ export function StructuredScalarCellEditor({
         aria-label={ariaLabel}
         type={inputType}
         className={cn(
-          'h-6 min-w-0 flex-1 rounded border border-primary/30 bg-background px-1.5 text-[11px] text-foreground outline-none',
+          'h-6 min-w-0 flex-1 rounded border border-primary/30 bg-background px-1.5 text-[11px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0',
           className,
         )}
         value={value}
@@ -804,7 +804,7 @@ export function StructuredPredicateCellEditor({
       <input
         aria-label={ariaLabel}
         type="text"
-        className="h-6 min-w-0 flex-1 rounded border border-primary/30 bg-background px-1.5 text-[11px] text-foreground outline-none"
+        className="h-6 min-w-0 flex-1 rounded border border-primary/30 bg-background px-1.5 text-[11px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         onBlur={(event) => onCommit(event.currentTarget.value)}
@@ -914,7 +914,7 @@ export function StructuredEnumCellSelector({
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div
-        className="mb-2 flex min-h-8 flex-wrap items-center gap-1 rounded border border-border/40 bg-background px-1.5 py-1 focus-within:border-primary/50"
+        className="mb-2 flex min-h-8 flex-wrap items-center gap-1 rounded border border-border/40 bg-background px-1.5 py-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
         aria-label={selectorChrome.selectedValues.ariaLabel}
       >
         {selectorChrome.selectedValues.chips.map(({ value, ariaLabel, removeAction }) => (
@@ -942,7 +942,7 @@ export function StructuredEnumCellSelector({
           aria-autocomplete="list"
           aria-activedescendant={highlighted >= 0 ? `${listboxId}-option-${highlighted}` : undefined}
           autoFocus
-          className="h-6 min-w-24 flex-1 bg-transparent text-[11px] outline-none placeholder:text-muted-foreground/70"
+          className="h-6 min-w-24 flex-1 bg-transparent text-[11px] outline-none focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-muted-foreground/70"
           placeholder={selectorChrome.input.placeholder}
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
@@ -1006,7 +1006,7 @@ export function StructuredEnumCellSelector({
                 role="option"
                 aria-selected="true"
                 tabIndex={0}
-                className="px-1.5 py-0.5 text-[10px]"
+                className="rounded px-1.5 py-0.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0"
                 onClick={() => onAddOption(optionMenu.selectAction.value)}
                 onKeyDown={(event) => {
                   const action = planStructuredEnumSelectorOptionKeyAction({

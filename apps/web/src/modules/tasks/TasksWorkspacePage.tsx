@@ -579,7 +579,7 @@ export function TasksWorkspacePage() {
                     value={activeNode?.deviceId ?? ''}
                     onChange={(e) => setSelectedDeviceId(e.target.value)}
                     disabled={onlineNodes.length === 0}
-                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   >
                     {onlineNodes.length === 0 ? (
                       <option value="">暂无在线设备</option>
@@ -596,7 +596,7 @@ export function TasksWorkspacePage() {
                     value={selectedRunner}
                     onChange={(e) => setSelectedRunner(e.target.value)}
                     disabled={!activeNode || activeNode.runners.length === 0}
-                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   >
                     {!activeNode || activeNode.runners.length === 0 ? (
                       <option value="">无可用执行器</option>
@@ -612,7 +612,7 @@ export function TasksWorkspacePage() {
                     id="task-role"
                     value={selectedRole}
                     onChange={(e) => setSelectedRole(e.target.value === 'worker' ? 'worker' : 'superagent')}
-                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                   >
                     <option value="superagent">统筹拆解</option>
                     <option value="worker">直接执行</option>
@@ -671,12 +671,12 @@ export function TasksWorkspacePage() {
                   return (
                     <div
                       key={task.id}
-                      className="rounded-xl border border-border/70 bg-background/60 p-3"
+                      className="rounded-xl border border-border/70 bg-background/60 p-3 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
                     >
                       <button
                         type="button"
                         onClick={() => toggleExpandTask(task)}
-                        className="flex w-full items-start justify-between gap-2 text-left"
+                        className="flex w-full items-start justify-between gap-2 text-left outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">

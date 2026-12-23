@@ -378,7 +378,7 @@ function ProviderSelectionView({
                       disabled={localLoginStatus.active}
                       onClick={() => handleSelectCloudRegion(option.id)}
                       className={cn(
-                        'whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
+                        'whitespace-nowrap rounded px-3 py-1 text-xs font-medium outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed',
                         active
                           ? 'bg-background text-foreground shadow-xs'
                           : 'text-muted-foreground hover:text-foreground',
@@ -397,7 +397,7 @@ function ProviderSelectionView({
             disabled={localLoginStatus.active}
             onClick={connectSelectedCloud}
             data-pod-sign-in-primary="true"
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
           >
             {localLoginStatus.active ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
             使用 Xpod 登录
@@ -407,7 +407,7 @@ function ProviderSelectionView({
             type="button"
             disabled={localLoginStatus.active}
             onClick={() => setView('other')}
-            className="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            className="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
           >
             使用其他 Solid 空间
           </button>
@@ -466,7 +466,7 @@ function ProviderSelectionView({
               type="button"
               disabled={!choice.provider || localLoginStatus.active}
               onClick={() => choose(choice)}
-              className="flex w-full items-center gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="flex w-full items-center gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-3 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium text-foreground">{choice.title}</span>
@@ -495,7 +495,7 @@ function ProviderSelectionView({
                         disabled={localLoginStatus.active}
                         onClick={() => handleSelectCloudRegion(option.id)}
                         className={cn(
-                          'whitespace-nowrap rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed',
+                          'whitespace-nowrap rounded px-2.5 py-0.5 text-[11px] font-medium outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed',
                           active
                             ? 'bg-background text-foreground shadow-xs'
                             : 'text-muted-foreground hover:text-foreground',
@@ -590,7 +590,7 @@ function OtherSpaceView({
             key={provider.id}
             type="button"
             onClick={() => onConnect(provider.id)}
-            className="w-full rounded-lg border border-border/60 bg-muted/20 px-3 py-3 text-left hover:bg-muted/40 transition-colors cursor-pointer"
+            className="w-full rounded-lg border border-border/60 bg-muted/20 px-3 py-3 text-left outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -617,7 +617,7 @@ function OtherSpaceView({
             setCustomUrlError(null)
           }}
           onKeyDown={(event) => event.key === 'Enter' && handleAdd()}
-          className="w-full h-9 px-3 text-sm border border-border/60 rounded-lg bg-background focus:outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20"
+          className="w-full h-9 px-3 text-sm border border-border/60 rounded-lg bg-background outline-none focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
         />
         {customUrlError ? (
           <p id="custom-provider-url-error" role="alert" className="flex items-center gap-1.5 text-left text-xs text-destructive">

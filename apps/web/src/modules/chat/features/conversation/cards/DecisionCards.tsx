@@ -319,7 +319,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
       <button
         type="button"
         onClick={() => setDeferred(false)}
-        className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted/40"
+        className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
       >
         <span className="truncate">稍后处理：<span className="text-foreground">{question}</span></span>
         <span className="shrink-0 text-primary">展开</span>
@@ -345,7 +345,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
                 aria-checked={answer === option.value}
                 onClick={() => setAnswer(option.value)}
                 className={cn(
-                  'rounded-md border px-2.5 py-1 text-xs',
+                  'rounded-md border px-2.5 py-1 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0',
                   answer === option.value ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted/50',
                 )}
               >
@@ -361,7 +361,7 @@ export function InputBody({ item, onReask, onInterject }: DecisionCardProps & { 
             aria-label={question}
             value={answer}
             onChange={(event) => setAnswer(event.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
           />
         ) : (
           <Textarea

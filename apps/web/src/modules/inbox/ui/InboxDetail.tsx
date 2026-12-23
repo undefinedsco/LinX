@@ -415,7 +415,7 @@ export function InboxDetail({
                     {inputRequestForm.options.map((option) => (
                       <label
                         key={option.value}
-                        className="flex cursor-pointer items-center gap-2 rounded-md border border-border/60 bg-background px-3 py-1.5 text-sm has-[:checked]:border-primary has-[:checked]:text-primary"
+                        className="flex cursor-pointer items-center gap-2 rounded-md border border-border/60 bg-background px-3 py-1.5 text-sm has-[:checked]:border-primary has-[:checked]:text-primary focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
                       >
                         <input
                           type="radio"
@@ -423,7 +423,7 @@ export function InboxDetail({
                           value={option.value}
                           checked={inputAnswer === option.value}
                           onChange={() => setInputAnswer?.(option.value)}
-                          className="accent-primary"
+                          className="accent-primary outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
                         />
                         {option.label}
                       </label>
@@ -441,7 +441,7 @@ export function InboxDetail({
                       autoComplete="off"
                       value={inputAnswer}
                       onChange={(event) => setInputAnswer?.(event.target.value)}
-                      className="mt-2 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                      className="mt-2 h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
                     />
                   ) : (
                     <Textarea

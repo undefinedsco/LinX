@@ -77,7 +77,7 @@ export default function WhiteboardBodyEditor({
         <input
           autoFocus
           aria-label="卡片标题"
-          className="mb-1 w-full bg-transparent text-[13px] font-semibold outline-none"
+          className="mb-1 w-full bg-transparent text-[13px] font-semibold outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
           value={titleDraft}
           onChange={(event) => setTitleDraft(event.target.value)}
           onKeyDown={(event) => {
