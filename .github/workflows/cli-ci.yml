@@ -37,6 +37,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         node: [22]
 
+    env:
+      # Self-hosted Mac downloads from cli.inngest.com stall without a timeout. No step here starts
+      # Inngest, so inngest-cli skips its binary on macOS; ubuntu still installs all of it.
+      SKIP_POSTINSTALL: ${{ matrix.os == 'macos-latest' && '1' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,6 +52,7 @@ jobs:
           cache: yarn
 
       - name: Install
+        timeout-minutes: 20
         run: yarn install --frozen-lockfile --ignore-engines
 
       - name: Build CLI
