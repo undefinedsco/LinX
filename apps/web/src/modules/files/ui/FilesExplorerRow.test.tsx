@@ -68,7 +68,7 @@ describe('FilesExplorerRow', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps only the active row in the tab sequence', () => {
+  it('keeps the active row tabbable and gives selection a single background distinct from keyboard focus', () => {
     const { rerender } = render(
       <FilesExplorerRow
         uri="https://pod.example/public/docs/guide.md"
@@ -109,7 +109,13 @@ describe('FilesExplorerRow', () => {
         renderContextMenu={() => null}
       />,
     )
-    expect(screen.getByRole('treeitem', { name: 'guide.md' })).toHaveAttribute('tabindex', '0')
+    const active = screen.getByRole('treeitem', { name: 'guide.md' })
+    expect(active).toHaveAttribute('tabindex', '0')
+    expect(active).toHaveAttribute('aria-selected', 'true')
+    expect(active).toHaveClass('bg-layout-list-selected', 'focus-visible:ring-2')
+    // Keyboard focus is transient. A persistent inset would frame a selected row twice.
+    const selection = Array.from(active.classList).filter(token => !token.startsWith('focus-visible:'))
+    expect(selection.join(' ')).not.toMatch(/ring-inset|shadow-\[inset/)
   })
 
   it('moves DOM focus with keyboard navigation instead of only changing selection', async () => {

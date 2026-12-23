@@ -278,15 +278,6 @@ describe('Files shell alignment contract (2026-07-20 design)', () => {
     expect(source, 'row actions must be hidden until hover/focus/selected').toMatch(/group-hover|focus-within/)
   })
 
-  it('uses one quiet selected background for tree rows, never fill plus inset outline', () => {
-    expect(existsSync(explorerRowPath)).toBe(true)
-    if (!existsSync(explorerRowPath)) return
-
-    const source = readFileSync(explorerRowPath, 'utf8')
-
-    expect(source, 'selected rows must not combine a fill with an inset outline').not.toMatch(/ring-inset|shadow-\[inset/)
-  })
-
   it('moves DOM focus with arrow-key selection in the resource tree (roving focus)', () => {
     expect(existsSync(explorerControllerPath)).toBe(true)
     if (!existsSync(explorerControllerPath)) return
