@@ -171,7 +171,7 @@ export function ModelSelector({ value, onChange, type = 'chat', models: supplied
               placeholder="搜索模型..." 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 h-9 bg-muted/30 border-transparent focus:bg-background focus:border-primary/20 transition-all"
+              className="pl-9 h-9 bg-muted/30 border-transparent focus:bg-background transition-all"
               autoFocus
             />
           </div>
