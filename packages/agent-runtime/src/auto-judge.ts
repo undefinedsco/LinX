@@ -308,6 +308,7 @@ export interface AutoJudgeState {
 
 /** The Approval fields auto-judge reads and writes. Structural, so CLI and Web rows both fit. */
 export interface AutoJudgeApprovalLike {
+  action?: string | null
   status?: string | null
   assignedTo?: string | null
   leaseOwner?: string | null
@@ -403,8 +404,13 @@ export function autoJudgePhase(approval: AutoJudgeApprovalLike, now: Date): Auto
   return new Date(state.decideAt).getTime() <= now.getTime() ? 'due' : 'waiting'
 }
 
+/** Signing an agent in again takes a code only the person can fetch. */
+function needsPerson(approval: AutoJudgeApprovalLike): boolean {
+  return Boolean(approval.action?.startsWith('urn:xpod:acp:sign-in:'))
+}
+
 export function isAutoJudgeDue(approval: AutoJudgeApprovalLike, now: Date): boolean {
-  return autoJudgePhase(approval, now) === 'due'
+  return !needsPerson(approval) && autoJudgePhase(approval, now) === 'due'
 }
 
 /** Milliseconds until LinX approves; null when it is not waiting. */
@@ -417,7 +423,7 @@ export function autoJudgeRemainingMs(approval: AutoJudgeApprovalLike, now: Date)
 
 /** Whether nobody has planned this pending approval yet (a grant may now cover it). */
 export function needsAutoJudgePlan(approval: AutoJudgeApprovalLike): boolean {
-  if (approval.status !== 'pending') return false
+  if (approval.status !== 'pending' || needsPerson(approval)) return false
   if (readAutoJudgeState(approval)) return false
   // A request already assigned to someone else stays with them.
   return !approval.assignedTo

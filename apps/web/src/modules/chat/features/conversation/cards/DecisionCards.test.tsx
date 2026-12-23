@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { APPROVAL_URI, INPUT_URI, approvalItem, inbox, inputItem, loginItem, resetInbox } from './card-test-support'
+import { APPROVAL_URI, INPUT_URI, SIGN_IN_URI, approvalItem, inbox, inputItem, loginItem, resetInbox, signInItem } from './card-test-support'
 import { ApprovalCard, InputCard, LoginCard } from './DecisionCards'
 
 vi.mock('@/modules/inbox/collections', () => ({
@@ -117,5 +117,82 @@ describe('login card', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('没提交成功')
     fireEvent.click(screen.getByRole('button', { name: '稍后' }))
     expect(screen.getByText(/稍后处理/u)).toBeTruthy()
+  })
+})
+
+describe('agent sign-in card', () => {
+  const codeBox = () => screen.getByLabelText(/验证码粘贴到这里/u) as HTMLInputElement
+
+  it('hands the code back sealed, never as typed', async () => {
+    resetInbox([signInItem()])
+    render(<ApprovalCard uri={SIGN_IN_URI} />)
+    const link = screen.getByRole('link', { name: /去登录 Claude/u })
+    expect(link.getAttribute('href')).toBe('https://claude.com/cai/oauth/authorize?state=1')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    expect(screen.queryByRole('button', { name: '批准这一次' })).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.change(codeBox(), { target: { value: ' secret-code#state ' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
+    await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
+    const input = inbox.resolveApproval.mock.calls[0][0] as { decision: string; reason: string }
+    expect(input.decision).toBe('approved')
+    expect(input.reason).toMatch(/^v1\.[\w-]+\.[\w-]+\.[\w-]+$/u)
+    expect(JSON.stringify(input)).not.toContain('secret-code')
+  })
+
+  it('shows the code to type on the page and sends nothing back', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const request = { ...signInItem().signIn!.request!, url: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345' }
+    resetInbox([signInItem('pending', { signIn: { agentName: 'Codex', request } })])
+    render(<LoginCard uri={SIGN_IN_URI} />)
+    expect(screen.getByText('ABCD-12345')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
+    expect(writeText).toHaveBeenCalledWith('ABCD-12345')
+    expect(screen.getByRole('link', { name: /去登录 Codex/u }).getAttribute('href')).toBe(request.url)
+    fireEvent.click(screen.getByRole('button', { name: '登录好了' }))
+    await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
+    expect(inbox.resolveApproval.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: undefined })
+  })
+
+  it('refuses something that is not a code, and keeps the code when the write fails', async () => {
+    resetInbox([signInItem()])
+    inbox.resolveApproval = vi.fn(async () => { throw new Error('offline') })
+    render(<LoginCard uri={SIGN_IN_URI} />)
+    fireEvent.change(codeBox(), { target: { value: 'two words' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
+    expect(screen.getByRole('alert').textContent).toContain('验证码里不能有空格')
+    expect(inbox.resolveApproval).not.toHaveBeenCalled()
+    fireEvent.change(codeBox(), { target: { value: 'code' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('没提交成功')
+    expect(codeBox().value).toBe('code')
+  })
+
+  it('can be given up or put off', async () => {
+    resetInbox([signInItem()])
+    render(<LoginCard uri={SIGN_IN_URI} />)
+    fireEvent.click(screen.getByRole('button', { name: '稍后' }))
+    fireEvent.click(screen.getByRole('button', { name: /稍后处理/u }))
+    fireEvent.click(screen.getByRole('button', { name: '不登录了' }))
+    await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
+    expect(inbox.resolveApproval.mock.calls[0][0]).toMatchObject({ decision: 'rejected' })
+  })
+
+  it('offers no page to open when the request cannot be read', () => {
+    resetInbox([signInItem('pending', { signIn: { agentName: 'Claude', request: null } })])
+    render(<LoginCard uri={SIGN_IN_URI} />)
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.getByRole('button', { name: '不登录了' })).toBeTruthy()
+  })
+
+  it('says what happened without claiming the login finished', () => {
+    resetInbox([signInItem('approved')])
+    render(<ApprovalCard uri={SIGN_IN_URI} />)
+    expect(screen.getByRole('status').textContent).toContain('已提交')
+    expect(screen.getByRole('status').textContent).not.toContain('批准')
   })
 })
