@@ -23,7 +23,7 @@ export function AgentMethodDialogHost() {
     <Dialog open={agentId !== null} onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent
         data-testid="agent-method-dialog"
-        className="flex h-[min(720px,calc(100dvh-48px))] w-[min(720px,calc(100vw-32px))] max-w-none flex-col gap-0 overflow-hidden p-0"
+        className="flex h-[min(720px,calc(100dvh-24px))] w-[calc(100vw-24px)] max-w-[720px] flex-col gap-0 overflow-hidden p-0 sm:h-[min(720px,calc(100dvh-48px))] sm:w-[calc(100vw-32px)]"
       >
         <DialogTitle className="sr-only">做事的方法</DialogTitle>
         <DialogDescription className="sr-only">这个助手每次做事都会按这里来</DialogDescription>

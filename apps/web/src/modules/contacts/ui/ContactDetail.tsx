@@ -195,7 +195,7 @@ export function ContactDetail({ detail, space, sync, group, editing, creation, a
     return (
       <div className="flex-1 overflow-hidden flex">
         <div className="flex-1 overflow-y-auto">
-          <div className="max-w-xl mx-auto px-8 py-8 space-y-5">
+          <div className="max-w-xl mx-auto px-4 py-5 sm:px-8 sm:py-8 space-y-5">
             <div className="flex items-center gap-4">
               {isGroup ? (
                 <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-muted"><User className="h-6 w-6" aria-hidden="true" /></span>
@@ -247,23 +247,23 @@ export function ContactDetail({ detail, space, sync, group, editing, creation, a
                       <span className="ml-auto min-w-0 truncate text-muted-foreground">
                         {isReference ? '由对方管理，你看不到' : methodSummary || '还没有写'}
                       </span>
-                      {isReference ? <Lock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+                      {isReference ? <Lock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
                     </GroupRow>
                     {isReference ? null : (
                       <GroupRow label="执行条件" onClick={actions.onOpenCondition}>
-                        <span className="ml-auto text-muted-foreground">{modelLabel ?? '未设置'}</span>
-                        <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                        <span className="ml-auto min-w-0 truncate text-muted-foreground">{modelLabel ?? '未设置'}</span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       </GroupRow>
                     )}
                     {isOwnAssistant && agentId && renderGrants ? (
                       <GroupRow label="在你空间里的权限" onClick={() => editing.onOpen('grants')}>
-                        <ChevronRight className="ml-auto h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                        <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       </GroupRow>
                     ) : null}
                     <GroupRow label="账号">
-                      <span className="truncate">{detail.address ?? '暂时看不到'}</span>
+                      <span className="min-w-0 truncate">{detail.address ?? '暂时看不到'}</span>
                       {detail.fullAddress ? (
-                        <Button variant="outline" size="sm" className="ml-auto h-7 text-xs" onClick={() => actions.onCopyAddress(detail.fullAddress as string)}>复制地址</Button>
+                        <Button variant="outline" size="sm" className="ml-auto h-7 shrink-0 text-xs" onClick={() => actions.onCopyAddress(detail.fullAddress as string)}>复制地址</Button>
                       ) : null}
                     </GroupRow>
                   </GroupCard>
