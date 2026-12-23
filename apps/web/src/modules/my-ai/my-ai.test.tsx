@@ -82,6 +82,23 @@ describe('method dialog', () => {
     expect((screen.getByLabelText('补充说明') as HTMLTextAreaElement).value).toBe('花钱超过 500 元先问我')
     expect(screen.getByText('已保存')).toBeTruthy()
   })
+
+  it('keeps save actions in a dedicated bottom footer bar outside the scroll container', async () => {
+    useMyAIStore.setState({ methodDialogAgentId: 'agents/__secretary__/' })
+    render(<AgentMethodDialogHost />)
+
+    const footer = await screen.findByTestId('method-editor-footer')
+    expect(footer.className).toContain('shrink-0')
+    expect(footer.className).toContain('border-t')
+    expect(footer.textContent).toContain('已保存')
+
+    const heading = screen.getByRole('heading', { name: 'LinX 助手 · 做事的方法' })
+    expect(heading.parentElement?.className).toContain('pr-9')
+
+    fireEvent.change(screen.getByLabelText('目标'), { target: { value: '保持简洁' } })
+    expect(footer.textContent).toContain('有改动')
+    expect(footer.querySelectorAll('button')).toHaveLength(2)
+  })
 })
 
 describe('structured method editing', () => {

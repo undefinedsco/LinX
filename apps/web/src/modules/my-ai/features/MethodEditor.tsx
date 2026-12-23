@@ -61,33 +61,15 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* In the shell dialog the close button sits top-right; keep the actions clear of it. */}
-      <div
-        className={cn(
-          'flex shrink-0 flex-col gap-2.5 border-b border-border px-4 py-3 sm:min-h-12 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-2.5',
-          inDialog && 'sm:pr-14',
-        )}
-      >
-        <div className={cn('flex min-w-0 flex-col gap-0.5', inDialog && 'pr-9 sm:pr-0')}>
+      {/* In the shell dialog the close button sits top-right; keep the heading clear of it. */}
+      <div className="shrink-0 border-b border-border px-4 py-3 sm:px-6">
+        <div className={cn('flex min-w-0 flex-col gap-0.5', inDialog && 'pr-9')}>
           <h1 className="truncate text-sm font-semibold leading-5">
             {inDialog ? `${agent.name} · 做事的方法` : agent.name}
           </h1>
-          <span className="text-xs leading-4 text-muted-foreground sm:truncate">
+          <span className="truncate text-xs leading-4 text-muted-foreground">
             {agent.isDefault ? '默认方法 · 这个助手的所有会话都会用' : '这个助手的所有会话都会用'}
           </span>
-        </div>
-        <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-          {changed ? (
-            <>
-              <span className="whitespace-nowrap text-xs text-muted-foreground">有改动</span>
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={discard}>放弃</Button>
-                <Button size="sm" onClick={() => setIsReviewOpen(true)}>保存…</Button>
-              </div>
-            </>
-          ) : (
-            <span className="whitespace-nowrap text-xs text-muted-foreground">已保存</span>
-          )}
         </div>
       </div>
 
@@ -169,6 +151,21 @@ export function MethodEditor({ agent, inDialog = false }: { agent: MyAgent; inDi
             改方法不会给助手更多权限。能看的资料、能连的服务另外设置；对外发送、花钱、删除一定会先问你，这里关不掉。
           </p>
         </div>
+      </div>
+
+      <div
+        data-testid="method-editor-footer"
+        className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 border-t border-border bg-background px-4 py-3 sm:px-6"
+      >
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {changed ? '有改动' : '已保存'}
+        </span>
+        {changed ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" size="sm" onClick={discard}>放弃</Button>
+            <Button size="sm" onClick={() => setIsReviewOpen(true)}>保存…</Button>
+          </div>
+        ) : null}
       </div>
 
       <Dialog open={isReviewOpen} onOpenChange={setIsReviewOpen}>
