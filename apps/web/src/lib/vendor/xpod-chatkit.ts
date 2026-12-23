@@ -95,12 +95,28 @@ export interface UserMessageItem {
   created_at: number
 }
 
+export interface AssistantMessageError {
+  code?: string
+  message: string
+  retryable?: boolean
+}
+
 export interface AssistantMessageItem {
   id: string
   thread_id: string
   type: 'assistant_message'
   content: OutputTextContentPart[]
   attachments?: Attachment[]
+  status?: string
+  error?: AssistantMessageError
+  created_at: number
+}
+
+export interface SystemNoticeItem {
+  id: string
+  thread_id: string
+  type: 'system_notice'
+  content: string
   status?: string
   created_at: number
 }
@@ -118,7 +134,12 @@ export interface GeneratedImageItem {
   created_at: number
 }
 
-export type ThreadItem = UserMessageItem | AssistantMessageItem | ClientToolCallItem | GeneratedImageItem
+export type ThreadItem =
+  | UserMessageItem
+  | AssistantMessageItem
+  | ClientToolCallItem
+  | GeneratedImageItem
+  | SystemNoticeItem
 
 export type StoreItemType = ThreadItem['type']
 

@@ -139,7 +139,16 @@ const HOSTED_CLOUD_API_ORIGIN_BY_HOST: Readonly<Record<string, string>> = {
 }
 
 const HOSTED_CHATKIT_UNSUPPORTED_HTTP_STATUSES = new Set([404, 405, 501])
+const HOSTED_CHATKIT_FALLBACK_HTTP_STATUSES = new Set([400, 500, 502, 503])
 const HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN = /(?:^|[\s:,"'{(\[])(runtime_required|waiting_runner|caller_dpop_replay_unsupported)(?:$|[\s:,"'})\]])/iu
+const REASONING_EFFORT_RETRY_EXCLUDE_PATTERN = /(?:model_not_configured|invalid_api_key|authentication|unauthorized|insufficient_quota|rate_limit|context_length_exceeded)/iu
+
+function shouldRetryWithoutReasoningEffort(status: number, body: string): boolean {
+  if (status !== 400 && status !== 422 && status !== 500 && status !== 502) {
+    return false
+  }
+  return !REASONING_EFFORT_RETRY_EXCLUDE_PATTERN.test(body)
+}
 
 class HostedChatKitFallbackError extends Error {
   public readonly cacheUnsupported: boolean
@@ -205,6 +214,13 @@ function classifyHostedChatKitError(
       return {
         fallback: true,
         cacheUnsupported: !staleThreadNotFound,
+        serviceAccessMissing: false,
+      }
+    }
+    if (HOSTED_CHATKIT_FALLBACK_HTTP_STATUSES.has(status)) {
+      return {
+        fallback: true,
+        cacheUnsupported: false,
         serviceAccessMissing: false,
       }
     }
@@ -1732,9 +1748,15 @@ export class LocalChatKitService {
           inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
           platformModel ?? selectedModel,
         )
-        const effectiveInferenceOptions = effectiveReasoningEffort
-          ? { ...(inferenceOptions ?? {}), reasoning_effort: effectiveReasoningEffort }
+        const baseInferenceOptions = inferenceOptions && typeof inferenceOptions === 'object'
+          ? (() => {
+              const { reasoning_effort: _ignored, ...rest } = inferenceOptions
+              return rest
+            })()
           : inferenceOptions
+        const effectiveInferenceOptions = effectiveReasoningEffort
+          ? { ...(baseInferenceOptions ?? {}), reasoning_effort: effectiveReasoningEffort }
+          : baseInferenceOptions
 
         if (platformModel) {
           const enablePodDiskTools = Boolean(resolveCurrentPodBaseUrl(this.db))
@@ -1842,13 +1864,16 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
       }
     } catch (error: any) {
+      const aborted = isAbortError(error)
       const serviceAccessRequired = error instanceof ServiceAccessRequiredError
       if (serviceAccessRequired) await this.onServiceAccessRequired?.()
-      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !isAbortError(error)
+      const webSearchFailed = isWebSearchRequested(inferenceOptions) && !aborted
       const searchErrorMessage = error instanceof Error ? error.message : ''
       const retryableGenerationFailure = isRetryableGenerationError(error)
       const userFacingMessage = serviceAccessRequired
         ? '需要授权 Xpod AI 服务访问模型配置。授权后请重新发送。'
+        : error instanceof ToolTextError
+        ? error.message
         : error instanceof MatrixUserFacingError
         ? error.message
         : error instanceof ProviderCapabilityError
@@ -1860,13 +1885,26 @@ export class LocalChatKitService {
         : retryableGenerationFailure
         ? '网络或 AI 上游暂不可用，请稍后重试。'
         : formatErrorForUser(error, '消息生成失败。请稍后重试。')
+      const errorCode = serviceAccessRequired
+        ? 'service_access_required'
+        : error instanceof ToolTextError
+        ? 'tool_text_error'
+        : error instanceof MatrixUserFacingError
+        ? 'matrix_error'
+        : error instanceof ProviderCapabilityError
+        ? 'provider_capability_error'
+        : webSearchFailed
+        ? 'web_search_error'
+        : retryableGenerationFailure
+        ? 'retryable_generation_error'
+        : 'generation_error'
       if (webSearchFailed) {
         // Search capability failures are already represented as an inline,
         // retryable assistant item. Emitting a ChatKit stream error as well
         // adds an unrelated generic error card and makes a known upstream
         // capability gap look like a broken conversation.
         console.warn('[LocalChatKitService] Web search unavailable:', userFacingMessage)
-      } else if (!isAbortError(error)) {
+      } else if (!aborted) {
         console.error('[LocalChatKitService] AI/runtime response failed:', error)
       }
       if (webSearchFailed) {
@@ -1876,14 +1914,22 @@ export class LocalChatKitService {
           text: '联网搜索失败',
         } as ThreadStreamEvent
       }
-      assistantItem.content = [{
-        type: 'output_text',
-        text: error instanceof ToolTextError ? error.message : fullText || (isAbortError(error) ? '已停止生成。' : userFacingMessage),
-        annotations: [],
-      }]
+      // Keep assistant.content strictly to real generated output — never write
+      // error prose or cancellation notices into conversation content.
+      const realText = error instanceof ToolTextError ? '' : fullText
+      assistantItem.content = realText
+        ? [{ type: 'output_text', text: realText, annotations }]
+        : []
       // A stop keeps its partial text as 'incomplete'; a failure is marked
-      // 'failed' so a reloaded conversation can still offer 重试.
-      assistantItem.status = isAbortError(error) ? 'incomplete' : 'failed'
+      // 'failed' with structured error metadata so live and reloaded turns render identically.
+      assistantItem.status = aborted ? 'incomplete' : 'failed'
+      assistantItem.error = aborted
+        ? undefined
+        : {
+            code: errorCode,
+            message: userFacingMessage,
+            retryable: retryableGenerationFailure,
+          }
       await ensureAssistantPersisted()
       await this.store.saveItem(thread.id, assistantItem, context)
       // ChatKit owns the UI transition for a cancelled request. Sending a
@@ -1891,14 +1937,14 @@ export class LocalChatKitService {
       // renderer process the same cancellation twice and can trigger a React
       // update loop. Persist the partial item for refresh recovery, then let
       // the cancelled stream close without another UI event.
-      if (isAbortError(error)) return
+      if (aborted) return
       yield { type: 'thread.item.done', item: assistantItem }
       if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
       yield {
         type: 'error',
         error: {
-          code: 'generation_error',
+          code: errorCode,
           message: userFacingMessage,
         },
       } as ThreadStreamEvent
@@ -2121,8 +2167,12 @@ export class LocalChatKitService {
           if (code === 'service_access_missing') {
             throw new ServiceAccessRequiredError()
           }
-          if (!hasEmittedTextDelta && matchesHostedChatKitUnsupportedSignal(code, message)) {
-            throw new HostedChatKitFallbackError(code || message || 'hosted_chatkit_unsupported', true)
+          if (!hasEmittedTextDelta) {
+            const cacheUnsupported = matchesHostedChatKitUnsupportedSignal(code, message)
+            throw new HostedChatKitFallbackError(
+              code || message || 'hosted_chatkit_pre_delta_error',
+              cacheUnsupported,
+            )
           }
           throw new Error(message || '云端对话返回错误')
         }
@@ -3040,7 +3090,10 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const init: RequestInit = {
+    const reasoningEffort = typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
+      ? inferenceOptions.reasoning_effort
+      : undefined
+    const buildInit = (includeReasoningEffort: boolean): RequestInit => ({
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -3051,24 +3104,31 @@ export class LocalChatKitService {
         messages,
         stream: true,
         ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
-        ...(typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
-          ? { reasoning_effort: inferenceOptions.reasoning_effort }
-          : {}),
+        ...(includeReasoningEffort && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    }
+    })
 
     const sendRequest = (init: RequestInit) => (runtimeLocation === 'server'
       ? this.fetchServerOriginatedLinxRuntime(init)
       : this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init))
 
     // Retrying without tools leaves the model with instructions it cannot execute.
-    const response = await sendRequest(init)
+    let response = await sendRequest(buildInit(Boolean(reasoningEffort)))
+    let errorText: string | undefined
 
     if (!response.ok) {
-      const text = await response.text()
+      errorText = await response.text()
+      if (reasoningEffort && !signal?.aborted && shouldRetryWithoutReasoningEffort(response.status, errorText)) {
+        response = await sendRequest(buildInit(false))
+        errorText = response.ok ? undefined : await response.text()
+      }
+    }
+
+    if (!response.ok) {
+      const text = errorText ?? await response.text()
       if (response.status === 403 && hasServiceAccessMissingCode(text)) {
         throw new ServiceAccessRequiredError()
       }
@@ -3614,7 +3674,10 @@ export class LocalChatKitService {
     signal?: AbortSignal,
     tools?: readonly Record<string, unknown>[],
   ): AsyncIterable<ModelStreamChunk> {
-    const init: RequestInit = {
+    const reasoningEffort = typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
+      ? inferenceOptions.reasoning_effort
+      : undefined
+    const buildInit = (includeReasoningEffort: boolean): RequestInit => ({
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, text/plain, application/json',
@@ -3626,20 +3689,27 @@ export class LocalChatKitService {
         messages,
         stream: true,
         ...(tools?.length ? { tools, tool_choice: 'auto' } : {}),
-        ...(typeof inferenceOptions?.reasoning_effort === 'string' && inferenceOptions.reasoning_effort
-          ? { reasoning_effort: inferenceOptions.reasoning_effort }
-          : {}),
+        ...(includeReasoningEffort && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         temperature: inferenceOptions?.temperature ?? 0.7,
         max_tokens: inferenceOptions?.max_tokens ?? 2048,
       }),
       signal,
-    }
+    })
 
     // Retrying without tools leaves the model with instructions it cannot execute.
-    const response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, init)
+    let response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(Boolean(reasoningEffort)))
+    let errorText: string | undefined
 
     if (!response.ok) {
-      const text = await response.text()
+      errorText = await response.text()
+      if (reasoningEffort && !signal?.aborted && shouldRetryWithoutReasoningEffort(response.status, errorText)) {
+        response = await this.authFetch(`${this.resolveRuntimeBaseUrl()}/chat/completions`, buildInit(false))
+        errorText = response.ok ? undefined : await response.text()
+      }
+    }
+
+    if (!response.ok) {
+      const text = errorText ?? await response.text()
       if (response.status === 403 && hasServiceAccessMissingCode(text)) {
         throw new ServiceAccessRequiredError()
       }
@@ -3713,13 +3783,15 @@ export class LocalChatKitService {
           })
         }
       } else if (item.type === 'assistant_message') {
+        if (item.status === 'failed' || item.status === 'in_progress') continue
         const text = (item as any).content
           .filter((contentPart: any) => contentPart.type === 'output_text')
           .map((contentPart: any) => contentPart.text)
           .join('\n')
-        if (text) {
-          conversation.push({ role: 'assistant', content: text })
-        }
+        const trimmed = text.trim()
+        if (!trimmed) continue
+        if (item.status === 'incomplete' && trimmed === '已停止生成。') continue
+        conversation.push({ role: 'assistant', content: text })
       }
     }
 

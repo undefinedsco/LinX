@@ -148,11 +148,11 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               type="button"
               aria-label="生成图片"
               aria-pressed={imageGeneration}
-              title="生成图片（只用于下一条消息）"
+              title="生成图片（开启后持续生效，再次点击关闭）"
               onClick={() => setImageGeneration(!imageGeneration)}
               className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted', imageGeneration ? 'bg-primary/10 text-primary' : 'text-muted-foreground')}
             >
-              <ImagePlus className="h-4 w-4" aria-hidden="true" />{imageGeneration ? '图片' : null}
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />{imageGeneration ? '生成图片' : null}
             </button>
             <button type="button" aria-label="截图记录" title="截图记录" onClick={() => openDialog('capture')} className={cn(iconButton, 'max-md:hidden')}>
               <Camera className="h-4 w-4" aria-hidden="true" />
@@ -161,11 +161,11 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               type="button"
               aria-label="联网搜索"
               aria-pressed={webSearch}
-              title="联网搜索（只用于下一条消息）"
+              title="联网搜索（开启后持续生效，再次点击关闭）"
               onClick={() => setWebSearch(!webSearch)}
               className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted', webSearch ? 'bg-primary/10 text-primary' : 'text-muted-foreground')}
             >
-              <Globe className="h-4 w-4" aria-hidden="true" />{webSearch ? '搜索' : null}
+              <Globe className="h-4 w-4" aria-hidden="true" />{webSearch ? '联网搜索' : null}
             </button>
             <button
               type="button"

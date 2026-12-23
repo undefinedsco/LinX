@@ -149,10 +149,28 @@ export class ThreadEventTranslator {
 
   private assistantDone(item: Extract<ThreadItem, { type: 'assistant_message' }>): AgUiEvent[] {
     const messageId = this.uriOf(item.id)
+    const text = assistantText(item)
+    if (item.status === 'failed') {
+      const out: AgUiEvent[] = []
+      // Only flush real partial text when structured error metadata separates it from error prose.
+      if (item.error?.message && text) {
+        out.push(...this.map({
+          endpoint: 'linx',
+          type: 'message.completed',
+          payload: { messageId, text },
+        }))
+      }
+      const failureMessage = item.error?.message || text || '这次没有完成'
+      out.push(...this.mapper.fail(failureMessage, item.error?.code))
+      return out
+    }
+    if (item.status === 'incomplete' && !text.trim()) {
+      return this.mapper.finish({ type: 'cancelled' })
+    }
     const out = this.map({
       endpoint: 'linx',
       type: 'message.completed',
-      payload: { messageId, text: assistantText(item) },
+      payload: { messageId, text },
     })
     if (!this.sourcesSent.has(item.id)) {
       const sources = sourcesOfItem(item)

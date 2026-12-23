@@ -4,6 +4,7 @@ import { createConfirmedEntryTransferOverlayStore } from '../cache/entry-transfe
 import {
   createFilesEntryCacheCollection,
 } from '../cache/files-entry-cache'
+import { filesListingPersistence } from '../cache/files-listing-persistence'
 import {
   createFilesResourceCacheInvalidationCollection,
 } from '../cache/files-query-invalidation'
@@ -120,6 +121,7 @@ const {
 const filesResourceCollection = createResourceCollection({
   getDb,
   confirmedEntryTransferOverlays,
+  listingPersistence: filesListingPersistence,
 })
 
 export { filesResourceCollection }
@@ -127,9 +129,11 @@ export { filesResourceCollection }
 const filesResourceQueryCollection = createResourceQueryCollection({
   filesResourceCollection,
   filesResourceQueryKeys,
+  listingPersistence: filesListingPersistence,
 })
 
 export { filesResourceQueryCollection }
+export { filesListingPersistence }
 
 const filesSidecarQueryCollection = createSidecarQueryCollection({
   filesResourceQueryKeys,
@@ -168,9 +172,16 @@ export const sourceIngestCollection = createSourceIngestCollection({
   sourceIngestRefreshCacheCollection,
 })
 
+let lastInitializedPodRootUri: string | null = null
+
 export function initializeFilesCollections(db: SolidDatabase | null) {
   confirmedEntryTransferOverlays.clear()
   setFilesDatabaseGetter(() => db)
+  const nextPodRootUri = db ? filesResourceCollection.resolveCurrentPodRootUri(db) : null
+  if (lastInitializedPodRootUri && nextPodRootUri !== lastInitializedPodRootUri) {
+    filesListingPersistence.clear(lastInitializedPodRootUri)
+  }
+  lastInitializedPodRootUri = nextPodRootUri
 }
 
 export const filesOps = createFilesSubscriptionCollection({

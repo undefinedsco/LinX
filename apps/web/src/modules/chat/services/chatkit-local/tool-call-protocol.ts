@@ -170,9 +170,15 @@ export async function* guardToolText<T extends { text: string; annotations?: unk
 export function normalizeAssistantReplay(item: ThreadItem): ThreadItem {
   if (item.type !== 'assistant_message' || !Array.isArray(item.content)) return item
   if (!item.content.some(part => part.type === 'output_text' && containsLeakedToolMarkup(part.text))) return item
+  const message = new ToolTextError().message
   return {
     ...item,
     status: 'failed',
-    content: [{ type: 'output_text', text: new ToolTextError().message, annotations: [] }],
+    content: [],
+    error: {
+      code: 'tool_text_error',
+      message,
+      retryable: false,
+    },
   }
 }

@@ -121,6 +121,14 @@ export function useLoginController() {
   const webSilentRestoreAttemptedRef = useRef(false)
   const desktopRememberedAccountHydratedRef = useRef(false)
   const loginFinalizeGenerationRef = useRef(0)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
   const restore = useSessionRestore()
   const oidc = useOidcConnect()
   const embeddedAuthorization = useEmbeddedAuthorizationState()
@@ -494,69 +502,19 @@ export function useLoginController() {
 
     let cancelled = false
 
+    loginFinalizeGenerationRef.current += 1
     const finalizeGeneration = loginFinalizeGenerationRef.current
     const isFinalizeCurrent = () => finalizeGeneration === loginFinalizeGenerationRef.current
+    const isSameRememberedAccount = Boolean(
+      storedAccount?.webId
+      && session.info.webId
+      && normalizeWebId(storedAccount.webId) === normalizeWebId(session.info.webId)
+      && storedAccount.storageProviderUrl
+      && storageProviderUrl
+      && normalizeUrl(storedAccount.storageProviderUrl) === normalizeUrl(storageProviderUrl),
+    )
 
-    const finalizeLogin = async () => {
-      const storageProviderPublicUrl = resolveConflictCheckPublicUrl({
-        storageProviderLabel,
-        storageProviderUrl,
-        localPublicUrl: localOnboarding?.publicUrl,
-      })
-      if (storageProviderLabel === 'Local' && !storageProviderPublicUrl) {
-        throw new Error('本机空间还没有完成准备。请回到登录方式页，再点一次“本机空间”。')
-      }
-      const conflict = await detectStorageConflict({
-        webId: session.info.webId ?? '',
-        storageProviderUrl,
-        storageProviderPublicUrl,
-        strictStoragePath: shouldUseStrictStoragePath({
-          storageProviderLabel,
-          storageProviderUrl,
-          providers,
-        }),
-        fetch: session.fetch,
-      })
-
-      if (cancelled || !isFinalizeCurrent()) return
-
-      if (conflict) {
-        setStorageConflict(resolveStorageConflictAction(conflict, {
-          storageProviderLabel,
-          provisionCode: localOnboarding?.provisionCode,
-          provisionUrl: localOnboarding?.provisionUrl,
-        }))
-        setStoredAccount(account)
-        setView('default')
-        setActiveLocalProviderSource('local')
-        setLocalLoginActive(false)
-        setConnectingProvider(null)
-        localConnectKeyRef.current = null
-        resetDesktopAuthState()
-        clearPendingCallbackError()
-        clearPendingLoginAttempt()
-        clearPendingPostLoginMicroAppId()
-        try {
-          await logout()
-        } catch {
-          // ignore logout failures; local cleanup still runs below.
-        }
-        clearStoredSolidSession()
-        setState('idle')
-        return
-      }
-
-      setStorageConflict(null)
-      loginSuccess(account)
-      setView('default')
-      setActiveLocalProviderSource('local')
-      setLocalLoginActive(false)
-      setConnectingProvider(null)
-      localConnectKeyRef.current = null
-      resetDesktopAuthState()
-      clearPendingCallbackError()
-      clearPendingLoginAttempt()
-
+    const navigateFromEntryRouteIfNeeded = () => {
       const path = window.location.pathname
       if (path === '/' || path.startsWith('/auth/callback')) {
         const target = resolveAndConsumePostLoginTarget(session.info.sessionId)
@@ -570,6 +528,104 @@ export function useLoginController() {
         }
         navigate({ to: '/$microAppId', params: { microAppId: target.microAppId }, replace: true })
       }
+    }
+
+    const applyStorageConflict = async (conflict: StorageConflict) => {
+      setStorageConflict(resolveStorageConflictAction(conflict, {
+        storageProviderLabel,
+        provisionCode: localOnboarding?.provisionCode,
+        provisionUrl: localOnboarding?.provisionUrl,
+      }))
+      setStoredAccount(account)
+      setView('default')
+      setActiveLocalProviderSource('local')
+      setLocalLoginActive(false)
+      setConnectingProvider(null)
+      localConnectKeyRef.current = null
+      resetDesktopAuthState()
+      clearPendingCallbackError()
+      clearPendingLoginAttempt()
+      clearPendingPostLoginMicroAppId()
+      try {
+        await logout()
+      } catch {
+        // ignore logout failures; local cleanup still runs below.
+      }
+      clearStoredSolidSession()
+      setState('idle')
+    }
+
+    const completeLoginState = () => {
+      setStorageConflict(null)
+      loginSuccess(account)
+      setView('default')
+      setActiveLocalProviderSource('local')
+      setLocalLoginActive(false)
+      setConnectingProvider(null)
+      localConnectKeyRef.current = null
+      resetDesktopAuthState()
+      clearPendingCallbackError()
+      clearPendingLoginAttempt()
+    }
+
+    const finalizeLogin = async () => {
+      const storageProviderPublicUrl = resolveConflictCheckPublicUrl({
+        storageProviderLabel,
+        storageProviderUrl,
+        localPublicUrl: localOnboarding?.publicUrl,
+      })
+      if (storageProviderLabel === 'Local' && !storageProviderPublicUrl) {
+        throw new Error('本机空间还没有完成准备。请回到登录方式页，再点一次“本机空间”。')
+      }
+
+      const runConflictCheck = () => detectStorageConflict({
+        webId: session.info.webId ?? '',
+        storageProviderUrl,
+        storageProviderPublicUrl,
+        strictStoragePath: shouldUseStrictStoragePath({
+          storageProviderLabel,
+          storageProviderUrl,
+          providers,
+        }),
+        fetch: session.fetch,
+      })
+
+      if (isSameRememberedAccount) {
+        completeLoginState()
+
+        void runConflictCheck()
+          .then(async (conflict) => {
+            if (!isMountedRef.current || !isFinalizeCurrent()) return
+            if (conflict) {
+              await applyStorageConflict(conflict)
+              return
+            }
+            navigateFromEntryRouteIfNeeded()
+          })
+          .catch((bgError) => {
+            if (!isMountedRef.current || !isFinalizeCurrent()) return
+            console.warn('[login] background storage conflict check failed', {
+              errorName: bgError instanceof Error ? bgError.name : undefined,
+              errorMessage: bgError instanceof Error ? bgError.message : String(bgError),
+              webId: account.webId,
+              storageProviderUrl: account.storageProviderUrl,
+            })
+            navigateFromEntryRouteIfNeeded()
+          })
+        return
+      }
+
+      const conflict = await runConflictCheck()
+
+      if (cancelled || !isFinalizeCurrent()) return
+
+      if (conflict) {
+        await applyStorageConflict(conflict)
+        return
+      }
+
+      completeLoginState()
+      navigateFromEntryRouteIfNeeded()
     }
 
     void finalizeLogin().catch(async (error: any) => {
@@ -870,7 +926,7 @@ export function useLoginController() {
     }
 
     let storedSolidSession = getStoredSolidSession()
-    if (isDesktop && storedSolidSession) {
+    if (isDesktop && shouldAttemptDesktopStoredSessionRestore(storedSolidSession)) {
       setState('restoring')
       try {
         const restored = await restoreStoredSolidSession(session)
@@ -1143,6 +1199,7 @@ export function useLoginController() {
   ])
 
   const switchAccount = useCallback(async () => {
+    loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     suppressAutoLoginRef.current = true
     try {
@@ -1180,6 +1237,7 @@ export function useLoginController() {
   ])
 
   const signOut = useCallback(async () => {
+    loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     suppressAutoLoginRef.current = true
     try {
@@ -1227,6 +1285,7 @@ export function useLoginController() {
 
   const clearError = useCallback(() => setError(null), [setError])
   const dismissStorageConflict = useCallback(() => {
+    loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     setStoredAccount(null)
     setError(null)
@@ -1559,6 +1618,39 @@ function hasRestorableSessionForStoredAccount(
 
   const storedWebId = normalizeRememberedUrl(storedSolidSession?.webId)
   return Boolean(storedWebId && normalizeWebId(storedWebId) === normalizeWebId(accountWebId))
+}
+
+function hasStoredSolidRefreshToken(sessionId: string): boolean {
+  if (typeof window === 'undefined') return false
+  for (const key of [
+    `solidClientAuthn:secure:solidClientAuthenticationUser:${sessionId}`,
+    `solidClientAuthenticationUser:${sessionId}`,
+  ]) {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) continue
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      if (typeof parsed.refreshToken === 'string' && parsed.refreshToken.length > 0) {
+        return true
+      }
+    } catch {
+      // ignore malformed storage entry
+    }
+  }
+  return false
+}
+
+function shouldAttemptDesktopStoredSessionRestore(
+  storedSolidSession: ReturnType<typeof getStoredSolidSession>,
+): boolean {
+  if (!storedSolidSession) return false
+  if (hasStoredSolidRefreshToken(storedSolidSession.sessionId)) {
+    return true
+  }
+  // Without a refresh token, Inrupt's restorePreviousSession=true relies on
+  // an iframe redirect to stored redirectUrl. On Desktop, a loopback
+  // redirectUrl is not listening and hangs until LOCAL_RESTORE_TIMEOUT_MS.
+  return !storedSolidSession.redirectUrl || !isLocalAccessUrl(storedSolidSession.redirectUrl)
 }
 
 function normalizeWebId(webId: string): string {

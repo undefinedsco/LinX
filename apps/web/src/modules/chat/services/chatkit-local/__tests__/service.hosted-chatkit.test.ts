@@ -227,7 +227,6 @@ describe('LocalChatKitService hosted Xpod /v1/chatkit thin-client routing', () =
           content: [{ type: 'input_text', text: '帮我看一下空间' }],
           inference_options: {
             model: 'linx-lite',
-            reasoning_effort: 'none',
           },
         },
       },
@@ -377,6 +376,82 @@ describe('LocalChatKitService hosted Xpod /v1/chatkit thin-client routing', () =
     expect(chatKitCount).toBe(1)
     expect(completionCount).toBe(2)
     expect(store.saveThread).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: 'HTTP 400 generic bad request',
+      response: () => new Response(JSON.stringify({ error: { code: 'bad_request', message: 'Invalid request' } }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
+      label: 'HTTP 500 internal error',
+      response: () => new Response(JSON.stringify({ error: { code: 'internal_error', message: 'Upstream failure' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
+      label: 'SSE internal_error before any text delta',
+      response: () => createHostedChatKitSse([
+        { type: 'thread.created', thread: { id: 'ck-err-1' } },
+        { type: 'error', error: { code: 'internal_error', message: 'Upstream 400 Bad Request' } },
+      ]),
+    },
+  ])('falls back to browser-local completions on $label without caching unsupported origin', async ({ response }) => {
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let chatKitCount = 0
+    let completionCount = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/settings/linx/withdrawn-cards.ttl')) return new Response('', { status: 404 })
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCount += 1
+        return response()
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        completionCount += 1
+        return createOpenAiSse(`临时回退回复-${completionCount}`)
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId,
+      authFetch: authFetch as any,
+    })
+
+    const turn1 = await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: thread.id,
+        input: { content: [{ type: 'input_text', text: '第一轮' }], attachments: [] },
+      },
+    })
+    expect(findAssistantDone(turn1)?.item?.content?.[0]?.text).toBe('临时回退回复-1')
+    expect(chatKitCount).toBe(1)
+    expect(completionCount).toBe(1)
+    expect(store.saveThread).not.toHaveBeenCalled()
+
+    // Turn 2 should try /v1/chatkit again because transient 400/500 errors are not cached as unsupported
+    const turn2 = await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: thread.id,
+        input: { content: [{ type: 'input_text', text: '第二轮' }], attachments: [] },
+      },
+    })
+    expect(findAssistantDone(turn2)?.item?.content?.[0]?.text).toBe('临时回退回复-2')
+    expect(chatKitCount).toBe(2)
+    expect(completionCount).toBe(2)
   })
 
   it('does NOT fall back after an assistant text delta has already been emitted', async () => {

@@ -14,6 +14,7 @@ interface CachedConversationSnapshot {
   itemIdByUri: Record<string, string>
   makerByUri: Record<string, string>
   failedByUri: Record<string, string>
+  cancelledUris?: string[]
   feedbackByUri: Record<string, 'positive' | 'negative'>
   createdAtByUri: Record<string, number>
 }
@@ -134,6 +135,7 @@ export function readChatHistoryCache(
       itemIdByUri: recordToMap<string>(snapshot.itemIdByUri),
       makerByUri: recordToMap<string>(snapshot.makerByUri),
       failedByUri: recordToMap<string>(snapshot.failedByUri),
+      cancelledUris: new Set(Array.isArray(snapshot.cancelledUris) ? snapshot.cancelledUris.filter((id): id is string => typeof id === 'string') : []),
       feedbackByUri: recordToMap<'positive' | 'negative'>(snapshot.feedbackByUri),
       alternates: [],
       createdAtByUri: recordToMap<number>(snapshot.createdAtByUri),
@@ -175,6 +177,9 @@ export function writeChatHistoryCache(
     itemIdByUri: mapToRecord(loaded.itemIdByUri, allowedIds),
     makerByUri: mapToRecord(loaded.makerByUri, allowedIds),
     failedByUri: mapToRecord(loaded.failedByUri, allowedIds),
+    ...(loaded.cancelledUris && loaded.cancelledUris.size > 0
+      ? { cancelledUris: [...loaded.cancelledUris].filter((id) => allowedIds.has(id)) }
+      : {}),
     feedbackByUri: mapToRecord(loaded.feedbackByUri, allowedIds),
     createdAtByUri: mapToRecord(loaded.createdAtByUri, allowedIds),
   }

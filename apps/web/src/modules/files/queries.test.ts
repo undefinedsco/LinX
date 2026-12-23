@@ -1222,7 +1222,24 @@ describe('files queries', () => {
     })
   })
 
-  it('passes entry scope and selected location into the Files resource collection', async () => {
+  it('reuses root entries for all-files without a duplicate listEntries fetch and passes non-root scopes through', async () => {
+    const rootEntry: FilesEntry = {
+      id: 'https://pod.example/public/overview.md',
+      uri: 'https://pod.example/public/overview.md',
+      name: 'overview.md',
+      kind: 'resource',
+      semanticKind: 'file',
+      parentUri: 'https://pod.example/public/',
+      mimeType: 'text/markdown',
+      size: 64,
+      modifiedAt: '2026-06-18T08:00:00.000Z',
+    }
+    mocks.filesBuildRoots.mockResolvedValueOnce({
+      nodes: [],
+      podRootUri: 'https://pod.example/',
+      entries: [rootEntry],
+    })
+
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -1233,12 +1250,9 @@ describe('files queries', () => {
     const all = renderHook(() => useFilesEntries('all'), { wrapper })
     await waitFor(() => expect(all.result.current.isSuccess).toBe(true))
 
-    expect(mocks.filesListEntries).toHaveBeenLastCalledWith(expect.objectContaining({
-      entryScope: 'all',
-      selection: { kind: 'all' },
-      workspaceUri: 'https://pod.example/public/',
-      threadId: 'thread-1',
-    }), { id: 'db' })
+    expect(mocks.filesBuildRoots).toHaveBeenCalledWith('https://pod.example/public/', { id: 'db' })
+    expect(mocks.filesListEntries).not.toHaveBeenCalled()
+    expect(all.result.current.data).toEqual([rootEntry])
 
     mocks.filesListEntries.mockClear()
 

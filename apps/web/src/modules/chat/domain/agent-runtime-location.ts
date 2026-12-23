@@ -81,17 +81,10 @@ export function writeAgentReasoningEffortMetadata(
 
 export function resolveWireReasoningEffort(
   effort: AgentReasoningEffort | string | null | undefined,
-  model?: string | null,
+  _model?: string | null,
 ): WireReasoningEffort | undefined {
   const normalized = normalizeAgentReasoningEffort(effort)
-  if (normalized !== 'auto') {
-    return normalized
-  }
-  const bareModel = (model ?? '').trim().toLowerCase().replace(/^undefineds\//u, '')
-  if (bareModel === 'linx-lite') {
-    return 'none'
-  }
-  return undefined
+  return normalized === 'auto' ? undefined : normalized
 }
 
 export function describeAgentWorkspaceAccess(runtimeLocation: AgentAiRuntimeLocation): string {
@@ -113,6 +106,6 @@ export function describeAgentReasoningEffort(effort: AgentReasoningEffort): stri
     case 'high':
       return '深度思考，适合复杂排查与长链路推理，首字等待更久。'
     default:
-      return '轻量模型（linx-lite）默认关闭长思考以保证秒回，其他模型保持默认。'
+      return '由所选模型按默认策略决定是否思考。'
   }
 }

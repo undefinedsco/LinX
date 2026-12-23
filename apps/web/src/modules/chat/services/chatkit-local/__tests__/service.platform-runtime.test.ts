@@ -737,9 +737,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(progressTexts(events)).toContain('联网搜索失败')
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: '联网搜索暂不可用。请检查本地 xpod 的 AI 上游配置后重试。',
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: '联网搜索暂不可用。请检查本地 xpod 的 AI 上游配置后重试。',
+      }),
     }))
     expect(events).not.toContainEqual(expect.objectContaining({ type: 'error' }))
     expect(JSON.stringify(events)).not.toContain('TLS details')
@@ -819,9 +820,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(progressTexts(events)).toContain('联网搜索失败')
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: expect.stringContaining('未声明 Responses API 能力'),
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('未声明 Responses API 能力'),
+      }),
     }))
   })
 
@@ -934,7 +936,10 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(authFetch).not.toHaveBeenCalled()
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({ text: expect.stringContaining('未声明 图片输入 能力') })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('未声明 图片输入 能力'),
+      }),
     }))
   })
 
@@ -1470,9 +1475,10 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     expect(findAssistantDone(events)?.item).toEqual(expect.objectContaining({
       status: 'failed',
-      content: [expect.objectContaining({
-        text: expect.stringContaining('服务没有返回内容'),
-      })],
+      content: [],
+      error: expect.objectContaining({
+        message: expect.stringContaining('服务没有返回内容'),
+      }),
     }))
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
@@ -1610,7 +1616,8 @@ describe('LocalChatKitService platform runtime routing', () => {
     const events = await sendMessage(service, { model: 'linx-lite' })
 
     expect(findAssistantDone(events)?.item?.status).toBe('failed')
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text)
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message)
       .toBe('网络或 AI 上游暂不可用，请稍后重试。')
     expect(events.some((event) => event.type === 'error')).toBe(false)
   })
@@ -1633,7 +1640,8 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     const events = await sendMessage(service, { model: 'linx-lite' })
 
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text)
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message)
       .toBe('当前模型密钥不可用，请在“模型服务”中重新验证。')
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
@@ -1665,7 +1673,8 @@ describe('LocalChatKitService platform runtime routing', () => {
     const events = await sendMessage(service, { model: 'linx-lite' })
 
     expect(onServiceAccessRequired).toHaveBeenCalledOnce()
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toContain('授权后请重新发送')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toContain('授权后请重新发送')
     expect(events.some((event) => event.type === 'error')).toBe(false)
   })
 
@@ -1685,7 +1694,7 @@ describe('LocalChatKitService platform runtime routing', () => {
     const events = await sendMessage(service, { model: 'linx-lite' })
 
     expect(onServiceAccessRequired).toHaveBeenCalledOnce()
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toContain('授权后请重新发送')
+    expect(findAssistantDone(events)?.item?.error?.message).toContain('授权后请重新发送')
   })
 
   it('lets ChatKit platform model selection override the default LinX Lite model', async () => {
@@ -2306,7 +2315,8 @@ describe('LocalChatKitService platform runtime routing', () => {
       expect.objectContaining({ method: 'POST' }),
     )
     expect(providerFetch).not.toHaveBeenCalled()
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('还没有连接 AI 模型。请到 设置 → 模型连接 添加一个模型后再试。')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toBe('还没有连接 AI 模型。请到 设置 → 模型连接 添加一个模型后再试。')
   })
 
   it('surfaces shared credential query failures instead of pretending the API key is missing', async () => {
@@ -2331,7 +2341,8 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     expect(providerFetch).not.toHaveBeenCalled()
     expect(findAssistantDone(events)?.item?.status).toBe('failed')
-    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('消息生成失败。请稍后重试。')
+    expect(findAssistantDone(events)?.item?.content).toEqual([])
+    expect(findAssistantDone(events)?.item?.error?.message).toBe('消息生成失败。请稍后重试。')
     expect(events).toContainEqual(expect.objectContaining({
       type: 'error',
       error: expect.objectContaining({
@@ -2377,6 +2388,126 @@ describe('LocalChatKitService platform runtime routing', () => {
         message: '消息生成失败。请稍后重试。',
       }),
     }))
+  })
+
+  it('omits reasoning_effort on linx-lite when effort is auto', async () => {
+    const store = createMockStore()
+    const db = createMockDb({
+      provider: 'undefineds',
+      model: 'undefineds/linx-lite',
+      metadata: { linx: { reasoningEffort: 'auto' } },
+    })
+    const authFetch = vi.fn(async () => createSseResponse([
+      'data: {"choices":[{"delta":{"content":"秒回成功"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]))
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.co/profile/card#me',
+      authFetch: modelTraffic(authFetch) as any,
+    })
+
+    const events = await sendMessage(service)
+
+    expect(authFetch).toHaveBeenCalledTimes(1)
+    const body = JSON.parse((authFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    expect(body.model).toBe('linx-lite')
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('秒回成功')
+  })
+
+  it.each([
+    {
+      label: 'HTTP 400 bad request',
+      status: 400,
+      errorBody: JSON.stringify({ error: { code: 'invalid_request_error', message: 'Unrecognized parameter: reasoning_effort' } }),
+    },
+    {
+      label: 'HTTP 500 wrapped upstream error',
+      status: 500,
+      errorBody: JSON.stringify({ error: { code: 'internal_error', message: 'Upstream returned 400 Bad Request' } }),
+    },
+  ])('retries linx-lite once without reasoning_effort when explicit none fails with $label', async ({ status, errorBody }) => {
+    const store = createMockStore()
+    const db = createMockDb({
+      provider: 'undefineds',
+      model: 'undefineds/linx-lite',
+      metadata: { linx: { reasoningEffort: 'none' } },
+    })
+    const authFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(errorBody, {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(createSseResponse([
+        'data: {"choices":[{"delta":{"content":"重试成功"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]))
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.co/profile/card#me',
+      authFetch: modelTraffic(authFetch) as any,
+    })
+
+    const events = await sendMessage(service)
+
+    expect(authFetch).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse((authFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    const secondBody = JSON.parse((authFetch.mock.calls[1]?.[1] as RequestInit).body as string)
+    expect(firstBody.reasoning_effort).toBe('none')
+    expect(secondBody).not.toHaveProperty('reasoning_effort')
+    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('重试成功')
+  })
+
+  it.each([
+    {
+      label: 'HTTP 400 bad request',
+      status: 400,
+      errorBody: JSON.stringify({ error: { message: 'reasoning_effort is unsupported' } }),
+    },
+    {
+      label: 'HTTP 500 wrapped provider error',
+      status: 500,
+      errorBody: JSON.stringify({ error: { code: 'provider_error', message: 'Upstream 400' } }),
+    },
+  ])('retries custom provider once without reasoning_effort when explicit none fails with $label', async ({ status, errorBody }) => {
+    const store = createMockStore()
+    const db = createMockDb({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      metadata: { linx: { reasoningEffort: 'none' } },
+    }, [{
+      id: 'openai-default',
+      provider: 'openai',
+      apiKey: 'sk-test',
+      baseUrl: 'https://openrouter.ai/api/v1',
+    }])
+    const authFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(errorBody, {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(createSseResponse([
+        'data: {"choices":[{"delta":{"content":"自定义重试成功"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]))
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.co/profile/card#me',
+      authFetch: modelTraffic(authFetch) as any,
+    })
+
+    const events = await sendMessage(service)
+
+    expect(authFetch).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse((authFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    const secondBody = JSON.parse((authFetch.mock.calls[1]?.[1] as RequestInit).body as string)
+    expect(firstBody.reasoning_effort).toBe('none')
+    expect(secondBody).not.toHaveProperty('reasoning_effort')
+    expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe('自定义重试成功')
   })
 })
 

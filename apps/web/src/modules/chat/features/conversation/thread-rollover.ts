@@ -25,12 +25,20 @@ function rowText(row: Pick<MessageRow, 'content'>): string {
   return typeof row.content === 'string' ? row.content : ''
 }
 
+function isConversationRow(row: Pick<MessageRow, 'role' | 'status'>): boolean {
+  if (row.role === 'system') return false
+  if (row.role !== 'user' && row.role !== 'assistant') return false
+  if (row.status === 'failed' || row.status === 'in_progress') return false
+  return true
+}
+
 export function threadLoadOf(rows: readonly MessageRow[], threadId: string): ThreadLoad {
   let messageCount = 0
   let estimatedTokens = 0
   let last = 0
   for (const row of rows) {
     if (!messageRowMatchesThread(row.thread, threadId)) continue
+    if (!isConversationRow(row)) continue
     messageCount += 1
     estimatedTokens += estimateTokens(rowText(row))
     const at = row.createdAt ? new Date(row.createdAt as string | Date).getTime() : 0
@@ -58,8 +66,8 @@ export async function rolloverThreadIfNeeded(input: RolloverInput): Promise<stri
   if (!reason) return null
 
   const summary = buildHandoffSummary(input.rows
-    .filter((row) => messageRowMatchesThread(row.thread, current.id!))
-    .map((row) => ({ role: row.role, text: rowText(row), createdAt: row.createdAt })))
+    .filter((row) => messageRowMatchesThread(row.thread, current.id!) && isConversationRow(row))
+    .map((row) => ({ role: row.role, status: row.status, text: rowText(row), createdAt: row.createdAt })))
   const created = await chatOps.createThread(input.chatId, current.title || undefined)
   await chatOps.updateThread(created.id, {
     metadata: {

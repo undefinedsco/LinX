@@ -51,6 +51,8 @@ export interface LoadedConversation {
   makerByUri: Map<string, string>
   /** Pod message URI → saved failure text of an answer that did not complete (not a stop). */
   failedByUri: Map<string, string>
+  /** Pod message URIs of answers stopped before completion (`status === 'incomplete'`). */
+  cancelledUris?: Set<string>
   /** Pod message URI → 👍 / 👎 the person already gave that answer. */
   feedbackByUri: Map<string, 'positive' | 'negative'>
   /** Messages of the versions that are not shown, with where they hang in the tree (for the branch picker). */
@@ -156,6 +158,7 @@ export class LinxConversationAgent {
     const itemIdByUri = new Map<string, string>()
     const makerByUri = new Map<string, string>()
     const failedByUri = new Map<string, string>()
+    const cancelledUris = new Set<string>()
     const feedbackByUri = new Map<string, 'positive' | 'negative'>()
     const createdAtByUri = new Map<string, number>()
     this.branchParentByMessageId.clear()
@@ -171,7 +174,10 @@ export class LinxConversationAgent {
       if (typeof maker === 'string' && maker) makerByUri.set(uri, maker)
       this.itemIdByMessageId.set(uri, item.id)
       if (item.type === 'assistant_message' && item.status === 'failed') {
-        failedByUri.set(uri, item.content.map((part) => part.text ?? '').join(''))
+        const legacyText = item.content.map((part) => part.text ?? '').join('').trim()
+        failedByUri.set(uri, item.error?.message || legacyText || '这次没有完成，可以重试。')
+      } else if (item.type === 'assistant_message' && item.status === 'incomplete') {
+        cancelledUris.add(uri)
       }
       const feedback = (item as { feedback?: unknown }).feedback
       if (feedback === 'positive' || feedback === 'negative') feedbackByUri.set(uri, feedback)
@@ -189,11 +195,11 @@ export class LinxConversationAgent {
     this.userFollowerOf.clear()
     let previous = ROOT
     for (const message of messages) {
-      if (message.role === 'activity' || message.role === 'tool') continue
+      if (message.role === 'activity' || message.role === 'tool' || message.role === 'system') continue
       if (message.role === 'user') this.userFollowerOf.set(previous, message.id)
       previous = message.id
     }
-    return { messages, itemIdByUri, makerByUri, failedByUri, feedbackByUri, alternates, createdAtByUri }
+    return { messages, itemIdByUri, makerByUri, failedByUri, cancelledUris, feedbackByUri, alternates, createdAtByUri }
   }
 
   /**

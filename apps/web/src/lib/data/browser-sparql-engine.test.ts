@@ -135,6 +135,109 @@ describe('browser-sparql-engine', () => {
     await engine.invalidateHttpCache?.('https://pod.example/.data/chat/index.ttl')
     expect(fallbackInvalidate).toHaveBeenCalledWith('https://pod.example/.data/chat/index.ttl')
   })
+
+  it('resolves ldp:contains container listing via direct HTTP GET without loading Comunica', async () => {
+    const loadFallbackEngine = vi.fn<() => Promise<ComunicaEngineLike>>()
+    const turtle = [
+      '@prefix ldp: <http://www.w3.org/ns/ldp#>.',
+      '<> a ldp:BasicContainer;',
+      '  ldp:contains <notes/>, <README.md>.',
+    ].join('\n')
+    const mockFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(turtle, {
+          status: 200,
+          headers: { 'Content-Type': 'text/turtle; charset=utf-8' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(turtle, {
+          status: 200,
+          headers: { 'Content-Type': 'text/turtle' },
+        }),
+      )
+
+    const engine = createBrowserSparqlEngine({ loadFallbackEngine })
+
+    const stream = await engine.queryBindings(
+      `
+        PREFIX ldp: <http://www.w3.org/ns/ldp#>
+        SELECT ?resource WHERE {
+          <https://pod.example/alice/> ldp:contains ?resource .
+        }
+      `,
+      {
+        sources: ['https://pod.example/alice/'],
+        fetch: mockFetch,
+      },
+    )
+    const bindings = await stream.toArray()
+
+    expect(bindings.map((row) => row.get('resource'))).toEqual([
+      { termType: 'NamedNode', value: 'https://pod.example/alice/notes/' },
+      { termType: 'NamedNode', value: 'https://pod.example/alice/README.md' },
+    ])
+
+    const fullIriStream = await engine.queryBindings(
+      'SELECT DISTINCT ?item WHERE { <https://pod.example/alice/> <http://www.w3.org/ns/ldp#contains> ?item }',
+      {
+        sources: [{ value: 'https://pod.example/alice/' }],
+        fetch: mockFetch,
+      },
+    )
+    const fullIriBindings = await fullIriStream.toArray()
+
+    expect(fullIriBindings.map((row) => row.get('item')?.value)).toEqual([
+      'https://pod.example/alice/notes/',
+      'https://pod.example/alice/README.md',
+    ])
+    expect(loadFallbackEngine).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://pod.example/alice/',
+      expect.objectContaining({
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          Accept: 'text/turtle, application/ld+json;q=0.5',
+        },
+      }),
+    )
+  })
+
+  it('falls back to Comunica when an ldp:contains container response cannot be parsed', async () => {
+    const fallbackQueryBindings = vi.fn(async () => ({
+      toArray: async () => [
+        new Map([['resource', { termType: 'NamedNode' as const, value: 'https://pod.example/alice/fallback.md' }]]),
+      ],
+      async *[Symbol.asyncIterator]() {},
+    }))
+    const loadFallbackEngine = vi.fn<() => Promise<ComunicaEngineLike>>(async () => ({
+      queryBindings: fallbackQueryBindings,
+      queryBoolean: vi.fn(async () => false),
+    }))
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('<<< not valid turtle >>>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/turtle' },
+      }),
+    )
+
+    const engine = createBrowserSparqlEngine({ loadFallbackEngine })
+    const stream = await engine.queryBindings(
+      'PREFIX ldp: <http://www.w3.org/ns/ldp#> SELECT ?resource WHERE { <https://pod.example/alice/> ldp:contains ?resource . }',
+      {
+        sources: ['https://pod.example/alice/'],
+        fetch: mockFetch,
+      },
+    )
+    const bindings = await stream.toArray()
+
+    expect(loadFallbackEngine).toHaveBeenCalledTimes(1)
+    expect(fallbackQueryBindings).toHaveBeenCalledTimes(1)
+    expect(bindings[0]?.get('resource')?.value).toBe('https://pod.example/alice/fallback.md')
+  })
 })
 
 function expectObserverDefaultsMissingActors(module: unknown): void {
