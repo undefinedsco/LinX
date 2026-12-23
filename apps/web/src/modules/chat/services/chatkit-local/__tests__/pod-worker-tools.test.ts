@@ -9,6 +9,11 @@ const XPOD = `${POD}workspaces/xpod-87654321/`
 
 type Row = Partial<Record<'task' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'modified', string>>
 
+type AnnouncedRow = Partial<Record<'device' | 'workspace' | 'runner' | 'model' | 'modified', string>>
+
+const announced = (row: AnnouncedRow = {}): AnnouncedRow =>
+  ({ device: 'worker-1', workspace: LINX, runner: 'acp:codex', modified: new Date().toISOString(), ...row })
+
 const finished: Row = {
   task: `${INDEX}#task-aaa`,
   title: '第一次试跑',
@@ -20,7 +25,7 @@ const finished: Row = {
   modified: '2026-12-22T10:00:00.000Z',
 }
 
-function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: number; patchStatus?: number; podStatus?: number; statusOnWrite?: string } = {}) {
+function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: number; patchStatus?: number; podStatus?: number; statusOnWrite?: string; announced?: AnnouncedRow[] | number } = {}) {
   const patches: Array<{ url: string; body: string }> = []
   const puts: string[] = []
   let version = 1
@@ -31,6 +36,15 @@ function setup(rows: Row[], options: { pairedOnline?: boolean; pairingsStatus?: 
       return Response.json({
         results: {
           bindings: rows.map((row) =>
+            Object.fromEntries(Object.entries(row).map(([key, value]) => [key, { type: 'literal', value }]))),
+        },
+      })
+    }
+    if (url === `${POD}.data/worker/-/sparql` && options.announced !== undefined) {
+      if (typeof options.announced === 'number') return new Response('', { status: options.announced })
+      return Response.json({
+        results: {
+          bindings: options.announced.map((row) =>
             Object.fromEntries(Object.entries(row).map(([key, value]) => [key, { type: 'literal', value }]))),
         },
       })
@@ -88,6 +102,46 @@ describe('Task management tools with Pod workers', () => {
     expect(output).toContain('deviceId=worker-1')
     expect(output).toContain('acp:claude')
     expect(output).toContain('无法探测是否在线')
+  })
+
+  it('offers a directory that never took a task, once the worker announced it', async () => {
+    const { run, patches } = setup([], { announced: [announced()] })
+    const devices = await run('list_devices')
+    expect(devices).toContain('deviceId=worker-1')
+    expect(devices).toContain('· 在线 ·')
+    await run('dispatch_task', { instruction: '修复登录' })
+    expect(patches[0].body).toContain('udfs:runner "acp:codex"')
+    expect(patches[0].body).toContain(`udfs:workspace <${LINX}>`)
+  })
+
+  it('drops what an announcing worker no longer offers, but keeps workers that never announce', async () => {
+    const output = await setup(
+      [finished, { ...finished, task: `${INDEX}#task-old`, device: 'worker-old', workspace: XPOD }],
+      { announced: [announced()] },
+    ).run('list_devices')
+    expect(output).not.toContain('worker-1] · 在线 · 执行器: acp:claude')
+    expect(output).toContain('worker-old] · 无法探测是否在线 · 执行器: acp:claude')
+  })
+
+  it('still takes a task for a worker that stopped announcing, and says so', async () => {
+    const { run, patches } = setup([], { announced: [announced({ modified: '2026-12-22T10:00:00.000Z' })] })
+    expect(await run('list_devices')).toContain('可能离线，最近在线 2026-12-22T10:00:00.000Z')
+    expect(await run('dispatch_task', { instruction: '修复登录' })).toContain('可能离线，任务会等它上线')
+    expect(patches).toHaveLength(1)
+  })
+
+  it('names the approved model instead of sending a task the worker would block', async () => {
+    const { run, patches } = setup([], { announced: [announced({ model: 'model-a' })] })
+    expect(await run('dispatch_task', { instruction: '修复登录', model: 'model-b' })).toContain('只批准了模型 model-a')
+    expect(patches).toHaveLength(0)
+    await run('dispatch_task', { instruction: '修复登录', model: 'model-a' })
+    expect(patches).toHaveLength(1)
+  })
+
+  it('falls back to earlier tasks when announcements cannot be read', async () => {
+    const output = await setup([finished], { announced: 503 }).run('list_devices')
+    expect(output).toContain('读取设备登记失败（HTTP 503）')
+    expect(output).toContain('deviceId=worker-1')
   })
 
   it('does not offer a directory from a task that was blocked or never answered', async () => {

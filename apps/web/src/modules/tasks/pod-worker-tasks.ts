@@ -18,8 +18,11 @@ import {
 import { DispatchUnconfirmedError } from './xpod-tasks-client'
 
 const TASK_CONTAINER = '.data/task/'
+const WORKER_CONTAINER = '.data/worker/'
 const TASK_LIST_LIMIT = 100
 const CANCEL_ATTEMPTS = 3
+/** A running worker announces itself again every five minutes. */
+const WORKER_SEEN_WITHIN_MS = 15 * 60_000
 const STATUS = 'https://undefineds.co/ns#status'
 
 const PREFIXES = [
@@ -44,11 +47,14 @@ export interface PodWorkerTask {
   updatedAt?: string
 }
 
-/** A place that took a Task before. The Pod holds no other record of a worker. */
+/** A place that takes Tasks: announced by the worker itself, or known from a Task it answered. */
 export interface PodWorkerTarget {
   deviceId: string
   workspace: string
   runner?: string
+  /** The only model the owner approved there, when they chose one. */
+  model?: string
+  announcedAt?: string
   lastAnsweredAt?: string
 }
 
@@ -68,6 +74,11 @@ export function describePodWorkerStatus(task: Pick<PodWorkerTask, 'status' | 'no
   if (task.status === 'failed') return '失败'
   if (task.status === 'cancelled') return '已取消'
   return task.status
+}
+
+/** Undefined for a worker that never announced itself, so nothing is known about it now. */
+export function isPodWorkerRunning(target: Pick<PodWorkerTarget, 'announcedAt'>, now = Date.now()): boolean | undefined {
+  return target.announcedAt === undefined ? undefined : now - Date.parse(target.announcedAt) < WORKER_SEEN_WITHIN_MS
 }
 
 function literal(value: string): string {
@@ -106,23 +117,8 @@ SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
   OPTIONAL { ?task dcterms:description ?notes . }
   OPTIONAL { ?task dcterms:modified ?modified . }
 } ORDER BY DESC(?modified) LIMIT ${TASK_LIST_LIMIT}`
-    const response = await this.authFetch(`${this.podUrl}${TASK_CONTAINER}-/sparql`, {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/sparql-results+json',
-        'Content-Type': 'application/sparql-query',
-      },
-      body: query,
-    })
-    // A Pod that never held a Task has no Task container yet.
-    if (response.status === 404) return []
-    if (!response.ok) throw new Error(`读取 Pod 任务失败（HTTP ${response.status}）`)
-    const payload = await response.json() as {
-      results?: { bindings?: Array<Record<string, { value: string } | undefined>> }
-    }
     const tasks = new Map<string, PodWorkerTask>()
-    for (const row of payload.results?.bindings ?? []) {
+    for (const row of await this.select(TASK_CONTAINER, query, '读取 Pod 任务失败')) {
       const uri = row.task?.value
       const deviceId = row.device?.value
       const status = row.status?.value
@@ -141,6 +137,59 @@ SELECT ?task ?title ?status ?notes ?device ?runner ?workspace ?modified WHERE {
       })
     }
     return [...tasks.values()]
+  }
+
+  /** Where a Task can go now, most recently seen first. */
+  public async listTargets(tasks: readonly PodWorkerTask[]): Promise<PodWorkerTarget[]> {
+    const announced = await this.listAnnouncedTargets()
+    // A device that announces itself no longer offers what it leaves out.
+    const devices = new Set(announced.map((target) => target.deviceId))
+    return [...announced, ...knownPodWorkerTargets(tasks).filter((target) => !devices.has(target.deviceId))]
+  }
+
+  private async listAnnouncedTargets(): Promise<PodWorkerTarget[]> {
+    const query = `${PREFIXES}
+SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
+  ?target a udfs:WorkerTarget ;
+    udfs:executionDeviceId ?device ;
+    udfs:workspace ?workspace ;
+    udfs:runner ?runner ;
+    dcterms:modified ?modified .
+  OPTIONAL { ?target udfs:model ?model . }
+} ORDER BY DESC(?modified)`
+    const targets: PodWorkerTarget[] = []
+    for (const row of await this.select(WORKER_CONTAINER, query, '读取设备登记失败')) {
+      if (!row.device?.value || !row.workspace?.value || !row.runner?.value || !row.modified?.value) continue
+      targets.push({
+        deviceId: row.device.value,
+        workspace: row.workspace.value,
+        runner: row.runner.value,
+        ...(row.model?.value ? { model: row.model.value } : {}),
+        announcedAt: row.modified.value,
+      })
+    }
+    return targets
+  }
+
+  private async select(
+    container: string, query: string, failure: string,
+  ): Promise<Array<Record<string, { value: string } | undefined>>> {
+    const response = await this.authFetch(`${this.podUrl}${container}-/sparql`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/sparql-results+json',
+        'Content-Type': 'application/sparql-query',
+      },
+      body: query,
+    })
+    // The container only exists once something was written to it.
+    if (response.status === 404) return []
+    if (!response.ok) throw new Error(`${failure}（HTTP ${response.status}）`)
+    const payload = await response.json() as {
+      results?: { bindings?: Array<Record<string, { value: string } | undefined>> }
+    }
+    return payload.results?.bindings ?? []
   }
 
   public async findTask(taskId: string): Promise<PodWorkerTask | undefined> {

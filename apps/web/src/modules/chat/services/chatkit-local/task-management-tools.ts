@@ -16,6 +16,7 @@ import {
 } from '@/modules/tasks/xpod-tasks-client'
 import {
   describePodWorkerStatus,
+  isPodWorkerRunning,
   knownPodWorkerTargets,
   PodWorkerTasksClient,
   type PodWorkerDispatchInput,
@@ -83,7 +84,7 @@ export const TASK_MANAGEMENT_TOOLS = [
     type: 'function',
     function: {
       name: 'list_devices',
-      description: '查看当前账号已配对的执行设备（如 Mac mini）、在线状态、工作区目录和设备实际支持的全部可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。',
+      description: '查看当前账号可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的全部可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。',
       parameters: {
         type: 'object',
         properties: {},
@@ -94,7 +95,7 @@ export const TASK_MANAGEMENT_TOOLS = [
     type: 'function',
     function: {
       name: 'dispatch_task',
-      description: '向在线的已配对设备派发一个后台任务并立即启动 Run。',
+      description: '向已配对的设备或通过 Pod 接任务的 xpod worker 派发一个后台任务。',
       parameters: {
         type: 'object',
         properties: {
@@ -259,8 +260,11 @@ function formatTaskLine(task: XpodTaskSummary): string {
 }
 
 function formatPodWorkerTarget(target: PodWorkerTarget): string {
+  const running = isPodWorkerRunning(target)
+  const status = running === undefined ? '无法探测是否在线' : running ? '在线' : `可能离线，最近在线 ${target.announcedAt}`
+  const model = target.model ? ` · 模型 ${target.model}` : ''
   const answered = target.lastAnsweredAt ? ` · 最近响应 ${target.lastAnsweredAt}` : ''
-  return `- [deviceId=${target.deviceId}] · 执行器: ${target.runner ?? '未指定'} · workspace=${target.workspace}${answered}`
+  return `- [deviceId=${target.deviceId}] · ${status} · 执行器: ${target.runner ?? '未指定'}${model} · workspace=${target.workspace}${answered}`
 }
 
 function formatPodWorkerTask(task: PodWorkerTask): string {
@@ -281,6 +285,19 @@ async function readPodWorkerTasks(
   }
 }
 
+async function readPodWorkerTargets(
+  podWorkers: PodWorkerTasksClient | null,
+): Promise<{ targets: PodWorkerTarget[]; warning: string | null }> {
+  const { tasks, warning } = await readPodWorkerTasks(podWorkers)
+  if (!podWorkers) return { targets: [], warning }
+  try {
+    return { targets: await podWorkers.listTargets(tasks), warning }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    return { targets: knownPodWorkerTargets(tasks), warning: [warning, `${detail}，新批准的目录可能没有列出。`].filter(Boolean).join('\n') }
+  }
+}
+
 /** Where a new task goes when a Pod worker should take it; null leaves it to the paired devices. */
 async function choosePodWorkerTarget(
   args: Record<string, unknown>,
@@ -288,7 +305,7 @@ async function choosePodWorkerTarget(
   podWorkers: PodWorkerTasksClient,
 ): Promise<PodWorkerTarget | null> {
   if (str(args.origin)) return null
-  const known = knownPodWorkerTargets(await podWorkers.listTasks())
+  const known = await podWorkers.listTargets(await podWorkers.listTasks())
   const deviceId = str(args.device_id) ?? str(args.deviceId)
   const onDevice = deviceId ? known.filter((target) => target.deviceId === deviceId) : known
   if (onDevice.length === 0) return null
@@ -300,7 +317,15 @@ async function choosePodWorkerTarget(
   const workspace = str(args.workspace)
   const matching = onDevice.filter((target) =>
     (!runner || target.runner === runner) && (!workspace || target.workspace === workspace))
-  if (matching.length === 1) return matching[0]
+  if (matching.length === 1) {
+    const [target] = matching
+    const model = str(args.model)
+    // The worker would only block the task later, when nobody is looking at this answer any more.
+    if (model && target.model && model !== target.model) {
+      throw new Error(`设备 ${target.deviceId} 只批准了模型 ${target.model}，请去掉 model 参数或改用它。`)
+    }
+    return target
+  }
   throw new Error([
     matching.length === 0 ? '没有符合条件的目录和执行器，已知可用的有：' : '有多个可用的目录或执行器，请指明 device_id、workspace 和 runner：',
     ...onDevice.map(formatPodWorkerTarget),
@@ -334,11 +359,10 @@ export async function executeTaskManagementTool(
 
   try {
     if (name === 'list_devices') {
-      const [{ nodes, candidates, pairingUnavailable }, { tasks: workerTasks, warning: podWarning }] = await Promise.all([
+      const [{ nodes, candidates, pairingUnavailable }, { targets: workers, warning: podWarning }] = await Promise.all([
         client.discoverExecutionNodes(),
-        readPodWorkerTasks(podWorkers),
+        readPodWorkerTargets(podWorkers),
       ])
-      const workers = knownPodWorkerTargets(workerTasks)
       if (workers.length === 0) {
         const hint = pairingUnavailable || (nodes.length === 0 && candidates.length === 0)
           ? client.pairingHint(pairingUnavailable)
@@ -357,7 +381,7 @@ export async function executeTaskManagementTool(
         lines.push(...candidates.map((c) => `- ${c.label || c.deviceId} [deviceId=${c.deviceId}]`))
       }
       if (workers.length > 0) {
-        lines.push('通过 Pod 接任务的设备（xpod worker，无法探测是否在线，只有最近响应时间；可直接用 dispatch_task 派活）：')
+        lines.push('通过 Pod 接任务的设备（xpod worker，可直接用 dispatch_task 派活；离线时任务会等它上线）：')
         lines.push(...workers.map(formatPodWorkerTarget))
       }
       return lines.join('\n')
@@ -379,7 +403,7 @@ export async function executeTaskManagementTool(
         return [
           '任务已写入 Pod，等待设备接收（设备在线时通常十几秒内开始）：',
           `- task_id: ${id}`,
-          `- 设备: ${target.deviceId}`,
+          `- 设备: ${target.deviceId}${isPodWorkerRunning(target) === false ? '（可能离线，任务会等它上线）' : ''}`,
           `- 执行器: ${target.runner ?? '由设备决定'}`,
           `- 工作区: ${target.workspace}`,
           '尚未确认设备已开始，请用 get_task_result 查询。执行中需要用户确认的操作会出现在收件箱。',
