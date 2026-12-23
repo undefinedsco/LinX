@@ -53,8 +53,12 @@ describe('describeWorkerOutcome', () => {
     expect(note?.text).toContain('回复“重试”')
   })
 
-  it('reports a blocked task apart from its final outcome', () => {
-    expect(describeWorkerOutcome(task({ status: 'blocked', notes: 'Directory is not approved' }))?.id).toBe('task-1-blocked')
+  it('reports every reason a task is blocked for once, apart from its final outcome', () => {
+    const blocked = (notes: string) => describeWorkerOutcome(task({ status: 'blocked', notes }))?.id
+    const first = blocked('acp:claude cannot start on this device')
+    expect(first).toMatch(/^task-1-blocked-/u)
+    expect(blocked('acp:claude cannot start on this device')).toBe(first)
+    expect(blocked('This task names no workspace')).not.toBe(first)
   })
 
   it.each([
