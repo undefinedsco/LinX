@@ -457,7 +457,7 @@ export class XpodTasksClient {
     const space = pod ? `当前空间（${pod.host}${pod.pathname}）` : '当前空间'
     return unavailable
       ? `${space}的设备配对列表读取失败，请稍后重试。暂时无法确认工作站是否已配对。`
-      : `${space}未找到已配对的工作站。请先确认手机和工作站使用同一空间，再到「设备与后台任务」查看配对状态。`
+      : `${space}没有找到可用的设备。最常见的原因是设备登录了另一个空间：运行 xpod worker 的电脑必须和这里登录同一空间，不需要扫码配对。请先核对空间；如果用的是工作站，再到「设备与后台任务」查看配对状态。`
   }
 
   public async listDevicePairings(): Promise<XpodDevicePairingsResponse> {

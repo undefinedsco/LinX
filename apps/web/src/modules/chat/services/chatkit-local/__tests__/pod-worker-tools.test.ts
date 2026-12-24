@@ -164,7 +164,9 @@ describe('Task management tools with Pod workers', () => {
       { ...finished, status: 'blocked', notes: 'not approved on this device' },
       { ...finished, task: `${INDEX}#task-bbb`, status: 'active', notes: undefined },
     ]).run('list_devices')
-    expect(output).toContain('未找到已配对的工作站')
+    expect(output).toContain('没有找到可用的设备')
+    expect(output).toMatch(/当前空间（[^）]+\/）/)
+    expect(output).toContain('登录同一空间')
   })
 
   it('writes the task to the Pod for the only known worker', async () => {

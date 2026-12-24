@@ -1,0 +1,122 @@
+diff --git a/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.js b/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.js
+index 6246005..b631251 100644
+--- a/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.js
++++ b/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.js
+@@ -1377,6 +1377,10 @@ const computeRefreshDelay = (expiresIn) => {
+ function buildAuthenticatedFetch(accessToken, options) {
+     let currentAccessToken = accessToken;
+     let latestTimeout;
++    let expiresAt = options?.expiresIn === undefined ? undefined : Date.now() + options.expiresIn * 1000;
++    // Shared by the timer and by requests that find the token expired. A sleeping device fires no timer.
++    let refreshOnce;
++    let refreshing;
+     const currentRefreshOptions = options?.refreshOptions;
+     const emitter = options?.eventEmitter;
+     // Setup the refresh timeout outside of the authenticated fetch, so that
+@@ -1388,13 +1392,14 @@ function buildAuthenticatedFetch(accessToken, options) {
+                 const { accessToken: refreshedAccessToken, refreshToken, expiresIn, } = await refreshAccessToken(currentRefreshOptions, options.dpopKey, emitter);
+                 // Update the tokens in the closure if appropriate.
+                 currentAccessToken = refreshedAccessToken;
++                expiresAt = expiresIn === undefined ? undefined : Date.now() + expiresIn * 1000;
+                 if (refreshToken !== undefined) {
+                     currentRefreshOptions.refreshToken = refreshToken;
+                 }
+                 // Each time the access token is refreshed, we must plan for the next
+                 // refresh iteration.
+                 clearTimeout(latestTimeout);
+-                latestTimeout = setTimeout(proactivelyRefreshToken, computeRefreshDelay(expiresIn) * 1000);
++                latestTimeout = setTimeout(refreshOnce, computeRefreshDelay(expiresIn) * 1000);
+                 // If currentRefreshOptions is defined, options is necessarily defined too.
+                 options.eventEmitter?.emit(EVENTS.TIMEOUT_SET, latestTimeout);
+             }
+@@ -1408,6 +1413,7 @@ function buildAuthenticatedFetch(accessToken, options) {
+                     /* istanbul ignore next 100% coverage would require testing that nothing
+                         happens here if the emitter is undefined, which is more cumbersome
+                         than what it's worth. */
++                    refreshOnce = undefined;
+                     emitter?.emit(EVENTS.ERROR, e.error, e.errorDescription);
+                     /* istanbul ignore next 100% coverage would require testing that nothing
+                       happens here if the emitter is undefined, which is more cumbersome
+@@ -1425,7 +1431,11 @@ function buildAuthenticatedFetch(accessToken, options) {
+                 }
+             }
+         };
+-        latestTimeout = setTimeout(proactivelyRefreshToken, 
++        refreshOnce = () => {
++            refreshing ??= proactivelyRefreshToken().finally(() => { refreshing = undefined; });
++            return refreshing;
++        };
++        latestTimeout = setTimeout(refreshOnce, 
+         // If currentRefreshOptions is defined, options is necessarily defined too.
+         computeRefreshDelay(options.expiresIn) * 1000);
+         emitter?.emit(EVENTS.TIMEOUT_SET, latestTimeout);
+@@ -1438,6 +1448,8 @@ function buildAuthenticatedFetch(accessToken, options) {
+         emitter.emit(EVENTS.TIMEOUT_SET, expirationTimeout);
+     }
+     return async (url, requestInit) => {
++        if (expiresAt !== undefined && Date.now() >= expiresAt)
++            await refreshOnce?.();
+         let response = await makeAuthenticatedRequest(currentAccessToken, url, requestInit, options?.dpopKey, options?.fetch);
+         const failedButNotExpectedAuthError = !response.ok && !isExpectedAuthError(response.status);
+         if (response.ok || failedButNotExpectedAuthError) {
+diff --git a/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.mjs b/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.mjs
+index c379d4a..2ac6e65 100644
+--- a/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.mjs
++++ b/node_modules/@inrupt/solid-client-authn-browser/node_modules/@inrupt/solid-client-authn-core/dist/index.mjs
+@@ -1375,6 +1375,10 @@ const computeRefreshDelay = (expiresIn) => {
+ function buildAuthenticatedFetch(accessToken, options) {
+     let currentAccessToken = accessToken;
+     let latestTimeout;
++    let expiresAt = options?.expiresIn === undefined ? undefined : Date.now() + options.expiresIn * 1000;
++    // Shared by the timer and by requests that find the token expired. A sleeping device fires no timer.
++    let refreshOnce;
++    let refreshing;
+     const currentRefreshOptions = options?.refreshOptions;
+     const emitter = options?.eventEmitter;
+     // Setup the refresh timeout outside of the authenticated fetch, so that
+@@ -1386,13 +1390,14 @@ function buildAuthenticatedFetch(accessToken, options) {
+                 const { accessToken: refreshedAccessToken, refreshToken, expiresIn, } = await refreshAccessToken(currentRefreshOptions, options.dpopKey, emitter);
+                 // Update the tokens in the closure if appropriate.
+                 currentAccessToken = refreshedAccessToken;
++                expiresAt = expiresIn === undefined ? undefined : Date.now() + expiresIn * 1000;
+                 if (refreshToken !== undefined) {
+                     currentRefreshOptions.refreshToken = refreshToken;
+                 }
+                 // Each time the access token is refreshed, we must plan for the next
+                 // refresh iteration.
+                 clearTimeout(latestTimeout);
+-                latestTimeout = setTimeout(proactivelyRefreshToken, computeRefreshDelay(expiresIn) * 1000);
++                latestTimeout = setTimeout(refreshOnce, computeRefreshDelay(expiresIn) * 1000);
+                 // If currentRefreshOptions is defined, options is necessarily defined too.
+                 options.eventEmitter?.emit(EVENTS.TIMEOUT_SET, latestTimeout);
+             }
+@@ -1406,6 +1411,7 @@ function buildAuthenticatedFetch(accessToken, options) {
+                     /* istanbul ignore next 100% coverage would require testing that nothing
+                         happens here if the emitter is undefined, which is more cumbersome
+                         than what it's worth. */
++                    refreshOnce = undefined;
+                     emitter?.emit(EVENTS.ERROR, e.error, e.errorDescription);
+                     /* istanbul ignore next 100% coverage would require testing that nothing
+                       happens here if the emitter is undefined, which is more cumbersome
+@@ -1423,7 +1429,11 @@ function buildAuthenticatedFetch(accessToken, options) {
+                 }
+             }
+         };
+-        latestTimeout = setTimeout(proactivelyRefreshToken, 
++        refreshOnce = () => {
++            refreshing ??= proactivelyRefreshToken().finally(() => { refreshing = undefined; });
++            return refreshing;
++        };
++        latestTimeout = setTimeout(refreshOnce, 
+         // If currentRefreshOptions is defined, options is necessarily defined too.
+         computeRefreshDelay(options.expiresIn) * 1000);
+         emitter?.emit(EVENTS.TIMEOUT_SET, latestTimeout);
+@@ -1436,6 +1446,8 @@ function buildAuthenticatedFetch(accessToken, options) {
+         emitter.emit(EVENTS.TIMEOUT_SET, expirationTimeout);
+     }
+     return async (url, requestInit) => {
++        if (expiresAt !== undefined && Date.now() >= expiresAt)
++            await refreshOnce?.();
+         let response = await makeAuthenticatedRequest(currentAccessToken, url, requestInit, options?.dpopKey, options?.fetch);
+         const failedButNotExpectedAuthError = !response.ok && !isExpectedAuthError(response.status);
+         if (response.ok || failedButNotExpectedAuthError) {
