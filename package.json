@@ -1,6 +1,6 @@
 {
   "name": "linx-monorepo",
-  "version": "0.3.70",
+  "version": "0.3.71",
   "private": true,
   "packageManager": "yarn@1.22.22",
   "engines": {
