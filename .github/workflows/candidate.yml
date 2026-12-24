@@ -118,8 +118,7 @@ jobs:
             specs/files-table-undo.spec.ts \
             specs/files-whiteboard.spec.ts \
             specs/mobile-pwa-smoke.spec.ts \
-            specs/mobile-relay.spec.ts \
-            specs/deployed-signed-in.spec.ts
+            specs/mobile-relay.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -133,7 +132,8 @@ jobs:
     needs: metadata
     runs-on: ubuntu-24.04
     env:
-      XPOD_IMAGE: ghcr.io/undefinedsco/xpod:${{ vars.XPOD_STANDALONE_TAG || '0.4.30' }}
+      # Keep at the release production runs.
+      XPOD_IMAGE: ghcr.io/undefinedsco/xpod:0.4.45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -179,7 +179,7 @@ jobs:
           export LINX_E2E_ACCOUNT_PASSWORD="$(node -p 'require("./tests/e2e/fixtures/standalone-seed.json")[0].password')"
           export LINX_E2E_ACCOUNT_POD="$(node -p 'require("./tests/e2e/fixtures/standalone-seed.json")[0].pods[0].name')"
           cd tests/e2e
-          npx playwright test specs/deployed-signed-in.spec.ts --reporter=list
+          npx playwright test specs/deployed-signed-in.spec.ts specs/reopen-signed-in.spec.ts --reporter=list
       - name: xpod logs
         if: failure()
         run: docker logs --tail 300 xpod-standalone || true
