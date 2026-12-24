@@ -1,0 +1,318 @@
+diff --git a/node_modules/@inrupt/solid-client-authn-browser/dist/index.js b/node_modules/@inrupt/solid-client-authn-browser/dist/index.js
+index ae865fd..97b5a8a 100644
+--- a/node_modules/@inrupt/solid-client-authn-browser/dist/index.js
++++ b/node_modules/@inrupt/solid-client-authn-browser/dist/index.js
+@@ -56,6 +56,46 @@ class StorageUtilityBrowser extends solidClientAuthnCore.StorageUtility {
+ // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ // SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ //
++// Keeps the refresh token with its non-extractable DPoP key, so a reopened page
++// can renew its access token instead of depending on the provider's cookie.
++const REFRESH_DB = "linx-solid-refresh";
++async function withRefreshStore(mode, run) {
++    if (typeof indexedDB === "undefined")
++        return undefined;
++    return new Promise((resolve) => {
++        const open = indexedDB.open(REFRESH_DB, 1);
++        open.onupgradeneeded = () => open.result.createObjectStore("refresh");
++        open.onerror = () => resolve(undefined);
++        open.onsuccess = () => {
++            const done = (value) => {
++                open.result.close();
++                resolve(value);
++            };
++            try {
++                const transaction = open.result.transaction("refresh", mode);
++                const request = run(transaction.objectStore("refresh"));
++                transaction.oncomplete = () => done(request.result);
++                transaction.onabort = () => done(undefined);
++            }
++            catch (_e) {
++                done(undefined);
++            }
++        };
++    }).catch(() => undefined);
++}
++const loadRefresh = (sessionId) => withRefreshStore("readonly", (store) => store.get(sessionId));
++const deleteRefresh = (sessionId) => withRefreshStore("readwrite", (store) => store.delete(sessionId));
++async function saveRefresh(sessionId, refreshToken, dpopKey) {
++    // Without a bound key the token alone would be enough to impersonate the user.
++    if (typeof indexedDB === "undefined" || refreshToken === undefined || dpopKey === undefined)
++        return;
++    let { privateKey } = dpopKey;
++    if (privateKey.extractable) {
++        const jwk = await crypto.subtle.exportKey("jwk", privateKey);
++        privateKey = await crypto.subtle.importKey("jwk", jwk, privateKey.algorithm, false, ["sign"]);
++    }
++    await withRefreshStore("readwrite", (store) => store.put({ refreshToken, dpopKey: { ...dpopKey, privateKey } }, sessionId));
++}
+ /**
+  * Checks if a client's registration has expired.
+  */
+@@ -112,6 +152,45 @@ class ClientAuthentication extends solidClientAuthnCore.ClientAuthentication {
+         }
+         return sessionInfo;
+     };
++    // Signs a reopened page back in with its stored refresh token, without leaving the page.
++    restoreSession = async (sessionId, eventEmitter) => {
++        const sessionInfo = await this.validateCurrentSession(sessionId);
++        const stored = await loadRefresh(sessionId);
++        if (!sessionInfo?.webId || !stored)
++            return undefined;
++        for (const delay of [0, 1000, 2000]) {
++            await new Promise((resolve) => { setTimeout(resolve, delay); });
++            try {
++                const createdAt = Date.now();
++                const tokens = await this.tokenRefresher.refresh(sessionId, stored.refreshToken, stored.dpopKey);
++                this.fetch = solidClientAuthnCore.buildAuthenticatedFetch(tokens.accessToken, {
++                    dpopKey: stored.dpopKey,
++                    refreshOptions: {
++                        sessionId,
++                        refreshToken: tokens.refreshToken ?? stored.refreshToken,
++                        tokenRefresher: this.tokenRefresher,
++                    },
++                    eventEmitter,
++                    expiresIn: tokens.expiresIn,
++                });
++                return {
++                    ...sessionInfo,
++                    isLoggedIn: true,
++                    expirationDate: typeof tokens.expiresIn === "number"
++                        ? createdAt + tokens.expiresIn * 1000
++                        : undefined,
++                };
++            }
++            catch (e) {
++                // Only the provider's refusal is final. A phone waking up may have no network yet.
++                if (e?.error === "invalid_grant" || e?.error === "invalid_client") {
++                    await deleteRefresh(sessionId);
++                    return undefined;
++                }
++            }
++        }
++        return undefined;
++    };
+     handleIncomingRedirect = async (url, eventEmitter) => {
+         try {
+             const redirectInfo = await this.redirectHandler.handle(url, eventEmitter, undefined);
+@@ -487,6 +566,7 @@ class IssuerConfigFetcher {
+  */
+ async function clear(sessionId, storage) {
+     await solidClientAuthnCore.clear(sessionId, storage);
++    await deleteRefresh(sessionId);
+     await oidcClientExt.clearOidcPersistentStorage();
+ }
+ /**
+@@ -708,6 +788,7 @@ class AuthCodeRedirectHandler {
+             expiresIn: tokens.expiresIn,
+         });
+         await solidClientAuthnCore.saveSessionInfoToStorage(this.storageUtility, storedSessionId, tokens.webId, tokens.clientId, "true", undefined, true);
++        await saveRefresh(storedSessionId, tokens.refreshToken, tokens.dpopKey);
+         const sessionInfo = await this.sessionInfoManager.get(storedSessionId);
+         if (!sessionInfo) {
+             throw new Error(`Could not retrieve session: [${storedSessionId}].`);
+@@ -1021,7 +1102,19 @@ class TokenRefresher {
+         if (oidcContext.dpop && dpopKey === undefined) {
+             throw new Error(`For session [${sessionId}], the key bound to the DPoP access token must be provided to refresh said access token.`);
+         }
+-        const tokenSet = await oidcClientExt.refresh(refreshToken, oidcContext.issuerConfig, clientInfo, dpopKey);
++        // Tabs share one refresh token, and the provider revokes the sign-in if a rotated one is used again.
++        const renew = async () => {
++            const stored = await loadRefresh(sessionId);
++            const current = stored !== undefined && stored.dpopKey.publicKey.x === dpopKey?.publicKey.x
++                ? stored.refreshToken
++                : refreshToken;
++            const renewed = await oidcClientExt.refresh(current, oidcContext.issuerConfig, clientInfo, dpopKey);
++            // A missing record means the user signed out meanwhile.
++            if (stored !== undefined && current === stored.refreshToken)
++                await saveRefresh(sessionId, renewed.refreshToken, dpopKey);
++            return renewed;
++        };
++        const tokenSet = await (globalThis.navigator?.locks?.request(`${REFRESH_DB}:${sessionId}`, renew) ?? renew());
+         if (tokenSet.refreshToken !== undefined) {
+             eventEmitter?.emit(solidClientAuthnCore.EVENTS.NEW_REFRESH_TOKEN, tokenSet.refreshToken);
+         }
+@@ -1071,7 +1164,9 @@ function getClientAuthenticationWithDependencies(dependencies) {
+         // redirect IRI, so it must be registered last.
+         new FallbackRedirectHandler(),
+     ]);
+-    return new ClientAuthentication(loginHandler, redirectHandler, new solidClientAuthnCore.IWaterfallLogoutHandler(sessionInfoManager, redirector), sessionInfoManager, issuerConfigFetcher);
++    const clientAuthentication = new ClientAuthentication(loginHandler, redirectHandler, new solidClientAuthnCore.IWaterfallLogoutHandler(sessionInfoManager, redirector), sessionInfoManager, issuerConfigFetcher);
++    clientAuthentication.tokenRefresher = tokenRefresher;
++    return clientAuthentication;
+ }
+ 
+ // Copyright Inrupt Inc.
+@@ -1333,6 +1428,13 @@ class Session {
+             // ...if not, then there is no ID token, and so silent authentication cannot happen, but
+             // if we do have a stored session ID, attempt to re-authenticate now silently.
+             if (storedSessionId !== null) {
++                const restored = await this.clientAuthentication.restoreSession?.(storedSessionId, this.events);
++                if (restored !== undefined) {
++                    this.setSessionInfo(restored);
++                    this.tokenRequestInProgress = false;
++                    this.events.emit(solidClientAuthnCore.EVENTS.SESSION_RESTORED, window.location.href);
++                    return this.info;
++                }
+                 const attemptedSilentAuthentication = await silentlyAuthenticate(storedSessionId, this.clientAuthentication, this);
+                 // At this point, we know that the main window will imminently be redirected.
+                 // However, this redirect is asynchronous and there is no way to halt execution
+diff --git a/node_modules/@inrupt/solid-client-authn-browser/dist/index.mjs b/node_modules/@inrupt/solid-client-authn-browser/dist/index.mjs
+index 19d5d78..93ad96a 100644
+--- a/node_modules/@inrupt/solid-client-authn-browser/dist/index.mjs
++++ b/node_modules/@inrupt/solid-client-authn-browser/dist/index.mjs
+@@ -55,6 +55,46 @@ class StorageUtilityBrowser extends StorageUtility {
+ // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ // SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ //
++// Keeps the refresh token with its non-extractable DPoP key, so a reopened page
++// can renew its access token instead of depending on the provider's cookie.
++const REFRESH_DB = "linx-solid-refresh";
++async function withRefreshStore(mode, run) {
++    if (typeof indexedDB === "undefined")
++        return undefined;
++    return new Promise((resolve) => {
++        const open = indexedDB.open(REFRESH_DB, 1);
++        open.onupgradeneeded = () => open.result.createObjectStore("refresh");
++        open.onerror = () => resolve(undefined);
++        open.onsuccess = () => {
++            const done = (value) => {
++                open.result.close();
++                resolve(value);
++            };
++            try {
++                const transaction = open.result.transaction("refresh", mode);
++                const request = run(transaction.objectStore("refresh"));
++                transaction.oncomplete = () => done(request.result);
++                transaction.onabort = () => done(undefined);
++            }
++            catch (_e) {
++                done(undefined);
++            }
++        };
++    }).catch(() => undefined);
++}
++const loadRefresh = (sessionId) => withRefreshStore("readonly", (store) => store.get(sessionId));
++const deleteRefresh = (sessionId) => withRefreshStore("readwrite", (store) => store.delete(sessionId));
++async function saveRefresh(sessionId, refreshToken, dpopKey) {
++    // Without a bound key the token alone would be enough to impersonate the user.
++    if (typeof indexedDB === "undefined" || refreshToken === undefined || dpopKey === undefined)
++        return;
++    let { privateKey } = dpopKey;
++    if (privateKey.extractable) {
++        const jwk = await crypto.subtle.exportKey("jwk", privateKey);
++        privateKey = await crypto.subtle.importKey("jwk", jwk, privateKey.algorithm, false, ["sign"]);
++    }
++    await withRefreshStore("readwrite", (store) => store.put({ refreshToken, dpopKey: { ...dpopKey, privateKey } }, sessionId));
++}
+ /**
+  * Checks if a client's registration has expired.
+  */
+@@ -111,6 +151,45 @@ class ClientAuthentication extends ClientAuthentication$1 {
+         }
+         return sessionInfo;
+     };
++    // Signs a reopened page back in with its stored refresh token, without leaving the page.
++    restoreSession = async (sessionId, eventEmitter) => {
++        const sessionInfo = await this.validateCurrentSession(sessionId);
++        const stored = await loadRefresh(sessionId);
++        if (!sessionInfo?.webId || !stored)
++            return undefined;
++        for (const delay of [0, 1000, 2000]) {
++            await new Promise((resolve) => { setTimeout(resolve, delay); });
++            try {
++                const createdAt = Date.now();
++                const tokens = await this.tokenRefresher.refresh(sessionId, stored.refreshToken, stored.dpopKey);
++                this.fetch = buildAuthenticatedFetch(tokens.accessToken, {
++                    dpopKey: stored.dpopKey,
++                    refreshOptions: {
++                        sessionId,
++                        refreshToken: tokens.refreshToken ?? stored.refreshToken,
++                        tokenRefresher: this.tokenRefresher,
++                    },
++                    eventEmitter,
++                    expiresIn: tokens.expiresIn,
++                });
++                return {
++                    ...sessionInfo,
++                    isLoggedIn: true,
++                    expirationDate: typeof tokens.expiresIn === "number"
++                        ? createdAt + tokens.expiresIn * 1000
++                        : undefined,
++                };
++            }
++            catch (e) {
++                // Only the provider's refusal is final. A phone waking up may have no network yet.
++                if (e?.error === "invalid_grant" || e?.error === "invalid_client") {
++                    await deleteRefresh(sessionId);
++                    return undefined;
++                }
++            }
++        }
++        return undefined;
++    };
+     handleIncomingRedirect = async (url, eventEmitter) => {
+         try {
+             const redirectInfo = await this.redirectHandler.handle(url, eventEmitter, undefined);
+@@ -486,6 +565,7 @@ class IssuerConfigFetcher {
+  */
+ async function clear(sessionId, storage) {
+     await clear$1(sessionId, storage);
++    await deleteRefresh(sessionId);
+     await clearOidcPersistentStorage();
+ }
+ /**
+@@ -707,6 +787,7 @@ class AuthCodeRedirectHandler {
+             expiresIn: tokens.expiresIn,
+         });
+         await saveSessionInfoToStorage(this.storageUtility, storedSessionId, tokens.webId, tokens.clientId, "true", undefined, true);
++        await saveRefresh(storedSessionId, tokens.refreshToken, tokens.dpopKey);
+         const sessionInfo = await this.sessionInfoManager.get(storedSessionId);
+         if (!sessionInfo) {
+             throw new Error(`Could not retrieve session: [${storedSessionId}].`);
+@@ -1020,7 +1101,19 @@ class TokenRefresher {
+         if (oidcContext.dpop && dpopKey === undefined) {
+             throw new Error(`For session [${sessionId}], the key bound to the DPoP access token must be provided to refresh said access token.`);
+         }
+-        const tokenSet = await refresh(refreshToken, oidcContext.issuerConfig, clientInfo, dpopKey);
++        // Tabs share one refresh token, and the provider revokes the sign-in if a rotated one is used again.
++        const renew = async () => {
++            const stored = await loadRefresh(sessionId);
++            const current = stored !== undefined && stored.dpopKey.publicKey.x === dpopKey?.publicKey.x
++                ? stored.refreshToken
++                : refreshToken;
++            const renewed = await refresh(current, oidcContext.issuerConfig, clientInfo, dpopKey);
++            // A missing record means the user signed out meanwhile.
++            if (stored !== undefined && current === stored.refreshToken)
++                await saveRefresh(sessionId, renewed.refreshToken, dpopKey);
++            return renewed;
++        };
++        const tokenSet = await (globalThis.navigator?.locks?.request(`${REFRESH_DB}:${sessionId}`, renew) ?? renew());
+         if (tokenSet.refreshToken !== undefined) {
+             eventEmitter?.emit(EVENTS.NEW_REFRESH_TOKEN, tokenSet.refreshToken);
+         }
+@@ -1070,7 +1163,9 @@ function getClientAuthenticationWithDependencies(dependencies) {
+         // redirect IRI, so it must be registered last.
+         new FallbackRedirectHandler(),
+     ]);
+-    return new ClientAuthentication(loginHandler, redirectHandler, new IWaterfallLogoutHandler(sessionInfoManager, redirector), sessionInfoManager, issuerConfigFetcher);
++    const clientAuthentication = new ClientAuthentication(loginHandler, redirectHandler, new IWaterfallLogoutHandler(sessionInfoManager, redirector), sessionInfoManager, issuerConfigFetcher);
++    clientAuthentication.tokenRefresher = tokenRefresher;
++    return clientAuthentication;
+ }
+ 
+ // Copyright Inrupt Inc.
+@@ -1332,6 +1427,13 @@ class Session {
+             // ...if not, then there is no ID token, and so silent authentication cannot happen, but
+             // if we do have a stored session ID, attempt to re-authenticate now silently.
+             if (storedSessionId !== null) {
++                const restored = await this.clientAuthentication.restoreSession?.(storedSessionId, this.events);
++                if (restored !== undefined) {
++                    this.setSessionInfo(restored);
++                    this.tokenRequestInProgress = false;
++                    this.events.emit(EVENTS.SESSION_RESTORED, window.location.href);
++                    return this.info;
++                }
+                 const attemptedSilentAuthentication = await silentlyAuthenticate(storedSessionId, this.clientAuthentication, this);
+                 // At this point, we know that the main window will imminently be redirected.
+                 // However, this redirect is asynchronous and there is no way to halt execution

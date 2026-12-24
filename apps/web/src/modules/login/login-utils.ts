@@ -809,6 +809,8 @@ export const clearStoredSolidSession = (_storageKey?: string) => {
       window.localStorage.removeItem(key)
     }
   }
+  // Refresh tokens and their DPoP keys, written by patches/@inrupt+solid-client-authn-browser.
+  if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('linx-solid-refresh')
   clearSolidClientRegistrationCache()
   clearPendingPostLoginMicroAppId()
   clearPendingPostLoginPath()
