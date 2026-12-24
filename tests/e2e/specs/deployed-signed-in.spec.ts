@@ -265,6 +265,18 @@ test('signs in, writes and reads the Pod, and cleans up', async ({ page }) => {
 
 test('stays signed in when reopened without the provider cookie', async ({ page, context }) => {
   await signIn(page)
+  // Newer xpod gives refresh tokens to its first-party clients (LinX in production) but not to
+  // the dynamically registered client used here. The seeded local xpod always issues one.
+  const storedSignIns = await page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open('linx-solid-refresh', 1)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const count = open.result.transaction('refresh').objectStore('refresh').count()
+      count.onsuccess = () => { open.result.close(); resolve(count.result) }
+    }
+  }))
+  if (runtime) expect(storedSignIns).toBe(1)
+  test.skip(storedSignIns === 0, 'the provider issued no refresh token to this client')
   // Closing a phone browser drops the provider's session cookie unless the user chose to be remembered.
   await context.clearCookies()
   const providerOrigin = new URL(account!.baseUrl).origin
