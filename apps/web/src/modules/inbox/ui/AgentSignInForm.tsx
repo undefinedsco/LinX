@@ -22,7 +22,7 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
   const inputId = useId()
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null)
   const { agentName, request } = signIn
   const locked = disabled || busy !== null
   const giveUp = (
@@ -44,13 +44,14 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
   }
 
   const { userCode } = request
-  const copyCode = async () => {
+  const page = new URL(request.url)
+  const copy = async (what: 'code' | 'link') => {
     try {
-      await navigator.clipboard.writeText(userCode ?? '')
-      setCopied(true)
+      await navigator.clipboard.writeText(what === 'code' ? userCode ?? '' : request.url)
+      setCopied(what)
     } catch {
-      // The code stays on screen and can still be copied by hand.
-      setCopied(false)
+      // Code and link stay on screen and can still be used by hand.
+      setCopied(null)
     }
   }
 
@@ -78,7 +79,7 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
           <p className="text-xs text-foreground">在登录页面输入这个验证码</p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="select-all text-lg font-semibold tracking-wider text-foreground">{userCode}</code>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void copyCode()}>{copied ? '已复制' : '复制'}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copy('code')}>{copied === 'code' ? '已复制' : '复制'}</Button>
           </div>
         </div>
       ) : null}
@@ -88,7 +89,14 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
             去登录 {agentName} <ExternalLink className="ml-1 h-3 w-3" aria-hidden="true" />
           </a>
         </Button>
-        <p className="break-all text-xs text-muted-foreground">会打开 {new URL(request.url).host}，密码只在那里输入</p>
+        <div className="flex flex-wrap items-center gap-x-2">
+          {/* The query of a sign-in link is long and says nothing to the owner; the link keeps it. */}
+          <a href={request.url} target="_blank" rel="noopener noreferrer" className="break-all text-xs text-foreground underline underline-offset-2">
+            {`${page.origin}${page.pathname}`}
+          </a>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void copy('link')}>{copied === 'link' ? '已复制' : '复制链接'}</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">密码只在这个官方页面输入</p>
       </div>
       {userCode ? null : <div className="space-y-1">
         <label htmlFor={inputId} className="text-xs text-foreground">登录后，把页面上的验证码粘贴到这里</label>

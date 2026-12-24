@@ -141,6 +141,8 @@ describe('agent sign-in card', () => {
     const link = screen.getByRole('link', { name: /去登录 Claude/u })
     expect(link.getAttribute('href')).toBe('https://claude.com/cai/oauth/authorize?state=1')
     expect(link.getAttribute('rel')).toContain('noopener')
+    // The address stays readable; opening it still carries the whole request.
+    expect(screen.getByRole('link', { name: 'https://claude.com/cai/oauth/authorize' }).getAttribute('href')).toBe(link.getAttribute('href'))
     expect(screen.queryByRole('button', { name: '批准这一次' })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     fireEvent.change(codeBox(), { target: { value: ' secret-code#state ' } })
@@ -164,6 +166,9 @@ describe('agent sign-in card', () => {
     expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
     expect(writeText).toHaveBeenCalledWith('ABCD-12345')
     expect(screen.getByRole('link', { name: /去登录 Codex/u }).getAttribute('href')).toBe(request.url)
+    expect(screen.getByRole('link', { name: 'https://auth.openai.com/codex/device' }).getAttribute('href')).toBe(request.url)
+    fireEvent.click(screen.getByRole('button', { name: '复制链接' }))
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(request.url))
     fireEvent.click(screen.getByRole('button', { name: '登录好了' }))
     await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
     expect(inbox.resolveApproval.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: undefined })
