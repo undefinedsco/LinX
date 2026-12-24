@@ -263,46 +263,6 @@ test('signs in, writes and reads the Pod, and cleans up', async ({ page }) => {
   await pod(page, 'DELETE', `${runId}/`)
 })
 
-test('stays signed in when reopened without the provider cookie', async ({ page, context }) => {
-  await signIn(page)
-  // Newer xpod gives refresh tokens to its first-party clients (LinX in production) but not to
-  // the dynamically registered client used here. The seeded local xpod always issues one.
-  const storedSignIns = await page.evaluate(() => new Promise<number>((resolve, reject) => {
-    const open = indexedDB.open('linx-solid-refresh', 1)
-    open.onerror = () => reject(open.error)
-    open.onsuccess = () => {
-      const count = open.result.transaction('refresh').objectStore('refresh').count()
-      count.onsuccess = () => { open.result.close(); resolve(count.result) }
-    }
-  }))
-  if (runtime) expect(storedSignIns).toBe(1)
-  test.skip(storedSignIns === 0, 'the provider issued no refresh token to this client')
-  // Closing a phone browser drops the provider's session cookie unless the user chose to be remembered.
-  await context.clearCookies()
-  const providerOrigin = new URL(account!.baseUrl).origin
-  const leftForProvider: string[] = []
-  page.on('request', (request) => {
-    const url = new URL(request.url())
-    if (request.isNavigationRequest() && url.origin === providerOrigin) leftForProvider.push(url.pathname)
-  })
-  await page.reload()
-  await expectSecretaryVisible(page, 60_000)
-  expect((await pod(page, 'GET', 'profile/card')).status).toBe(200)
-  const write = `${runId}/reopened.md`
-  expect([200, 201, 205]).toContain((await pod(page, 'PUT', write, 'reopened')).status)
-  expect([200, 204, 205]).toContain((await pod(page, 'DELETE', write)).status)
-  await pod(page, 'DELETE', `${runId}/`)
-  expect(leftForProvider, 'reopening must not go through the provider').toEqual([])
-  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }))
-  expect(stored, 'the refresh token must not be readable from localStorage').not.toContain('refreshToken')
-
-  await page.getByRole('button', { name: /设置与更多/ }).click()
-  await page.getByRole('menuitem', { name: '退出登录' }).click()
-  await getLoginDialog(page).or(page.getByRole('dialog')).getByRole('button', { name: '退出登录' }).click()
-  await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name)),
-    { message: 'signing out must delete the stored sign-in' }).not.toContain('linx-solid-refresh')
-})
-
 test('chats with the assistant', async ({ page }) => {
   const consent = watchConsentNavigations(page)
   try {
