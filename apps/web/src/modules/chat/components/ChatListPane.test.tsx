@@ -119,6 +119,36 @@ describe('ChatListPane', () => {
     expect(screen.getByText('已读')).toBeInTheDocument()
   })
 
+  it('toggles hiding worker chats using hideableAsWorker only', () => {
+    listState.entries = [
+      entry({ id: 'worker-row', title: '子任务执行器', hideableAsWorker: true }),
+      entry({ id: 'worker-named-regular', title: 'worker 讨论组', hideableAsWorker: false }),
+    ]
+    render(<ChatListPane theme="light" />)
+    const toggle = screen.getByRole('button', { name: '隐藏 Worker' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('子任务执行器')).toBeInTheDocument()
+    expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
+    expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('子任务执行器')).toBeInTheDocument()
+  })
+
+  it('shows a clear empty state when all visible entries are hidden workers', () => {
+    listState.entries = [
+      entry({ id: 'w1', title: 'Worker 1', hideableAsWorker: true }),
+    ]
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('button', { name: '隐藏 Worker' }))
+    expect(screen.getByText('没有可显示的非 Worker 会话')).toBeInTheDocument()
+  })
+
   it('offers only 找人聊天 and 发起群聊 (no 新的 AI 工作) from the + menu', async () => {
     render(<ChatListPane theme="light" />)
     fireEvent.pointerDown(screen.getByTitle('新建聊天'), { button: 0, ctrlKey: false })

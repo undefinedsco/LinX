@@ -16,6 +16,7 @@ import {
 } from '../../domain/chat-list-model'
 import { listTimeValue } from '../../domain/list-time'
 import { pickHeadlineTopic, type TopicStatus } from '../../domain/topic-status'
+import { isHideableWorkerChat } from '../conversation/host-harness-conversation'
 import { identityOf, isSecretaryChat, useContactLookup } from '../identity/useChatIdentity'
 import { useTopicStatuses } from '../threads/useTopicStatuses'
 import { readChatListCache, writeChatListCache } from './chat-list-cache'
@@ -84,6 +85,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           muted: Boolean(chat.muted),
           unreadCount: Number(chat.unreadCount ?? 0),
           isProtected,
+          hideableAsWorker: isHideableWorkerChat(chat),
           headlineTopic: headline?.status ? { title: headline.title, status: headline.status } : null,
         })
       })
@@ -99,6 +101,7 @@ export function useChatListEntries(): ChatListEntriesResult {
         muted: false,
         unreadCount: 0,
         isProtected: true,
+        hideableAsWorker: false,
       }))
     }
 

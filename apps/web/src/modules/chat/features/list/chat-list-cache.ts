@@ -80,7 +80,12 @@ export function readChatListCache(
   }
   if (!Array.isArray(snapshot.entries)) return null
 
-  const valid = snapshot.entries.filter(isValidEntry)
+  const valid = snapshot.entries
+    .filter(isValidEntry)
+    .map((entry) => ({
+      ...entry,
+      hideableAsWorker: Boolean(entry.hideableAsWorker),
+    }))
   return valid.length > 0 ? valid : null
 }
 
@@ -111,6 +116,7 @@ export function writeChatListCache(
       muted: entry.muted,
       starred: entry.starred,
       isProtected: entry.isProtected,
+      hideableAsWorker: Boolean(entry.hideableAsWorker),
       canDelete: entry.canDelete,
       canLeave: entry.canLeave,
       sortTime: entry.sortTime,
