@@ -9,10 +9,15 @@ import {
   unavailableResponse,
   type LocalChatKitFetch,
 } from '../../services/chatkit-local/fetch-handler'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useLiveQuery } from '@tanstack/react-db'
 import { chatCollection } from '../../collections'
 import { isSharedRoomChatRow, sharedRoomReferenceForSelection } from '../../data/shared-room-runtime'
+import {
+  createHostHarnessConversation,
+  isHostHarnessThread,
+} from './host-harness-conversation'
 import {
   createSharedRoomConversation,
   SharedRoomAuthorizationRequiredError,
@@ -82,6 +87,11 @@ export function useLocalChatRuntime({
   ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
   const threadsQuery = useThreadList(selectedChatId, { enabled: Boolean(selectedChatId) && !isSharedRoom })
+  const selectedThreadRow = (threadsQuery.data ?? []).find(
+    (thread: { id?: string }) => thread.id === selectedThreadId,
+  ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
+  const isHostHarness = Boolean(!isSharedRoom && isHostHarnessThread(selectedThreadRow, selectedChatRow))
+  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
   knownThreadsRef.current = threadsQuery.data
   const rawSharedReference = sharedRoomReferenceForSelection(selectedChatRow)
@@ -253,6 +263,23 @@ export function useLocalChatRuntime({
     })
   }, [authFetch, db, hasMatrixAccess, hasSessionFetch, isSharedRoom, selectedChatId, selectedThreadId, sessionWebId, stableMatrixAccess])
 
+  const liveSession = useMemo<Session>(() => ({
+    get info() {
+      return sharedSessionRef.current.info
+    },
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => sharedSessionRef.current.fetch(input, init),
+  } as Session), [])
+  const hostHarnessConversation = useMemo(() => {
+    if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
+    return createHostHarnessConversation({
+      baseConversation: localFetch.conversation,
+      session: liveSession,
+      threadId: selectedThreadId,
+      podBaseUrl,
+      matrixAccess: stableMatrixAccess,
+    })
+  }, [isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess])
+
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
       localFetch.seedKnownThreads?.(selectedChatId, threadsQuery.data as unknown as readonly Record<string, unknown>[])
@@ -260,9 +287,9 @@ export function useLocalChatRuntime({
   }, [localFetch, selectedChatId, threadsQuery.data])
 
   useEffect(() => {
-    if (!db || !sessionWebId || !hasSessionFetch || isSharedRoom) return
+    if (!db || !sessionWebId || !hasSessionFetch || isSharedRoom || isHostHarness) return
     void localFetch.conversation.warmup?.(selectedThreadId)
-  }, [db, hasSessionFetch, isSharedRoom, localFetch, selectedThreadId, sessionWebId])
+  }, [db, hasSessionFetch, isHostHarness, isSharedRoom, localFetch, selectedThreadId, sessionWebId])
 
   useEffect(() => {
     setThreadAttachments([])
@@ -348,9 +375,10 @@ export function useLocalChatRuntime({
   return {
     db,
     localFetch,
-    /** Shared-room backend for the same AG-UI surface; null for normal chats. */
-    conversation: sharedConversation ?? localFetch.conversation,
+    /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
+    conversation: sharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
+    isHostHarness,
     authFetch,
     threadAttachments,
     setThreadAttachments,

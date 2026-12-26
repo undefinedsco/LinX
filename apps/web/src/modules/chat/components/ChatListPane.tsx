@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
+import { EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { ContactPickerDialog } from '@/modules/contacts/features/picker/ContactPickerDialog'
 import { useBrowserOnline } from '@/lib/use-browser-online'
@@ -44,6 +44,7 @@ export function ChatListPane(_props: ChatListPaneProps) {
   const selectChat = useChatStore((state) => state.selectChat)
   const openAddDialog = useChatStore((state) => state.openAddDialog)
   const [filter, setFilter] = useState<ListFilter>('all')
+  const [hideWorkers, setHideWorkers] = useState(false)
   const [debouncedSearch, setDebouncedSearch] = useState(search)
   const [isContactPickerOpen, setIsContactPickerOpen] = useState(false)
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
@@ -80,8 +81,12 @@ export function ChatListPane(_props: ChatListPaneProps) {
   const { entries, isLoading, isError, isForbidden, refetch } = useChatListEntries()
 
   const visible = useMemo(
-    () => (filter === 'unread' ? entries.filter((entry) => entry.unreadCount > 0) : entries),
-    [entries, filter],
+    () => entries.filter((entry) => {
+      if (hideWorkers && entry.hideableAsWorker) return false
+      if (filter === 'unread' && entry.unreadCount <= 0) return false
+      return true
+    }),
+    [entries, filter, hideWorkers],
   )
   const selectedIndex = visible.findIndex((entry) => entry.id === selectedChatId)
 
@@ -182,6 +187,18 @@ export function ChatListPane(_props: ChatListPaneProps) {
           <ListFilter strokeWidth={1.5} className="h-4 w-4" />
         </Button>
 
+        <Button
+          size="icon"
+          variant="ghost"
+          title="隐藏 Worker"
+          aria-label="隐藏 Worker"
+          aria-pressed={hideWorkers}
+          onClick={() => setHideWorkers((current) => !current)}
+          className={cn('h-8 w-8 shrink-0 rounded-sm', hideWorkers ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80')}
+        >
+          <EyeOff strokeWidth={1.5} className="h-4 w-4" />
+        </Button>
+
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" title="新建聊天" aria-label="新建聊天" className="h-8 w-8 shrink-0 rounded-sm bg-muted/50 hover:bg-muted/80">
@@ -229,7 +246,11 @@ export function ChatListPane(_props: ChatListPaneProps) {
             </div>
           ) : visible.length === 0 ? (
             <div className="animate-fade-in px-4 py-12 text-center text-sm text-muted-foreground">
-              {filter === 'unread' ? '没有未读会话' : '还没有会话'}
+              {filter === 'unread'
+                ? '没有未读会话'
+                : hideWorkers && entries.length > 0
+                  ? '没有可显示的非 Worker 会话'
+                  : '还没有会话'}
             </div>
           ) : (
             <div role="listbox" aria-label="聊天" aria-orientation="vertical" className="animate-fade-in divide-y divide-border/30">
