@@ -154,18 +154,20 @@ describe('createHostHarnessConversation', () => {
     expect(done.item.content).toEqual([{ type: 'output_text', text: '已经帮你继续执行完成。' }])
   })
 
-  it('polls 202 queued/running jobs until completed', async () => {
+  it('polls 202 queued/running jobs until completed using Xpod { job } envelope', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({
         status: 'queued',
         jobId: 'job-42',
-        pollPath: '/api/host-sessions/host-thread%2Fabc%231/jobs/job-42',
+        pollPath: '/api/host-sessions/jobs/job-42',
       }, 202))
-      .mockResolvedValueOnce(jsonResponse({ status: 'running', jobId: 'job-42' }, 200))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'running', jobId: 'job-42' } }, 200))
       .mockResolvedValueOnce(jsonResponse({
-        status: 'completed',
-        jobId: 'job-42',
-        result: { replyText: '异步任务已完成' },
+        job: {
+          status: 'completed',
+          jobId: 'job-42',
+          result: { replyText: '异步任务已完成' },
+        },
       }, 200))
 
     const conversation = createHostHarnessConversation({
@@ -180,7 +182,7 @@ describe('createHostHarnessConversation', () => {
     const events = await collectEvents(conversation.run(makeRequest()))
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0]).toBe(
-      'https://api.undefineds.cn/api/host-sessions/host-thread%2Fabc%231/jobs/job-42',
+      'https://api.undefineds.cn/api/host-sessions/jobs/job-42',
     )
     expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].method).toBe('GET')
     expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toMatchObject({
@@ -195,6 +197,37 @@ describe('createHostHarnessConversation', () => {
     ])
     const done = events[3] as { item: { content: Array<{ text: string }> } }
     expect(done.item.content[0].text).toBe('异步任务已完成')
+  })
+
+  it('falls back to /api/host-sessions/jobs/:jobId when pollPath is omitted', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job/with slash',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({
+        job: {
+          status: 'completed',
+          result: { replyText: 'fallback 完成' },
+        },
+      }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest()))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0]).toBe(
+      'https://api.undefineds.cn/api/host-sessions/jobs/job%2Fwith%20slash',
+    )
+    const done = events[3] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('fallback 完成')
   })
 
   it('surfaces clear Chinese errors for 409 session_busy and 202 pending_handoff', async () => {
@@ -217,16 +250,66 @@ describe('createHostHarnessConversation', () => {
     await expect(collectEvents(handoffConversation.run(makeRequest()))).rejects.toThrow(HOST_HARNESS_PENDING_HANDOFF_MESSAGE)
   })
 
+  it('surfaces plain-string error field on non-2xx continue and poll responses', async () => {
+    const continueErrFetch = vi.fn(async () => jsonResponse({ error: '上游宿主机连接中断' }, 502))
+    const continueConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: continueErrFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(continueConversation.run(makeRequest()))).rejects.toThrow('上游宿主机连接中断')
+
+    const pollErrFetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job-poll-err',
+        pollPath: '/api/host-sessions/jobs/job-poll-err',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({ error: '任务不存在' }, 404))
+    const pollConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: pollErrFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+    await expect(collectEvents(pollConversation.run(makeRequest()))).rejects.toThrow('任务不存在')
+  })
+
+  it('throws a clear error when poll response omits the { job } envelope', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job-bad',
+        pollPath: '/api/host-sessions/jobs/job-bad',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({ status: 'completed', result: { replyText: 'flat' } }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toThrow('缺少 job 字段')
+  })
+
   it.each([
-    ['busy', { status: 'busy' }, HOST_HARNESS_SESSION_BUSY_MESSAGE],
-    ['failed', { status: 'failed', error: { message: '进程异常退出' } }, '宿主机续聊执行失败：进程异常退出'],
-    ['expired', { status: 'expired' }, '宿主机续聊请求已超时过期，请重新发送。'],
+    ['busy', { job: { status: 'busy' } }, HOST_HARNESS_SESSION_BUSY_MESSAGE],
+    ['failed (plain string error)', { job: { status: 'failed', error: '进程异常退出' } }, '宿主机续聊执行失败：进程异常退出'],
+    ['failed (object error)', { job: { status: 'failed', error: { message: '模型超时' } } }, '宿主机续聊执行失败：模型超时'],
+    ['expired', { job: { status: 'expired' } }, '宿主机续聊请求已超时过期，请重新发送。'],
   ])('handles poll terminal status %s cleanly', async (_label, terminalBody, expectedMessage) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({
         status: 'running',
         jobId: 'job-err',
-        pollPath: '/api/host-sessions/t/jobs/job-err',
+        pollPath: '/api/host-sessions/jobs/job-err',
       }, 202))
       .mockResolvedValueOnce(jsonResponse(terminalBody, 200))
 
@@ -265,7 +348,7 @@ describe('createHostHarnessConversation', () => {
     const fetchMock = vi.fn(async () => jsonResponse({
       status: 'queued',
       jobId: 'job-abort',
-      pollPath: '/api/host-sessions/t/jobs/job-abort',
+      pollPath: '/api/host-sessions/jobs/job-abort',
     }, 202))
 
     const conversation = createHostHarnessConversation({
@@ -283,6 +366,29 @@ describe('createHostHarnessConversation', () => {
 
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('throws AbortError when AbortSignal fires while reading JSON response body', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => {
+        controller.abort()
+        return { status: 'completed', replyText: 'should not emit' }
+      },
+    } as unknown as Response))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest(), controller.signal))).rejects.toMatchObject({
+      name: 'AbortError',
+    })
   })
 
   it('rejects non-message streaming requests', async () => {

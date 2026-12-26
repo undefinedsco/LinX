@@ -164,7 +164,9 @@ function extractErrorDetails(payload: Record<string, unknown> | null): {
     ? nested.message
     : typeof payload.message === 'string'
       ? payload.message
-      : undefined
+      : typeof payload.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : undefined
   return {
     ...(code ? { code } : {}),
     ...(message ? { message } : {}),
@@ -181,13 +183,12 @@ function extractReplyText(payload: Record<string, unknown> | null): string {
 
 function resolvePollUrl(
   gatewayOrigin: string,
-  threadId: string,
   payload: Record<string, unknown> | null,
 ): string {
   const rawPollPath = typeof payload?.pollPath === 'string' && payload.pollPath.trim()
     ? payload.pollPath.trim()
     : typeof payload?.jobId === 'string' && payload.jobId.trim()
-      ? `/api/host-sessions/${encodeURIComponent(threadId)}/jobs/${encodeURIComponent(payload.jobId.trim())}`
+      ? `/api/host-sessions/jobs/${encodeURIComponent(payload.jobId.trim())}`
       : ''
   if (!rawPollPath) {
     throw new Error('宿主机续聊任务缺少查询地址（pollPath）。')
@@ -285,6 +286,7 @@ export function createHostHarnessConversation(
       })
 
       const payload = await readJsonSafely(response)
+      if (signal?.aborted) throw createAbortError()
       if (response.status === 409) {
         throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
       }
@@ -304,7 +306,7 @@ export function createHostHarnessConversation(
           throw new Error(`宿主机续聊返回了暂不支持的状态：${status || 'unknown'}。`)
         }
 
-        const pollUrl = resolvePollUrl(gatewayOrigin, threadId, payload)
+        const pollUrl = resolvePollUrl(gatewayOrigin, payload)
         const deadline = Date.now() + pollTimeoutMs
         yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
 
@@ -323,19 +325,25 @@ export function createHostHarnessConversation(
             },
             ...(signal ? { signal } : {}),
           })
-          const job = await readJsonSafely(pollResponse)
+          const pollPayload = await readJsonSafely(pollResponse)
+          if (signal?.aborted) throw createAbortError()
           if (pollResponse.status === 409) {
             throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
           }
           if (!pollResponse.ok) {
-            const { code, message } = extractErrorDetails(job)
+            const { code, message } = extractErrorDetails(pollPayload)
             if (code === 'session_busy') {
               throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
             }
             throw new Error(message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`)
           }
 
-          const jobStatus = typeof job?.status === 'string' ? job.status : ''
+          const job = parseMetadataRecord(pollPayload?.job)
+          if (!job) {
+            throw new Error('宿主机续聊任务状态响应缺少 job 字段。')
+          }
+
+          const jobStatus = typeof job.status === 'string' ? job.status : ''
           if (jobStatus === 'completed') {
             yield* yieldAssistantReply(threadId, extractReplyText(job))
             return
