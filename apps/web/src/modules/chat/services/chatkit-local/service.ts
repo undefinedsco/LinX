@@ -139,8 +139,12 @@ const HOSTED_CLOUD_API_ORIGIN_BY_HOST: Readonly<Record<string, string>> = {
 }
 
 const HOSTED_CHATKIT_UNSUPPORTED_HTTP_STATUSES = new Set([404, 405, 501])
-const HOSTED_CHATKIT_FALLBACK_HTTP_STATUSES = new Set([400, 500, 502, 503])
+const HOSTED_CHATKIT_TRANSIENT_HTTP_STATUSES = new Set([408, 500, 502, 503, 504])
+const HOSTED_CHATKIT_FALLBACK_HTTP_STATUSES = new Set([400, ...HOSTED_CHATKIT_TRANSIENT_HTTP_STATUSES])
 const HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN = /(?:^|[\s:,"'{(\[])(runtime_required|waiting_runner|caller_dpop_replay_unsupported)(?:$|[\s:,"'})\]])/iu
+const HOSTED_CHATKIT_TIMEOUT_PATTERN = /\b(?:timed?\s*out|etimedout|timeout)\b/iu
+const HOSTED_CHATKIT_NETWORK_PATTERN = /\b(?:network|fetch failed|failed to fetch|econnrefused|econnreset|enotfound|socket hang up)\b/iu
+const SAFE_ERROR_CODE_PATTERN = /^[a-z0-9_.-]{1,64}$/iu
 const REASONING_EFFORT_RETRY_EXCLUDE_PATTERN = /(?:model_not_configured|invalid_api_key|authentication|unauthorized|insufficient_quota|rate_limit|context_length_exceeded)/iu
 
 function shouldRetryWithoutReasoningEffort(status: number, body: string): boolean {
@@ -173,24 +177,64 @@ function resolveHostedChatKitCloudOrigin(podUrl?: string | null): string | null 
   }
 }
 
-function matchesHostedChatKitUnsupportedSignal(...values: Array<unknown>): boolean {
+type HostedChatKitUnsupportedSignal = 'runtime_required' | 'waiting_runner' | 'caller_dpop_replay_unsupported'
+
+type PodWorkerCheckResult =
+  | { status: 'present'; source: 'cache' | 'pod' }
+  | { status: 'absent'; source: 'cache' | 'pod' }
+  | { status: 'unknown'; reason: 'auth_error' | 'transient_error' | 'query_error'; httpStatus?: number }
+
+function matchHostedChatKitUnsupportedSignal(...values: Array<unknown>): HostedChatKitUnsupportedSignal | null {
   for (const value of values) {
-    if (typeof value === 'string' && value.trim() && HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN.test(value)) {
-      return true
+    if (typeof value !== 'string' || !value.trim()) continue
+    const match = HOSTED_CHATKIT_UNSUPPORTED_SIGNAL_PATTERN.exec(value)
+    if (match?.[1]) {
+      return match[1].toLowerCase() as HostedChatKitUnsupportedSignal
     }
   }
-  return false
+  return null
+}
+
+function matchesHostedChatKitUnsupportedSignal(...values: Array<unknown>): boolean {
+  return matchHostedChatKitUnsupportedSignal(...values) !== null
+}
+
+function isTimeoutError(error: unknown): boolean {
+  const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined
+  if (name === 'TimeoutError') return true
+  return error instanceof Error && HOSTED_CHATKIT_TIMEOUT_PATTERN.test(error.message)
+}
+
+function isNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  return error instanceof Error && HOSTED_CHATKIT_NETWORK_PATTERN.test(error.message)
+}
+
+function sanitizeDiagnosticCode(code: string | undefined, fallback: string): string {
+  if (code && SAFE_ERROR_CODE_PATTERN.test(code)) return code.toLowerCase()
+  return fallback
+}
+
+function isTransientHttpStatus(status: number): boolean {
+  return HOSTED_CHATKIT_TRANSIENT_HTTP_STATUSES.has(status) || (status >= 500 && status <= 599 && status !== 501)
 }
 
 function classifyHostedChatKitError(
   error: unknown,
   hadRemoteThreadId: boolean,
-): { fallback: boolean; cacheUnsupported: boolean; serviceAccessMissing: boolean } {
+): {
+  fallback: boolean
+  cacheUnsupported: boolean
+  serviceAccessMissing: boolean
+  reason: string
+  status?: number
+} {
   if (error instanceof HostedChatKitFallbackError) {
     return {
       fallback: true,
       cacheUnsupported: error.cacheUnsupported,
       serviceAccessMissing: false,
+      reason: error.reason,
     }
   }
 
@@ -202,10 +246,24 @@ function classifyHostedChatKitError(
     const message = typeof httpError.message === 'string' ? httpError.message : ''
 
     if (status === 403 && (code === 'service_access_missing' || hasServiceAccessMissingCode(rawBody))) {
-      return { fallback: false, cacheUnsupported: false, serviceAccessMissing: true }
+      return {
+        fallback: false,
+        cacheUnsupported: false,
+        serviceAccessMissing: true,
+        reason: 'service_access_missing',
+        status,
+      }
     }
-    if (matchesHostedChatKitUnsupportedSignal(code, message, rawBody)) {
-      return { fallback: true, cacheUnsupported: true, serviceAccessMissing: false }
+    // Never let transient 408/5xx responses permanently poison origin capability cache,
+    // even if their body mentions runtime_required or waiting_runner.
+    if (isTransientHttpStatus(status)) {
+      return {
+        fallback: true,
+        cacheUnsupported: false,
+        serviceAccessMissing: false,
+        reason: `http_${status}`,
+        status,
+      }
     }
     if (HOSTED_CHATKIT_UNSUPPORTED_HTTP_STATUSES.has(status)) {
       const staleThreadNotFound = status === 404
@@ -215,6 +273,18 @@ function classifyHostedChatKitError(
         fallback: true,
         cacheUnsupported: !staleThreadNotFound,
         serviceAccessMissing: false,
+        reason: staleThreadNotFound ? 'thread_not_found' : `http_${status}`,
+        status,
+      }
+    }
+    const unsupportedSignal = matchHostedChatKitUnsupportedSignal(code, message, rawBody)
+    if (unsupportedSignal) {
+      return {
+        fallback: true,
+        cacheUnsupported: true,
+        serviceAccessMissing: false,
+        reason: unsupportedSignal,
+        status,
       }
     }
     if (HOSTED_CHATKIT_FALLBACK_HTTP_STATUSES.has(status)) {
@@ -222,15 +292,44 @@ function classifyHostedChatKitError(
         fallback: true,
         cacheUnsupported: false,
         serviceAccessMissing: false,
+        reason: sanitizeDiagnosticCode(code, `http_${status}`),
+        status,
       }
     }
   }
 
-  if (error instanceof Error && matchesHostedChatKitUnsupportedSignal(error.message)) {
-    return { fallback: true, cacheUnsupported: true, serviceAccessMissing: false }
+  if (isTimeoutError(error)) {
+    return { fallback: true, cacheUnsupported: false, serviceAccessMissing: false, reason: 'timeout' }
+  }
+  if (isNetworkError(error)) {
+    return { fallback: true, cacheUnsupported: false, serviceAccessMissing: false, reason: 'network_error' }
+  }
+  if (error instanceof Error) {
+    const unsupportedSignal = matchHostedChatKitUnsupportedSignal(error.message)
+    if (unsupportedSignal) {
+      return { fallback: true, cacheUnsupported: true, serviceAccessMissing: false, reason: unsupportedSignal }
+    }
   }
 
-  return { fallback: false, cacheUnsupported: false, serviceAccessMissing: false }
+  return { fallback: false, cacheUnsupported: false, serviceAccessMissing: false, reason: 'non_fallback_error' }
+}
+
+function classifyPodWorkerError(error: unknown): {
+  reason: 'auth_error' | 'transient_error' | 'query_error'
+  httpStatus?: number
+} {
+  const rawStatus = error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined
+  const httpStatus = typeof rawStatus === 'number' ? rawStatus : undefined
+  if (httpStatus === 401 || httpStatus === 403) {
+    return { reason: 'auth_error', httpStatus }
+  }
+  if (httpStatus !== undefined && isTransientHttpStatus(httpStatus)) {
+    return { reason: 'transient_error', httpStatus }
+  }
+  if (isTimeoutError(error) || isNetworkError(error)) {
+    return { reason: 'transient_error' }
+  }
+  return { reason: 'query_error', ...(httpStatus !== undefined ? { httpStatus } : {}) }
 }
 
 interface HostedChatKitTarget {
@@ -245,6 +344,9 @@ interface HostedChatKitTurnResult {
   fullText: string
   annotations: ChatKitAnnotation[]
   discoveredRemoteThreadId?: string
+  fallbackReason?: string
+  fallbackStatus?: number
+  cachedUnsupported?: boolean
 }
 
 function isRetryableGenerationError(error: unknown): boolean {
@@ -1755,10 +1857,36 @@ export class LocalChatKitService {
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'
         void persistAssistant(assistantItem)
+        console.info('[LocalChatKitService] Turn routed', {
+          route: 'remote_superagent',
+          origin: remoteSuperAgent.origin,
+        })
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
-        if (hostedChatKitTarget && platformModel && !(await this.hasPodWorker(hostedChatKitTarget.podUrl))) {
+        const serverRuntimeSelected = (agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION) === 'server'
+        const workerCheck = hostedChatKitTarget && platformModel && !serverRuntimeSelected
+          ? await this.checkPodWorkerPresence(hostedChatKitTarget.podUrl)
+          : null
+        const canTryHostedChatKit = Boolean(
+          hostedChatKitTarget
+          && platformModel
+          && (serverRuntimeSelected || workerCheck?.status === 'absent'),
+        )
+        if (!canTryHostedChatKit && hostedChatKitTarget && platformModel && workerCheck) {
+          console.info('[LocalChatKitService] Keeping turn on local tool loop', {
+            route: 'chat_completions_local',
+            origin: hostedChatKitTarget.origin,
+            reason: workerCheck.status === 'present' ? 'pod_worker_present' : 'pod_worker_check_failed',
+            ...(workerCheck.status === 'unknown' ? {
+              errorKind: workerCheck.reason,
+              ...(workerCheck.httpStatus !== undefined ? { status: workerCheck.httpStatus } : {}),
+            } : {
+              source: workerCheck.source,
+            }),
+          })
+        }
+        if (canTryHostedChatKit && hostedChatKitTarget && platformModel) {
           const effectiveReasoningEffort = resolveWireReasoningEffort(
             inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort,
             platformModel,
@@ -1798,6 +1926,12 @@ export class LocalChatKitService {
             assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
             assistantItem.status = 'completed'
             void persistAssistant(assistantItem)
+            console.info('[LocalChatKitService] Turn routed', {
+              route: 'hosted_chatkit',
+              origin: hostedChatKitTarget.origin,
+              runtimeLocation: agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION,
+              reusedRemoteThread: Boolean(hostedChatKitTarget.remoteThreadId),
+            })
             yield { type: 'thread.item.done', item: assistantItem }
             return
           }
@@ -2159,7 +2293,6 @@ export class LocalChatKitService {
     if (input.runtimeThread || input.remoteSuperAgent) return null
     if (input.webSearchRequested || input.imageGenerationRequested) return null
     if (!input.platformModel) return null
-    if ((input.agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION) === 'server') return null
     if (typeof this.authFetch !== 'function') return null
 
     const hasCurrentAttachments = input.userMessage.type === 'user_message'
@@ -2188,23 +2321,70 @@ export class LocalChatKitService {
   }
 
   /**
-   * Hosted Pi cannot hand work to the owner's own devices, so a Pod with a worker keeps its turns in
-   * the local tool loop. When the Pod cannot say, the last answer holds; without one the turn stays
-   * local, where every tool is available.
+   * Hosted Pi cannot hand work to the owner's own devices, so a Pod with a confirmed worker keeps
+   * its turns in the local tool loop. Query failures (401/403, network, timeout, 5xx) are kept
+   * distinct from confirmed worker presence and are never permanently cached as present.
    */
-  private async hasPodWorker(podUrl: string): Promise<boolean> {
+  private async checkPodWorkerPresence(podUrl: string): Promise<PodWorkerCheckResult> {
     const cached = this.runtimeCache.podWorkerPresence
-    if (cached && cached.expiresAt > Date.now()) return cached.value
+    if (cached && cached.expiresAt > Date.now()) {
+      return { status: cached.value ? 'present' : 'absent', source: 'cache' }
+    }
     try {
       const { knownPodWorkerTargets, PodWorkerTasksClient } = await import('@/modules/tasks/pod-worker-tasks')
       const client = new PodWorkerTasksClient({ podUrl, authFetch: this.authFetch })
-      const [tasks, announced] = await Promise.all([client.listTasks(), client.listTargets([])])
-      const value = announced.length > 0 || knownPodWorkerTargets(tasks).length > 0
-      this.runtimeCache.podWorkerPresence = { value, expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS }
-      return value
+      const [tasksResult, announcedResult] = await Promise.allSettled([
+        client.listTasks(),
+        client.listTargets([]),
+      ])
+      const hasAnnounced = announcedResult.status === 'fulfilled' && announcedResult.value.length > 0
+      const hasKnownTaskTarget = tasksResult.status === 'fulfilled'
+        && knownPodWorkerTargets(tasksResult.value).length > 0
+      if (hasAnnounced || hasKnownTaskTarget) {
+        this.runtimeCache.podWorkerPresence = { value: true, expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS }
+        return { status: 'present', source: 'pod' }
+      }
+      if (tasksResult.status === 'fulfilled' && announcedResult.status === 'fulfilled') {
+        this.runtimeCache.podWorkerPresence = { value: false, expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS }
+        return { status: 'absent', source: 'pod' }
+      }
+      const errors = [
+        ...(tasksResult.status === 'rejected' ? [classifyPodWorkerError(tasksResult.reason)] : []),
+        ...(announcedResult.status === 'rejected' ? [classifyPodWorkerError(announcedResult.reason)] : []),
+      ]
+      const primaryError = errors.find((entry) => entry.reason === 'auth_error') ?? errors[0] ?? { reason: 'query_error' as const }
+      console.warn('[LocalChatKitService] Could not check for a Pod worker', {
+        route: 'pod_worker_check',
+        outcome: 'unknown',
+        reason: primaryError.reason,
+        ...(primaryError.httpStatus !== undefined ? { status: primaryError.httpStatus } : {}),
+        usedStaleCache: cached !== null,
+      })
+      if (cached !== null) {
+        return { status: cached.value ? 'present' : 'absent', source: 'cache' }
+      }
+      return {
+        status: 'unknown',
+        reason: primaryError.reason,
+        ...(primaryError.httpStatus !== undefined ? { httpStatus: primaryError.httpStatus } : {}),
+      }
     } catch (error) {
-      console.warn('[ChatKit] Could not check for a Pod worker:', error)
-      return cached?.value ?? true
+      const classified = classifyPodWorkerError(error)
+      console.warn('[LocalChatKitService] Could not check for a Pod worker', {
+        route: 'pod_worker_check',
+        outcome: 'unknown',
+        reason: classified.reason,
+        ...(classified.httpStatus !== undefined ? { status: classified.httpStatus } : {}),
+        usedStaleCache: cached !== null,
+      })
+      if (cached !== null) {
+        return { status: cached.value ? 'present' : 'absent', source: 'cache' }
+      }
+      return {
+        status: 'unknown',
+        reason: classified.reason,
+        ...(classified.httpStatus !== undefined ? { httpStatus: classified.httpStatus } : {}),
+      }
     }
   }
 
@@ -2347,11 +2527,9 @@ export class LocalChatKitService {
             throw new ServiceAccessRequiredError()
           }
           if (!hasEmittedTextDelta) {
-            const cacheUnsupported = matchesHostedChatKitUnsupportedSignal(code, message)
-            throw new HostedChatKitFallbackError(
-              code || message || 'hosted_chatkit_pre_delta_error',
-              cacheUnsupported,
-            )
+            const unsupportedSignal = matchHostedChatKitUnsupportedSignal(code, message)
+            const reason = unsupportedSignal ?? sanitizeDiagnosticCode(code, 'pre_delta_error')
+            throw new HostedChatKitFallbackError(reason, unsupportedSignal !== null)
           }
           throw new Error(message || '云端对话返回错误')
         }
@@ -2379,10 +2557,21 @@ export class LocalChatKitService {
         if (classified.cacheUnsupported) {
           this.runtimeCache.hostedChatKitCapabilityByOrigin.set(input.target.origin, 'unsupported')
         }
+        console.warn('[LocalChatKitService] Hosted ChatKit fallback', {
+          route: 'chat_completions_fallback',
+          origin: input.target.origin,
+          reason: classified.reason,
+          ...(classified.status !== undefined ? { status: classified.status } : {}),
+          cachedUnsupported: classified.cacheUnsupported,
+          hasRemoteThreadId: Boolean(input.target.remoteThreadId),
+        })
         return {
           completed: false,
           fullText: '',
           annotations: [],
+          fallbackReason: classified.reason,
+          ...(classified.status !== undefined ? { fallbackStatus: classified.status } : {}),
+          cachedUnsupported: classified.cacheUnsupported,
         }
       }
       throw error
