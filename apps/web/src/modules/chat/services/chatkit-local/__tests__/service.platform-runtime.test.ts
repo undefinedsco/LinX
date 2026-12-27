@@ -541,11 +541,12 @@ describe('LocalChatKitService platform runtime routing', () => {
         },
       }],
     })
-    expect(store.saveItem).toHaveBeenCalledWith(
+    expect(store.addThreadItem).toHaveBeenCalledWith(
       'thread-1',
-      expect.objectContaining({ content: completed.content }),
+      expect.objectContaining({ status: 'completed', content: completed.content }),
       expect.anything(),
     )
+    expect(store.saveItem).not.toHaveBeenCalled()
   })
 
   it('positions streamed citations without explicit indexes after all preceding text', async () => {
@@ -1163,11 +1164,12 @@ describe('LocalChatKitService platform runtime routing', () => {
         },
       }],
     })
-    expect(store.saveItem).toHaveBeenCalledWith(
+    expect(store.addThreadItem).toHaveBeenCalledWith(
       'thread-1',
       expect.objectContaining({ status: 'completed', content: completed.content }),
       expect.anything(),
     )
+    expect(store.saveItem).not.toHaveBeenCalled()
   })
 
   it.each(['responses', 'chat_completions'])('ends an errored %s stream as incomplete without exposing provider diagnostics', async (protocol) => {

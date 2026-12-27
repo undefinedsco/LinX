@@ -92,6 +92,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     webId,
     authFetch,
     attachmentThreadId: initialThread?.id,
+    ...(onRequestError ? { onRequestError } : {}),
     ...(matrixAccess ? { matrixAccess } : {}),
     ...(onMatrixAuthorizationRequired ? { onMatrixAuthorizationRequired } : {}),
     onServiceAccessRequired: () => {
@@ -359,6 +360,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
   localFetch.dispose = () => {
     receipts.dispose()
     interruptActiveStreams()
+    service.dispose()
     store.dispose()
   }
   return localFetch
