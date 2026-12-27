@@ -60,17 +60,22 @@ export async function startAudioRecording(): Promise<ActiveAudioRecording> {
     throw new Error(describeRecordingError(error))
   }
 
-  const chunks: Blob[] = []
-  const recorder = new MediaRecorder(stream)
-  recorder.ondataavailable = (event) => {
-    if (event.data && event.data.size > 0) chunks.push(event.data)
-  }
-
   const stopTracks = () => {
     stream.getTracks().forEach((track) => track.stop())
   }
 
-  recorder.start()
+  const chunks: Blob[] = []
+  let recorder: MediaRecorder
+  try {
+    recorder = new MediaRecorder(stream)
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) chunks.push(event.data)
+    }
+    recorder.start()
+  } catch (error) {
+    stopTracks()
+    throw new Error(describeRecordingError(error))
+  }
 
   return {
     stop: () => new Promise<Blob>((resolve, reject) => {

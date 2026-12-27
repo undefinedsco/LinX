@@ -18,6 +18,7 @@ export interface VoiceprintManagerProps {
   title?: string
   contactUri?: string | null
   contactName?: string
+  allowOwnerToggle?: boolean
   rows: readonly VoiceprintRow[]
   loading: boolean
   saving: boolean
@@ -44,6 +45,7 @@ function statusBadgeLabel(status: string | null | undefined): string {
 export function VoiceprintManager({
   title = '声纹记录',
   contactName,
+  allowOwnerToggle = true,
   rows,
   loading,
   saving,
@@ -71,7 +73,7 @@ export function VoiceprintManager({
           <h3 className="text-sm font-medium text-foreground">{title}</h3>
           <p className="text-xs text-muted-foreground">
             {contactName
-              ? `绑定联系人：${contactName}（存储于 /.data/voiceprints/{key}.ttl）`
+              ? `绑定联系人：${contactName}`
               : '管理你本人与重要联系人的声纹元数据（仅 Pod 本人声纹可开启指令授权）。'}
           </p>
         </div>
@@ -178,32 +180,38 @@ export function VoiceprintManager({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="voiceprint-owner-switch"
-              aria-label="本人声纹"
-              checked={draft.isOwner}
-              onCheckedChange={(checked) => onDraftChange({
-                isOwner: checked,
-                commandAuthorized: checked ? draft.commandAuthorized : false,
-              })}
-            />
-            <label htmlFor="voiceprint-owner-switch">本人声纹</label>
+        {allowOwnerToggle ? (
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="voiceprint-owner-switch"
+                aria-label="本人声纹"
+                checked={draft.isOwner}
+                onCheckedChange={(checked) => onDraftChange({
+                  isOwner: checked,
+                  commandAuthorized: checked ? draft.commandAuthorized : false,
+                })}
+              />
+              <label htmlFor="voiceprint-owner-switch">本人声纹</label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Switch
+                id="voiceprint-command-switch"
+                aria-label="允许语音指令授权"
+                checked={draft.isOwner && draft.commandAuthorized}
+                disabled={!draft.isOwner}
+                onCheckedChange={(checked) => onDraftChange({ commandAuthorized: checked })}
+              />
+              <label htmlFor="voiceprint-command-switch" className={!draft.isOwner ? 'text-muted-foreground' : undefined}>
+                允许语音指令授权（仅限本人声纹）
+              </label>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Switch
-              id="voiceprint-command-switch"
-              aria-label="允许语音指令授权"
-              checked={draft.isOwner && draft.commandAuthorized}
-              disabled={!draft.isOwner}
-              onCheckedChange={(checked) => onDraftChange({ commandAuthorized: checked })}
-            />
-            <label htmlFor="voiceprint-command-switch" className={!draft.isOwner ? 'text-muted-foreground' : undefined}>
-              允许语音指令授权（仅限本人声纹）
-            </label>
-          </div>
-        </div>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            联系人声纹不可开启语音指令授权（仅 Pod 本人声纹支持）。
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {recording ? (

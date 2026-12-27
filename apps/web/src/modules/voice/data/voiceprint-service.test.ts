@@ -58,8 +58,8 @@ function createInMemoryVoiceprintDb(): VoiceprintDatabase & { store: Map<string,
 describe('voiceprint-service', () => {
   it('supports CRUD via drizzle-solid voiceprintResource and filters by contactUri', async () => {
     const db = createInMemoryVoiceprintDb()
-    const contactA = 'https://example.invalid/alice/profile/card#me'
-    const contactB = 'https://example.invalid/bob/profile/card#me'
+    const contactA = 'https://example.invalid/.data/contacts/person_alice.ttl'
+    const contactB = 'https://example.invalid/.data/contacts/person_bob.ttl'
 
     const owner = await createVoiceprint(db, {
       id: 'owner-1.ttl',
@@ -117,7 +117,7 @@ describe('voiceprint-service', () => {
   it('rejects commandAuthorized=true for non-owner voiceprints', async () => {
     const db = createInMemoryVoiceprintDb()
     await expect(createVoiceprint(db, {
-      contactUri: 'https://example.invalid/guest/profile/card#me',
+      contactUri: 'https://example.invalid/.data/contacts/person_guest.ttl',
       isOwner: false,
       commandAuthorized: true,
       modelId: 'cam++-speaker-v1',

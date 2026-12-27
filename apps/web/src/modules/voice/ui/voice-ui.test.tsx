@@ -56,7 +56,7 @@ describe('AudioCapabilitySettingsPanel', () => {
 describe('VoiceprintManager', () => {
   const sampleRow: VoiceprintRow = {
     id: 'vp-1.ttl',
-    contact: 'https://example.invalid/alice/profile/card#me',
+    contact: 'https://example.invalid/.data/contacts/person_alice.ttl',
     isOwner: false,
     commandAuthorized: false,
     status: 'claimed',
@@ -79,7 +79,7 @@ describe('VoiceprintManager', () => {
 
     render(
       <VoiceprintManager
-        contactUri="https://example.invalid/alice/profile/card#me"
+        contactUri="https://example.invalid/.data/contacts/person_alice.ttl"
         contactName="Alice"
         rows={[sampleRow]}
         loading={false}
@@ -109,6 +109,7 @@ describe('VoiceprintManager', () => {
     expect(screen.getByText('当前浏览器不支持 MediaRecorder 录音。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '录制样本' })).toBeDisabled()
     expect(screen.getByRole('switch', { name: '允许语音指令授权' })).toBeDisabled()
+    expect(screen.queryByText(/\.data\/voiceprints/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     expect(onRevoke).toHaveBeenCalledWith('vp-1.ttl')
@@ -118,5 +119,40 @@ describe('VoiceprintManager', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存声纹记录' }))
     expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides owner and command authorization switches when allowOwnerToggle is false', () => {
+    render(
+      <VoiceprintManager
+        contactUri="https://example.invalid/.data/contacts/person_alice.ttl"
+        contactName="Alice"
+        allowOwnerToggle={false}
+        rows={[]}
+        loading={false}
+        saving={false}
+        error={null}
+        recording={false}
+        recordingSupported={false}
+        draft={{
+          label: '',
+          modelId: 'cam++-speaker-v1',
+          isOwner: false,
+          commandAuthorized: false,
+          sampleHash: '',
+          sampleCount: 1,
+        }}
+        onDraftChange={vi.fn()}
+        onStartRecording={vi.fn()}
+        onStopRecording={vi.fn()}
+        onFileSelected={vi.fn()}
+        onCreate={vi.fn()}
+        onRevoke={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByRole('switch', { name: '本人声纹' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '允许语音指令授权' })).not.toBeInTheDocument()
+    expect(screen.getByText(/联系人声纹不可开启语音指令授权/)).toBeInTheDocument()
   })
 })

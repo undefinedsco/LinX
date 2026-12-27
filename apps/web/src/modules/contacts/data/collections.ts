@@ -106,7 +106,7 @@ function asAgentId(id: string): BaseRelativeResourceId {
   return resourceId
 }
 
-function resolveContactIri(db: SolidDatabase, contact: Pick<ContactRow, 'id'>): ResourceIri {
+export function resolveContactIri(db: SolidDatabase, contact: Pick<ContactRow, 'id'>): ResourceIri {
   const id = asBaseRelativeResourceId(contact.id, 'Contact row.id')
   return asResourceIri(db.resolveRowIri(contactResource as any, { id }), 'Contact IRI')
 }
@@ -1016,6 +1016,15 @@ export const contactOps = {
       await compensatePersistedWrites(compensations)
       throw error
     }
+  },
+
+  /**
+   * Resolve the authoritative `contactResource` document IRI for linking.
+   */
+  resolveContactIri(contact: Pick<ContactRow, 'id'>): ResourceIri | null {
+    const db = getDb()
+    if (!db || !contact.id) return null
+    return resolveContactIri(db, contact)
   },
 
   /**

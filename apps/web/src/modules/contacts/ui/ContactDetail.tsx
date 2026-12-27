@@ -47,6 +47,8 @@ export interface ContactDetailProps {
     address: string | null
     /** Full account address, only for the copy action. */
     fullAddress: string | null
+    /** Authoritative `contactResource` document IRI for Pod RDF links. */
+    contactIri: string | null
   }
   space: ContactSpaceViewProps & {
     onRevokeAll(): Promise<boolean>
@@ -312,8 +314,8 @@ export function ContactDetail({ detail, space, sync, group, editing, creation, a
                     <p className="px-1 text-xs text-muted-foreground">备注只存在你的空间，TA 看不到。</p>
                   </>
                 ) : null}
-                {!isAgent && detail.fullAddress && renderVoiceprints
-                  ? renderVoiceprints({ contactUri: detail.fullAddress, contactName: displayName })
+                {!isAgent && detail.contactIri && renderVoiceprints
+                  ? renderVoiceprints({ contactUri: detail.contactIri, contactName: displayName })
                   : null}
               </>
             )}

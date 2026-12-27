@@ -34,19 +34,24 @@ export function VoiceprintManagerPanel({
   const recordingSupport = useMemo(() => checkAudioRecordingSupport(), [])
   const activeRecordingRef = useRef<ActiveAudioRecording | null>(null)
 
+  const isOwnerScoped = Boolean(defaultIsOwner && !contactUri)
+  const allowOwnerToggle = !contactUri
+
+  const makeEmptyDraft = useCallback((modelId = ''): VoiceprintDraft => ({
+    label: '',
+    modelId,
+    isOwner: allowOwnerToggle ? defaultIsOwner : false,
+    commandAuthorized: false,
+    sampleHash: '',
+    sampleCount: 1,
+  }), [allowOwnerToggle, defaultIsOwner])
+
   const [rows, setRows] = useState<VoiceprintRow[]>([])
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
-  const [draft, setDraft] = useState<VoiceprintDraft>({
-    label: '',
-    modelId: '',
-    isOwner: defaultIsOwner,
-    commandAuthorized: false,
-    sampleHash: '',
-    sampleCount: 1,
-  })
+  const [draft, setDraft] = useState<VoiceprintDraft>(() => makeEmptyDraft())
 
   const refresh = useCallback(async () => {
     if (!db) {
@@ -56,14 +61,28 @@ export function VoiceprintManagerPanel({
     setLoading(true)
     setError(null)
     try {
-      const next = await listVoiceprints(db, contactUri ? { contactUri } : undefined)
+      const next = await listVoiceprints(
+        db,
+        contactUri
+          ? { contactUri }
+          : isOwnerScoped
+            ? { isOwner: true }
+            : undefined,
+      )
       setRows(next)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '读取声纹记录失败。')
     } finally {
       setLoading(false)
     }
-  }, [contactUri, db])
+  }, [contactUri, db, isOwnerScoped])
+
+  useEffect(() => {
+    activeRecordingRef.current?.cancel()
+    activeRecordingRef.current = null
+    setRecording(false)
+    setDraft(makeEmptyDraft())
+  }, [contactUri, defaultIsOwner, makeEmptyDraft])
 
   useEffect(() => {
     void refresh()
@@ -126,30 +145,24 @@ export function VoiceprintManagerPanel({
     setSaving(true)
     setError(null)
     try {
+      const effectiveIsOwner = allowOwnerToggle ? draft.isOwner : false
       await createVoiceprint(db, {
         contactUri: contactUri ?? undefined,
-        isOwner: draft.isOwner,
-        commandAuthorized: draft.isOwner && draft.commandAuthorized,
+        isOwner: effectiveIsOwner,
+        commandAuthorized: effectiveIsOwner && draft.commandAuthorized,
         label: draft.label || undefined,
         modelId: draft.modelId,
         embeddingHash: draft.sampleHash || undefined,
         sampleCount: draft.sampleCount,
       })
-      setDraft({
-        label: '',
-        modelId: draft.modelId,
-        isOwner: defaultIsOwner,
-        commandAuthorized: false,
-        sampleHash: '',
-        sampleCount: 1,
-      })
+      setDraft(makeEmptyDraft(draft.modelId))
       await refresh()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存声纹记录失败。')
     } finally {
       setSaving(false)
     }
-  }, [contactUri, db, defaultIsOwner, draft, refresh])
+  }, [allowOwnerToggle, contactUri, db, draft, makeEmptyDraft, refresh])
 
   const handleRevoke = useCallback(async (id: string) => {
     if (!db) return
@@ -184,6 +197,7 @@ export function VoiceprintManagerPanel({
       title={title}
       contactUri={contactUri}
       contactName={contactName}
+      allowOwnerToggle={allowOwnerToggle}
       rows={rows}
       loading={loading}
       saving={saving}

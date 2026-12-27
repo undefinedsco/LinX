@@ -139,6 +139,7 @@ vi.mock('../data/collections', () => ({
   contactOps: {
     getAuthFetch: () => vi.fn(),
     getSpaceRootUrl: () => null,
+    resolveContactIri: () => null,
     getCommonGroups: () => [],
     getAll: (...args: unknown[]) => mockGetAll(...args),
     getGroupChat: (...args: unknown[]) => mockGetGroupChat(...args),

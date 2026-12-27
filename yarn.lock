@@ -10325,29 +10325,7 @@
     "@undefineds.co/shared-ui" "0.1.5"
     "@undefineds.co/solid-sdk" "0.1.5"
 
-"@undefineds.co/models@0.2.45":
-  version "0.2.45"
-  resolved "https://registry.yarnpkg.com/@undefineds.co/models/-/models-0.2.45.tgz#ba9c75113948941f16860f735849c95131a10a24"
-  integrity sha512-2f2qgXZSqWIMH7X0566gIGCZ7CRM4Lf9Hp62GhhYm+Obd/UkuuZHuMga9dSmaUfIP2uIkAE6BYpfPACVVKLnmA==
-  dependencies:
-    "@comunica/query-sparql-solid" "^4.0.2"
-    "@inrupt/vocab-common-rdf" "^1.0.5"
-    "@undefineds.co/drizzle-solid" "^0.3.14"
-    n3 "^1.26.0"
-    zod "^3.22.4"
-
-"@undefineds.co/models@0.2.63":
-  version "0.2.63"
-  resolved "https://registry.yarnpkg.com/@undefineds.co/models/-/models-0.2.63.tgz#8ca1217a677a2a394eb7bbe5da955526bb7413ad"
-  integrity sha512-z5X2+ZsxT2Ya+Xi1Etr+2RdtAv5Tus5TZ5j77bjYyyZD0ejzD20lX3fMpILVNYzTR9hHDsyxEqPFXubhmU5yJQ==
-  dependencies:
-    "@comunica/query-sparql-solid" "^4.0.2"
-    "@inrupt/vocab-common-rdf" "^1.0.5"
-    "@undefineds.co/drizzle-solid" "^0.3.14"
-    n3 "^1.26.0"
-    zod "^3.22.4"
-
-"@undefineds.co/models@0.2.66":
+"@undefineds.co/models@0.2.45", "@undefineds.co/models@0.2.63", "@undefineds.co/models@0.2.66":
   version "0.2.66"
   resolved "https://registry.yarnpkg.com/@undefineds.co/models/-/models-0.2.66.tgz#a6eda9faef088645963a0a79b31b3fa8387a2875"
   integrity sha512-Ty1N7riRN9tFNXUGLhVkTrKO+s5/bGz0cJrpMf6MmD8z73ZHiMKOoFMM3GAjHH/8ifQQ6Eal+5AQ+oFmXTnaeQ==
