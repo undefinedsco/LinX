@@ -340,6 +340,7 @@ export interface LocalServiceOptions {
   systemPrompt?: string
   onRelaySaved?: (threadId: string, uri: string, created: number) => void
   onServiceAccessRequired?: () => Promise<void> | void
+  onRequestError?: (message: string) => void
   /** Browser-owned Pod credential for Matrix group messages; created on explicit consent. */
   matrixAccess?: MatrixInterfaceAccess
   onMatrixAuthorizationRequired?: () => Promise<void> | void
@@ -715,11 +716,16 @@ export class LocalChatKitService {
   private runtimeSidecar: RuntimeSidecarSink
   private readonly onRelaySaved?: LocalServiceOptions['onRelaySaved']
   private onServiceAccessRequired?: LocalServiceOptions['onServiceAccessRequired']
+  private readonly onRequestError?: LocalServiceOptions['onRequestError']
   private matrixAccess?: MatrixInterfaceAccess
   private onMatrixAuthorizationRequired?: LocalServiceOptions['onMatrixAuthorizationRequired']
   private attachmentThreadId?: string
   private runtimeCache: LocalChatKitRuntimeCache
   private readonly attachmentModelPartCache = new Map<string, Promise<ModelContentPart[]>>()
+  private readonly threadPersistQueues = new Map<string, Promise<void>>()
+  private readonly pendingThreadItems = new Map<string, Map<string, ThreadItem>>()
+  private readonly persistErrorsByThread = new Map<string, Map<string, unknown>>()
+  private disposed = false
 
   constructor(options: LocalServiceOptions) {
     this.store = options.store
@@ -729,11 +735,121 @@ export class LocalChatKitService {
     this.systemPrompt = options.systemPrompt ?? 'You are a helpful assistant.'
     this.onRelaySaved = options.onRelaySaved
     this.onServiceAccessRequired = options.onServiceAccessRequired
+    this.onRequestError = options.onRequestError
     this.matrixAccess = options.matrixAccess
     this.onMatrixAuthorizationRequired = options.onMatrixAuthorizationRequired
     this.attachmentThreadId = options.attachmentThreadId
     this.runtimeCache = getLocalChatKitRuntimeCache(this.db, this.webId)
     this.runtimeSidecar = new RuntimeSidecarSink(this.db, this.webId)
+  }
+
+  private enqueueThreadPersist(
+    threadId: string,
+    task: () => Promise<void>,
+    options?: { itemId?: string; errorContext?: string },
+  ): Promise<void> {
+    const previous = this.threadPersistQueues.get(threadId)
+    const execute = async () => {
+      if (previous) {
+        await previous
+      }
+      try {
+        await task()
+        if (options?.itemId) {
+          this.clearPersistError(threadId, options.itemId)
+        }
+      } catch (error) {
+        if (options?.itemId) {
+          let threadErrors = this.persistErrorsByThread.get(threadId)
+          if (!threadErrors) {
+            threadErrors = new Map()
+            this.persistErrorsByThread.set(threadId, threadErrors)
+          }
+          threadErrors.set(options.itemId, error)
+        }
+        if (!this.disposed) {
+          console.error(`[LocalChatKitService] Background persist failed (${options?.errorContext ?? threadId}):`, error)
+          const message = formatErrorForUser(error, '消息保存失败，请稍后重试。')
+          this.onRequestError?.(message)
+        }
+      }
+    }
+    const tail = execute().finally(() => {
+      if (this.threadPersistQueues.get(threadId) === tail) {
+        this.threadPersistQueues.delete(threadId)
+      }
+    })
+    this.threadPersistQueues.set(threadId, tail)
+    return tail
+  }
+
+  async flushThreadPersistence(threadId: string): Promise<void> {
+    while (this.threadPersistQueues.has(threadId)) {
+      const current = this.threadPersistQueues.get(threadId)
+      if (!current) break
+      await current
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+  }
+
+  private trackPendingThreadItem(threadId: string, item: ThreadItem): void {
+    let pending = this.pendingThreadItems.get(threadId)
+    if (!pending) {
+      pending = new Map()
+      this.pendingThreadItems.set(threadId, pending)
+    }
+    pending.set(item.id, item)
+  }
+
+  private clearPendingThreadItem(threadId: string, itemId: string): void {
+    const pending = this.pendingThreadItems.get(threadId)
+    if (!pending) return
+    pending.delete(itemId)
+    if (pending.size === 0) {
+      this.pendingThreadItems.delete(threadId)
+    }
+  }
+
+  private clearPersistError(threadId: string, itemId: string): void {
+    const errors = this.persistErrorsByThread.get(threadId)
+    if (!errors) return
+    errors.delete(itemId)
+    if (errors.size === 0) {
+      this.persistErrorsByThread.delete(threadId)
+    }
+  }
+
+  private mergePendingThreadItems(threadId: string, items: ThreadItem[]): ThreadItem[] {
+    const pending = this.pendingThreadItems.get(threadId)
+    if (!pending || pending.size === 0) return items
+    const seen = new Set(items.map((item) => item.id))
+    const extras: ThreadItem[] = []
+    for (const [id, item] of pending) {
+      if (!seen.has(id)) extras.push(item)
+    }
+    if (extras.length === 0) return items
+    return [...items, ...extras].sort((left, right) => (left.created_at ?? 0) - (right.created_at ?? 0))
+  }
+
+  private enqueueUserMessagePersist(
+    threadId: string,
+    userMessage: ThreadItem,
+    context: StoreContext,
+  ): Promise<void> {
+    const snapshot = snapshotThreadItem(userMessage)
+    const persistContext = withoutSignal(context)
+    this.trackPendingThreadItem(threadId, snapshot)
+    return this.enqueueThreadPersist(
+      threadId,
+      async () => {
+        await this.store.addThreadItem(threadId, snapshot, persistContext)
+        this.clearPendingThreadItem(threadId, snapshot.id)
+      },
+      { itemId: snapshot.id, errorContext: `addThreadItem ${snapshot.id}` },
+    )
   }
 
   async process(requestBody: string, context: StoreContext): Promise<ChatKitResult> {
@@ -957,6 +1073,7 @@ export class LocalChatKitService {
     if (!threadId || !itemId) throw new Error('消息操作缺少 thread_id 或 item_id。')
 
     if (action === 'message.select_branch') {
+      await this.flushThreadPersistence(threadId)
       const thread = await this.store.loadThread(threadId, context)
       const active = { ...(thread.metadata?.active_branch_by_parent as Record<string, string> | undefined) }
       const parentId = typeof payload?.parent_item_id === 'string' ? payload.parent_item_id : 'root'
@@ -969,11 +1086,14 @@ export class LocalChatKitService {
     }
 
     if (action === 'message.delete') {
+      await this.flushThreadPersistence(threadId)
       const thread = await this.store.loadThread(threadId, context)
       const items = await this.loadAllThreadItems(threadId, context)
       const deletedIds = collectItemSubtreeIds(items, itemId)
       for (const deletedId of deletedIds) {
         await this.store.deleteThreadItem(threadId, deletedId, context)
+        this.clearPendingThreadItem(threadId, deletedId)
+        this.clearPersistError(threadId, deletedId)
         yield { type: 'thread.item.deleted', thread_id: threadId, item_id: deletedId }
       }
       const active = pruneActiveBranchSelections(
@@ -988,6 +1108,7 @@ export class LocalChatKitService {
     }
 
     if (action === 'message.regenerate') {
+      await this.flushThreadPersistence(threadId)
       const item = await this.store.loadItem(threadId, itemId, context)
       if (item.type !== 'user_message') throw new Error('只能从用户消息重新生成回答。')
       const thread = await this.store.loadThread(threadId, context)
@@ -998,6 +1119,7 @@ export class LocalChatKitService {
     if (action === 'message.edit') {
       const text = typeof payload?.text === 'string' ? payload.text.trim() : ''
       if (!text) throw new Error('编辑后的消息不能为空。')
+      await this.flushThreadPersistence(threadId)
       const item = await this.store.loadItem(threadId, itemId, context)
       if (item.type !== 'user_message') throw new Error('只有用户消息可以编辑。')
       const thread = await this.store.loadThread(threadId, context)
@@ -1136,7 +1258,7 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: userMessage }
         return
       }
-      await this.store.addThreadItem(threadId, userMessage, context)
+      void this.enqueueUserMessagePersist(threadId, userMessage, context)
       yield { type: 'thread.item.added', item: userMessage }
       yield { type: 'thread.item.done', item: userMessage }
       yield* this.respond(thread, userMessage, context, params.input.inference_options, {
@@ -1174,7 +1296,7 @@ export class LocalChatKitService {
       yield { type: 'thread.item.done', item: userMessage }
       return
     }
-    await this.store.addThreadItem(params.thread_id, userMessage, context)
+    void this.enqueueUserMessagePersist(params.thread_id, userMessage, context)
     yield { type: 'thread.item.added', item: userMessage }
     yield { type: 'thread.item.done', item: userMessage }
     yield* this.respond(thread, userMessage, context, params.input.inference_options, {
@@ -1186,6 +1308,7 @@ export class LocalChatKitService {
     params: any,
     context: StoreContext,
   ): AsyncIterable<ThreadStreamEvent> {
+    await this.flushThreadPersistence(params.thread_id)
     const item = await this.store.loadItem(params.thread_id, params.item_id, context)
     if (item.type !== 'client_tool_call') {
       return
@@ -1226,6 +1349,7 @@ export class LocalChatKitService {
     params: any,
     context: StoreContext,
   ): AsyncIterable<ThreadStreamEvent> {
+    await this.flushThreadPersistence(params.thread_id)
     const thread = await this.store.loadThread(params.thread_id, context)
     const items = await this.loadAllThreadItems(params.thread_id, context)
     let lastUserMessage: ThreadItem | undefined
@@ -1257,9 +1381,10 @@ export class LocalChatKitService {
   private async handleThreadsGetById(params: any, context: StoreContext) {
     const thread = await this.store.loadThread(params.thread_id, context)
     const items = await this.store.loadThreadItems(params.thread_id, undefined, 50, 'desc', context)
+    const sorted = [...items.data].sort((left, right) => (left.created_at ?? 0) - (right.created_at ?? 0))
     const chronologicalItems = {
       ...items,
-      data: [...items.data].sort((left, right) => (left.created_at ?? 0) - (right.created_at ?? 0)),
+      data: this.mergePendingThreadItems(params.thread_id, sorted),
     }
     const projected = projectActiveBranchItems(chronologicalItems, thread.metadata?.active_branch_by_parent)
     return {
@@ -1278,7 +1403,12 @@ export class LocalChatKitService {
   private async handleItemsList(params: any, context: StoreContext) {
     const page = await this.store.loadThreadItems(params.thread_id, params.after, params.limit ?? 50, params.order ?? 'asc', context)
     const thread = await this.store.loadThread(params.thread_id, context)
-    const projected = projectActiveBranchItems(page, thread.metadata?.active_branch_by_parent)
+    const order = params.order ?? 'asc'
+    const merged = !params.after ? this.mergePendingThreadItems(params.thread_id, page.data) : page.data
+    const pageWithPending = merged === page.data
+      ? page
+      : { ...page, data: order === 'desc' ? [...merged].reverse() : merged }
+    const projected = projectActiveBranchItems(pageWithPending, thread.metadata?.active_branch_by_parent)
     return {
       ...projected,
       data: await Promise.all(projected.data.map((item) => this.hydrateItemAttachmentUrls(item))),
@@ -1286,6 +1416,7 @@ export class LocalChatKitService {
   }
 
   private async handleItemsFeedback(params: any, context: StoreContext) {
+    await this.flushThreadPersistence(params.thread_id)
     const itemIds = Array.isArray(params.item_ids) ? params.item_ids : []
     await Promise.all(itemIds.map(async (itemId: string) => {
       const item = await this.store.loadItem(params.thread_id, itemId, context) as ThreadItem & Record<string, unknown>
@@ -1301,6 +1432,7 @@ export class LocalChatKitService {
   }
 
   private async handleThreadsUpdate(params: any, context: StoreContext) {
+    await this.flushThreadPersistence(params.thread_id)
     const thread = await this.store.loadThread(params.thread_id, context)
     if (params.title !== undefined) {
       thread.title = params.title
@@ -1311,7 +1443,10 @@ export class LocalChatKitService {
   }
 
   private async handleThreadsDelete(params: any, context: StoreContext) {
+    await this.flushThreadPersistence(params.thread_id)
     await this.store.deleteThread(params.thread_id, context)
+    this.pendingThreadItems.delete(params.thread_id)
+    this.persistErrorsByThread.delete(params.thread_id)
     return { success: true }
   }
 
@@ -1370,13 +1505,51 @@ export class LocalChatKitService {
   ): AsyncIterable<ThreadStreamEvent> {
     const assistantItem = this.createAssistantItem(thread, context, userMessage) as any
     const assistantItemId = assistantItem.id
+    const persistContext = withoutSignal(context)
+    let assistantPersisted = false
+    const persistAssistant = (itemSnapshot: ThreadItem): Promise<void> => {
+      const snapshot = snapshotThreadItem(itemSnapshot)
+      this.trackPendingThreadItem(thread.id, snapshot)
+      return this.enqueueThreadPersist(
+        thread.id,
+        async () => {
+          if (assistantPersisted) {
+            await this.store.saveItem(thread.id, snapshot, persistContext)
+          } else {
+            await this.store.addThreadItem(thread.id, snapshot, persistContext)
+            assistantPersisted = true
+          }
+          this.clearPendingThreadItem(thread.id, snapshot.id)
+        },
+        { itemId: snapshot.id, errorContext: `persist assistant ${snapshot.id}` },
+      )
+    }
+    const enqueueSaveThread = (targetThread: ThreadMetadata, label: string, ignoreErrors = false): Promise<void> => {
+      const snapshot = snapshotThread(targetThread)
+      return this.enqueueThreadPersist(
+        thread.id,
+        async () => {
+          if (ignoreErrors) {
+            try {
+              await this.store.saveThread(snapshot, persistContext)
+            } catch {
+              // ignore optional metadata errors (e.g. auto-title)
+            }
+            return
+          }
+          await this.store.saveThread(snapshot, persistContext)
+        },
+        { errorContext: `saveThread ${label} ${thread.id}` },
+      )
+    }
+
     const webSearchRequested = isWebSearchRequested(inferenceOptions)
     const explicitImageRequested = isImageGenerationRequested(inferenceOptions)
     const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
     const turnCache: TurnLookupCache = {}
-    // Start independent read lookups and assistant placeholder persistence in
-    // parallel so the LLM HTTP request is never blocked waiting on an empty
-    // placeholder write to the remote Pod.
+    // Start independent read lookups in parallel. Assistant items stay in memory
+    // until a terminal state so we never write an empty placeholder to the Pod
+    // or stall LLM requests on Pod storage locks.
     const withdrawnContextPromise = this.readWithdrawnCardsContext()
     const projectContextPromise = workspaceUri
       ? this.readProjectContextCached(workspaceUri)
@@ -1386,29 +1559,19 @@ export class LocalChatKitService {
     const candidateRuntimeThreadPromise = webSearchRequested || explicitImageRequested
       ? Promise.resolve(null)
       : this.getRuntimeThread(thread.id)
-    const persistAssistantPromise = this.store.addThreadItem(thread.id, assistantItem, context)
     // Suppress unhandled rejection warnings if another operation throws first.
     void withdrawnContextPromise.catch(() => undefined)
     void projectContextPromise.catch(() => undefined)
     void userTextPromise.catch(() => undefined)
     void agentConfigPromise.catch(() => undefined)
     void candidateRuntimeThreadPromise.catch(() => undefined)
-    void persistAssistantPromise.catch(() => undefined)
-
-    const ensureAssistantPersisted = async () => {
-      try {
-        await persistAssistantPromise
-      } catch (persistError) {
-        console.warn('[LocalChatKitService] Deferred assistant placeholder insert failed; saveItem will recover:', persistError)
-      }
-    }
 
     if (responseOptions.selectResponseBranch) {
       const active = { ...(thread.metadata?.active_branch_by_parent as Record<string, string> | undefined) }
       active[userMessage.id] = assistantItem.id
       thread.metadata = { ...(thread.metadata ?? {}), active_branch_by_parent: active }
       thread.updated_at = nowTimestamp()
-      await this.store.saveThread(thread, context)
+      void enqueueSaveThread(thread, 'branch')
     }
     yield { type: 'thread.item.added', item: assistantItem }
 
@@ -1473,7 +1636,6 @@ export class LocalChatKitService {
       })
 
       if (runtimeThread) {
-        await ensureAssistantPersisted()
         const chatId = readChatIdFromThread(thread) ?? 'default'
         for await (const event of this.streamRuntimeResponse(
           runtimeThread,
@@ -1483,6 +1645,19 @@ export class LocalChatKitService {
           assistantItem,
           assistantItemId,
           context,
+          persistAssistant,
+          (toolItem) => {
+            const snapshot = snapshotThreadItem(toolItem)
+            this.trackPendingThreadItem(thread.id, snapshot)
+            return this.enqueueThreadPersist(
+              thread.id,
+              async () => {
+                await this.store.addThreadItem(thread.id, snapshot, persistContext)
+                this.clearPendingThreadItem(thread.id, snapshot.id)
+              },
+              { itemId: snapshot.id, errorContext: `addThreadItem tool ${snapshot.id}` },
+            )
+          },
         )) {
           if (event.type === 'thread.item.updated') {
             const delta = (event as any).update?.delta
@@ -1501,7 +1676,6 @@ export class LocalChatKitService {
           yield event
         }
       } else if (remoteSuperAgent) {
-        await ensureAssistantPersisted()
         yield {
           type: 'progress_update',
           icon: 'settings-slider',
@@ -1566,14 +1740,14 @@ export class LocalChatKitService {
             superagentRemote: { ...remoteSuperAgent, remoteThreadId: discoveredRemoteThreadId },
           }
           thread.updated_at = nowTimestamp()
-          await this.store.saveThread(thread, context)
+          void enqueueSaveThread(thread, 'remoteSuperAgent')
         }
         if (!fullText.trim()) {
           throw new Error('设备未返回文本回复，请检查设备在线状态。')
         }
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'
-        await this.store.saveItem(thread.id, assistantItem, context)
+        void persistAssistant(assistantItem)
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
@@ -1612,12 +1786,11 @@ export class LocalChatKitService {
             ) {
               writeHostedChatKitThreadId(thread, hostedChatKitTarget.origin, hostedResult.discoveredRemoteThreadId)
               thread.updated_at = nowTimestamp()
-              await this.store.saveThread(thread, context)
+              void enqueueSaveThread(thread, 'hostedChatKit')
             }
             assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
             assistantItem.status = 'completed'
-            await ensureAssistantPersisted()
-            await this.store.saveItem(thread.id, assistantItem, context)
+            void persistAssistant(assistantItem)
             yield { type: 'thread.item.done', item: assistantItem }
             return
           }
@@ -1671,8 +1844,7 @@ export class LocalChatKitService {
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations: [] }]
           assistantItem.attachments = [attachment]
           assistantItem.status = 'completed'
-          await ensureAssistantPersisted()
-          await this.store.saveItem(thread.id, assistantItem, context)
+          void persistAssistant(assistantItem)
           yield { type: 'thread.item.done', item: assistantItem }
 
           const generatedImageItem = {
@@ -1747,8 +1919,7 @@ export class LocalChatKitService {
           if (annotations.length === 0) annotations = inferMarkdownLinkAnnotations(fullText)
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
-          await ensureAssistantPersisted()
-          await this.store.saveItem(thread.id, assistantItem, context)
+          void persistAssistant(assistantItem)
           yield { type: 'thread.item.done', item: assistantItem }
           return
         }
@@ -1794,8 +1965,7 @@ export class LocalChatKitService {
           }
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
-          await ensureAssistantPersisted()
-          await this.store.saveItem(thread.id, assistantItem, context)
+          void persistAssistant(assistantItem)
           yield { type: 'thread.item.done', item: assistantItem }
           return
         }
@@ -1824,8 +1994,7 @@ export class LocalChatKitService {
           }
           assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
           assistantItem.status = 'completed'
-          await ensureAssistantPersisted()
-          await this.store.saveItem(thread.id, assistantItem, context)
+          void persistAssistant(assistantItem)
           yield { type: 'thread.item.done', item: assistantItem }
           return
         }
@@ -1868,8 +2037,7 @@ export class LocalChatKitService {
 
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
         assistantItem.status = 'completed'
-        await ensureAssistantPersisted()
-        await this.store.saveItem(thread.id, assistantItem, context)
+        void persistAssistant(assistantItem)
         yield { type: 'thread.item.done', item: assistantItem }
       }
     } catch (error: any) {
@@ -1939,8 +2107,7 @@ export class LocalChatKitService {
             message: userFacingMessage,
             retryable: retryableGenerationFailure,
           }
-      await ensureAssistantPersisted()
-      await this.store.saveItem(thread.id, assistantItem, context)
+      void persistAssistant(assistantItem)
       // ChatKit owns the UI transition for a cancelled request. Sending a
       // terminal item event after its fetch was aborted makes the embedded
       // renderer process the same cancellation twice and can trigger a React
@@ -1960,17 +2127,13 @@ export class LocalChatKitService {
     }
 
     if (!thread.title && fullText) {
-      try {
-        const userText = extractUserMessageText((userMessage as any).content)
-        let title = userText.slice(0, 50)
-        if (userText.length > 50) title += '...'
-        thread.title = title || 'New Chat'
-        thread.updated_at = nowTimestamp()
-        await this.store.saveThread(thread, context)
-        yield { type: 'thread.updated', thread }
-      } catch {
-        // ignore title errors
-      }
+      const userText = extractUserMessageText((userMessage as any).content)
+      let title = userText.slice(0, 50)
+      if (userText.length > 50) title += '...'
+      thread.title = title || 'New Chat'
+      thread.updated_at = nowTimestamp()
+      void enqueueSaveThread(thread, 'title', true)
+      yield { type: 'thread.updated', thread }
     }
   }
 
@@ -2469,6 +2632,7 @@ export class LocalChatKitService {
     context: StoreContext,
     fullText: string,
     notice: string,
+    persistItem?: (item: ThreadItem) => Promise<void>,
   ): Promise<ThreadItem> {
     const nextText = fullText
       ? `${fullText}\n\n${notice}`
@@ -2476,7 +2640,11 @@ export class LocalChatKitService {
 
     assistantItem.content = [{ type: 'output_text', text: nextText, annotations: [] }]
     assistantItem.status = 'incomplete'
-    await this.store.saveItem(threadId, assistantItem, context)
+    if (persistItem) {
+      void persistItem(assistantItem)
+    } else {
+      await this.store.saveItem(threadId, assistantItem, context)
+    }
     return assistantItem as ThreadItem
   }
 
@@ -2543,6 +2711,8 @@ export class LocalChatKitService {
       authRequired: string
       requestFailed: string
     },
+    persistAssistantItem?: (item: ThreadItem) => Promise<void>,
+    persistToolItem?: (item: ThreadItem) => Promise<void>,
   ): AsyncIterable<ThreadStreamEvent> {
     await this.ensureRuntimeThreadActive(runtimeThread)
 
@@ -2588,7 +2758,11 @@ export class LocalChatKitService {
             annotations: normalizeModelAnnotations(event.annotations, fullText.length),
           }]
           assistantItem.status = 'completed'
-          await this.store.saveItem(thread.id, assistantItem, context)
+          if (persistAssistantItem) {
+            void persistAssistantItem(assistantItem)
+          } else {
+            await this.store.saveItem(thread.id, assistantItem, context)
+          }
           yield { type: 'thread.item.done', item: assistantItem }
           controller.abort()
           return
@@ -2602,7 +2776,11 @@ export class LocalChatKitService {
             text: progress.text,
           } as ThreadStreamEvent
           const toolItem = this.createRuntimeToolCallItem(thread, event, context)
-          await this.store.addThreadItem(thread.id, toolItem, context)
+          if (persistToolItem) {
+            void persistToolItem(toolItem)
+          } else {
+            await this.store.addThreadItem(thread.id, toolItem, context)
+          }
           yield { type: 'thread.item.added', item: toolItem }
 
           // R6-C: LinX's file edits run here, through the draft layer, and the result goes back
@@ -2611,10 +2789,14 @@ export class LocalChatKitService {
             controller.abort()
             const output = await this.executePodFileToolCall(thread, toolItem as any, context)
             const doneItem = await this.finalizePendingRuntimeItem(
-              thread.id, assistantItem, context, fullText, fullText ? '' : '已处理文件改动。',
+              thread.id, assistantItem, context, fullText, fullText ? '' : '已处理文件改动。', persistAssistantItem,
             )
             ;(doneItem as any).status = 'completed'
-            await this.store.saveItem(thread.id, doneItem, context)
+            if (persistAssistantItem) {
+              void persistAssistantItem(doneItem)
+            } else {
+              await this.store.saveItem(thread.id, doneItem, context)
+            }
             yield { type: 'thread.item.done', item: doneItem }
             yield* this.handleThreadsAddClientToolOutput(
               { thread_id: thread.id, item_id: toolItem.id, output },
@@ -2629,6 +2811,7 @@ export class LocalChatKitService {
             context,
             fullText,
             notices.toolCall,
+            persistAssistantItem,
           )
           yield { type: 'thread.item.done', item: pendingItem }
           controller.abort()
@@ -2642,6 +2825,7 @@ export class LocalChatKitService {
             context,
             fullText,
             notices.authRequired,
+            persistAssistantItem,
           )
           yield { type: 'thread.item.done', item: pendingItem }
           controller.abort()
@@ -2656,7 +2840,11 @@ export class LocalChatKitService {
       if (fullText) {
         assistantItem.content = [{ type: 'output_text', text: fullText, annotations: [] }]
         assistantItem.status = 'completed'
-        await this.store.saveItem(thread.id, assistantItem, context)
+        if (persistAssistantItem) {
+          void persistAssistantItem(assistantItem)
+        } else {
+          await this.store.saveItem(thread.id, assistantItem, context)
+        }
         yield { type: 'thread.item.done', item: assistantItem }
         return
       }
@@ -2681,6 +2869,8 @@ export class LocalChatKitService {
     assistantItem: any,
     assistantItemId: string,
     context: StoreContext,
+    persistAssistantItem?: (item: ThreadItem) => Promise<void>,
+    persistToolItem?: (item: ThreadItem) => Promise<void>,
   ): AsyncIterable<ThreadStreamEvent> {
     yield* this.streamRuntimeContinuation(
       runtimeThread,
@@ -2700,6 +2890,8 @@ export class LocalChatKitService {
         authRequired: '运行时需要额外认证，已转入收件箱等待处理。',
         requestFailed: 'Failed to send runtime message',
       },
+      persistAssistantItem,
+      persistToolItem,
     )
   }
 
@@ -3508,7 +3700,8 @@ export class LocalChatKitService {
     // embedded ChatKit surface cannot fetch. Hand attachments fresh
     // session-scoped object URLs so transcripts render and download after
     // reload.
-    return Promise.all(items.map((item) => this.hydrateItemAttachmentUrls(item)))
+    const merged = this.mergePendingThreadItems(threadId, items)
+    return Promise.all(merged.map((item) => this.hydrateItemAttachmentUrls(item)))
   }
 
   private async hydrateItemAttachmentUrls(item: ThreadItem): Promise<ThreadItem> {
@@ -3745,14 +3938,17 @@ export class LocalChatKitService {
     const [chronologicalItems, thread] = preloaded
       ? [
           {
-            data: preloaded.items.slice(-historyLimit),
+            data: this.mergePendingThreadItems(threadId, preloaded.items).slice(-historyLimit),
             has_more: false,
           },
           preloaded.thread,
         ]
       : await Promise.all([
           this.store.loadThreadItems(threadId, undefined, historyLimit, 'desc', context)
-            .then((items) => ({ ...items, data: [...items.data].reverse() })),
+            .then((items) => ({
+              ...items,
+              data: this.mergePendingThreadItems(threadId, [...items.data].reverse()),
+            })),
           this.store.loadThread(threadId, context),
         ])
     let activeItems = projectActiveBranchItems(
@@ -3976,6 +4172,30 @@ export class LocalChatKitService {
         : nowTimestamp(),
     } as ThreadItem
   }
+}
+
+function snapshotThread(thread: ThreadMetadata): ThreadMetadata {
+  return {
+    ...thread,
+    ...(thread.metadata ? { metadata: { ...thread.metadata } } : {}),
+  }
+}
+
+function snapshotThreadItem<T extends ThreadItem>(item: T): T {
+  const record = item as T & { content?: unknown; attachments?: unknown[] }
+  return {
+    ...item,
+    ...(Array.isArray(record.content)
+      ? { content: record.content.map((part) => (part && typeof part === 'object' ? { ...part } : part)) }
+      : {}),
+    ...(Array.isArray(record.attachments) ? { attachments: [...record.attachments] } : {}),
+  }
+}
+
+function withoutSignal(context: StoreContext): StoreContext {
+  if (!context.signal) return context
+  const { signal: _signal, ...rest } = context
+  return rest
 }
 
 function readHostedChatKitThreadId(thread: ThreadMetadata, origin: string): string | undefined {
