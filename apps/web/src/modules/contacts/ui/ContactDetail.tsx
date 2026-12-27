@@ -47,6 +47,8 @@ export interface ContactDetailProps {
     address: string | null
     /** Full account address, only for the copy action. */
     fullAddress: string | null
+    /** Authoritative `contactResource` document IRI for Pod RDF links. */
+    contactIri: string | null
   }
   space: ContactSpaceViewProps & {
     onRevokeAll(): Promise<boolean>
@@ -126,6 +128,10 @@ export interface ContactDetailProps {
     onAdded: (friend: { contactId: string; chatId: string }) => void
     onOpenExisting: (contactId: string) => void
   }) => ReactNode
+  renderVoiceprints?: (props: {
+    contactUri: string
+    contactName: string
+  }) => ReactNode
 }
 
 function ActionButton({ icon, label, primary, onClick }: {
@@ -151,7 +157,7 @@ function ActionButton({ icon, label, primary, onClick }: {
   )
 }
 
-export function ContactDetail({ detail, space, sync, group, editing, creation, actions, renderGrants, renderAddFriend }: ContactDetailProps) {
+export function ContactDetail({ detail, space, sync, group, editing, creation, actions, renderGrants, renderAddFriend, renderVoiceprints }: ContactDetailProps) {
   const { selectedId, isContactLoading, error, onRetry, contact, isGroup } = detail
   const content = detail.entry && !selectedId ? (
     <ContactEntryView
@@ -308,6 +314,9 @@ export function ContactDetail({ detail, space, sync, group, editing, creation, a
                     <p className="px-1 text-xs text-muted-foreground">备注只存在你的空间，TA 看不到。</p>
                   </>
                 ) : null}
+                {!isAgent && detail.contactIri && renderVoiceprints
+                  ? renderVoiceprints({ contactUri: detail.contactIri, contactName: displayName })
+                  : null}
               </>
             )}
 
