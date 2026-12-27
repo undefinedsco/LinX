@@ -135,9 +135,12 @@ pages, not request fingerprints.
 
 AI Secretary can use grants in two phases:
 
-- Candidate retrieval: indexed fields such as action, target, tags, risk, source,
-  or status may narrow the candidate set.
-- Semantic coverage: the secretary must read the page title, summary, body,
+- Hard pre-filter: exclude grants with `revokedAt`, non-`allow` `effect`, risk
+  above `riskCeiling`, or high-impact actions (send / spend / delete) missing
+  `AUTO_JUDGE_HIGH_IMPACT_TAG` (`high-impact-confirmed`); indexed fields such as
+  action, target, tags, risk, source, or status may further narrow candidates.
+- Semantic coverage: the decision model must read the grant wiki page `title`,
+  `summary`, `description` / `policy` (no `body` column on `grantResource`),
   provenance, context, and relevant request details before deciding whether a
   grant actually covers the current request.
 

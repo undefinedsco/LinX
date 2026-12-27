@@ -225,7 +225,7 @@ AI 响应过程中的增量事件（UI streaming 协议），不属于本分支 
 ```typescript
 interface InboxApprovalEvent {
   type: 'inbox.approval'
-  inboxItemId: string
+  inboxItemId: string // 历史字段：现行审批标识统一使用 approvalResource 精确 URI（approvalUri），不与 inbox 通知 ID 混用
   sessionId: string
   toolCallId: string
   target?: string
