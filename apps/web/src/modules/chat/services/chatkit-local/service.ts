@@ -804,9 +804,10 @@ export class LocalChatKitService {
     pending.set(item.id, item)
   }
 
-  private clearPendingThreadItem(threadId: string, itemId: string): void {
+  private clearPendingThreadItem(threadId: string, itemId: string, expectedItem?: ThreadItem): void {
     const pending = this.pendingThreadItems.get(threadId)
     if (!pending) return
+    if (expectedItem !== undefined && pending.get(itemId) !== expectedItem) return
     pending.delete(itemId)
     if (pending.size === 0) {
       this.pendingThreadItems.delete(threadId)
@@ -846,7 +847,7 @@ export class LocalChatKitService {
       threadId,
       async () => {
         await this.store.addThreadItem(threadId, snapshot, persistContext)
-        this.clearPendingThreadItem(threadId, snapshot.id)
+        this.clearPendingThreadItem(threadId, snapshot.id, snapshot)
       },
       { itemId: snapshot.id, errorContext: `addThreadItem ${snapshot.id}` },
     )
@@ -1404,10 +1405,13 @@ export class LocalChatKitService {
     const page = await this.store.loadThreadItems(params.thread_id, params.after, params.limit ?? 50, params.order ?? 'asc', context)
     const thread = await this.store.loadThread(params.thread_id, context)
     const order = params.order ?? 'asc'
-    const merged = !params.after ? this.mergePendingThreadItems(params.thread_id, page.data) : page.data
-    const pageWithPending = merged === page.data
-      ? page
-      : { ...page, data: order === 'desc' ? [...merged].reverse() : merged }
+    const pageWithPending = (() => {
+      if (params.after) return page
+      const chronological = order === 'desc' ? [...page.data].reverse() : page.data
+      const merged = this.mergePendingThreadItems(params.thread_id, chronological)
+      if (merged === chronological) return page
+      return { ...page, data: order === 'desc' ? [...merged].reverse() : merged }
+    })()
     const projected = projectActiveBranchItems(pageWithPending, thread.metadata?.active_branch_by_parent)
     return {
       ...projected,
@@ -1457,13 +1461,16 @@ export class LocalChatKitService {
     if (await this.isHumanOnlyThread(args[0])) return
     const notice = relayNotice(readChatIdFromThread(args[0]), args[1], Boolean(readRemoteSuperAgentConfig(args[0])))
     if (notice) {
-      // A fresh secretary topic may exist only in the composer cache. The
-      // relay discovers topics by their persisted Thread and parent in the index.
+      // Relay commands need the persisted message IRI before registering receipt
+      // tracking, and pairing markers need the Thread persisted in the index.
+      await this.flushThreadPersistence(args[0].id)
       if (args[1].type === 'user_message' && args[1].content[0]?.type === 'input_text'
         && pairingMarker.test(args[1].content[0].text.trim())) {
         await this.store.saveThread(args[0], args[2])
       }
-      this.onRelaySaved?.(args[0].id, this.resolveItemUri(args[1].id), args[1].created_at)
+      if (!this.persistErrorsByThread.get(args[0].id)?.has(args[1].id)) {
+        this.onRelaySaved?.(args[0].id, this.resolveItemUri(args[1].id), args[1].created_at)
+      }
       yield { type: 'progress_update', icon: 'inbox', text: notice }
       return
     }
@@ -1519,7 +1526,7 @@ export class LocalChatKitService {
             await this.store.addThreadItem(thread.id, snapshot, persistContext)
             assistantPersisted = true
           }
-          this.clearPendingThreadItem(thread.id, snapshot.id)
+          this.clearPendingThreadItem(thread.id, snapshot.id, snapshot)
         },
         { itemId: snapshot.id, errorContext: `persist assistant ${snapshot.id}` },
       )
@@ -1653,7 +1660,7 @@ export class LocalChatKitService {
               thread.id,
               async () => {
                 await this.store.addThreadItem(thread.id, snapshot, persistContext)
-                this.clearPendingThreadItem(thread.id, snapshot.id)
+                this.clearPendingThreadItem(thread.id, snapshot.id, snapshot)
               },
               { itemId: snapshot.id, errorContext: `addThreadItem tool ${snapshot.id}` },
             )

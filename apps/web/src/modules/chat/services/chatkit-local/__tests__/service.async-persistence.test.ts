@@ -505,4 +505,124 @@ describe('LocalChatKitService async per-thread Pod persistence', () => {
       ;(window as Window & { __LINX_SERVICE__?: boolean }).__LINX_SERVICE__ = prevServiceFlag
     }
   })
+
+  it('waits for hung addThreadItem before invoking onRelaySaved so secretary relay receives real Pod IRI', async () => {
+    const writeGate = createDeferred()
+    const itemUris = new Map<string, string>()
+    const onRelaySaved = vi.fn()
+    const { store, itemsByThread } = createInMemoryStore('thread-relay')
+    ;(store as any).resolveItemUri = (itemId: string) => itemUris.get(itemId) ?? null
+    store.addThreadItem.mockImplementation(async (threadId: string, item: any) => {
+      await writeGate.promise
+      const list = itemsByThread.get(threadId) ?? []
+      list.push(item)
+      itemsByThread.set(threadId, list)
+      itemUris.set(item.id, `https://id.undefineds.cn/alice/.data/chat/__secretary__/2026/12/28/messages.ttl#${item.id}`)
+    })
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: createDb() as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: createPlatformAuthFetch('unused') as any,
+      onRelaySaved,
+    })
+
+    const streamPromise = readStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: 'thread-relay',
+        input: {
+          content: [{ type: 'input_text', text: '/codex 查看当前进度' }],
+          attachments: [],
+        },
+      },
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onRelaySaved).not.toHaveBeenCalled()
+
+    writeGate.resolve()
+    const events = await streamPromise
+    expect(events.some((e) => e.type === 'progress_update')).toBe(true)
+    expect(onRelaySaved).toHaveBeenCalledTimes(1)
+    expect(onRelaySaved.mock.calls[0]?.[1]).toMatch(
+      /^https:\/\/id\.undefineds\.cn\/alice\/\.data\/chat\/__secretary__\/2026\/12\/28\/messages\.ttl#user_message-\d+$/u,
+    )
+  })
+
+  it('does not invoke onRelaySaved when background userMessage persistence fails', async () => {
+    const onRelaySaved = vi.fn()
+    const onRequestError = vi.fn()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const { store } = createInMemoryStore('thread-relay-fail')
+      ;(store as any).resolveItemUri = () => null
+      store.addThreadItem.mockRejectedValue(new Error('Pod unavailable'))
+
+      const service = new LocalChatKitService({
+        store: store as any,
+        db: createDb() as any,
+        webId: 'https://id.undefineds.cn/alice/profile/card#me',
+        authFetch: createPlatformAuthFetch('unused') as any,
+        onRelaySaved,
+        onRequestError,
+      })
+
+      await readStreamEvents(service, {
+        type: 'threads.add_user_message',
+        params: {
+          thread_id: 'thread-relay-fail',
+          input: {
+            content: [{ type: 'input_text', text: '/codex 查看当前进度' }],
+            attachments: [],
+          },
+        },
+      })
+
+      expect(onRelaySaved).not.toHaveBeenCalled()
+      expect(onRequestError).toHaveBeenCalledTimes(1)
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('preserves newer pending snapshot when an older snapshot finishes and keeps same-second desc order in items.list', async () => {
+    const { store, itemsByThread } = createInMemoryStore('thread-order')
+    itemsByThread.set('thread-order', [
+      { id: 'u1', thread_id: 'thread-order', type: 'user_message', content: [{ type: 'input_text', text: 'first' }], created_at: 100 },
+      { id: 'u2', thread_id: 'thread-order', type: 'user_message', content: [{ type: 'input_text', text: 'second' }], created_at: 100 },
+    ])
+    store.loadThreadItems.mockImplementation(async (id: string, _after: any, _limit: any, order: string) => {
+      const base = [...(itemsByThread.get(id) ?? [])]
+      return { data: order === 'desc' ? base.reverse() : base, has_more: false }
+    })
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: createDb() as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: createPlatformAuthFetch('unused') as any,
+    })
+
+    const snap1 = { id: 'a1', thread_id: 'thread-order', type: 'assistant_message', content: [{ type: 'output_text', text: 'v1' }], created_at: 100 } as any
+    const snap2 = { id: 'a1', thread_id: 'thread-order', type: 'assistant_message', content: [{ type: 'output_text', text: 'v2' }], created_at: 100 } as any
+    ;(service as any).trackPendingThreadItem('thread-order', snap1)
+    ;(service as any).trackPendingThreadItem('thread-order', snap2)
+    ;(service as any).clearPendingThreadItem('thread-order', 'a1', snap1)
+
+    const result = await service.process(JSON.stringify({
+      type: 'items.list',
+      params: { thread_id: 'thread-order', order: 'desc' },
+    }), {})
+    expect(result.type).toBe('non_streaming')
+    if (result.type !== 'non_streaming') return
+    const payload = JSON.parse(result.json) as { data: any[] }
+    expect(payload.data.map((item) => item.id)).toEqual(['a1', 'u2', 'u1'])
+    expect(payload.data[0].content[0].text).toBe('v2')
+
+    ;(service as any).clearPendingThreadItem('thread-order', 'a1', snap2)
+    expect((service as any).pendingThreadItems.has('thread-order')).toBe(false)
+  })
 })
