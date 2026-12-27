@@ -454,6 +454,237 @@ describe('LocalChatKitService hosted Xpod /v1/chatkit thin-client routing', () =
     expect(completionCount).toBe(2)
   })
 
+  it.each([
+    {
+      label: 'HTTP 408 request timeout',
+      expectedReason: 'http_408',
+      expectedStatus: 408,
+      invoke: () => new Response('Request Timeout', { status: 408 }),
+    },
+    {
+      label: 'HTTP 502 bad gateway',
+      expectedReason: 'http_502',
+      expectedStatus: 502,
+      invoke: () => new Response('Bad Gateway', { status: 502 }),
+    },
+    {
+      label: 'HTTP 503 service unavailable',
+      expectedReason: 'http_503',
+      expectedStatus: 503,
+      invoke: () => new Response('Service Unavailable', { status: 503 }),
+    },
+    {
+      label: 'HTTP 504 gateway timeout',
+      expectedReason: 'http_504',
+      expectedStatus: 504,
+      invoke: () => new Response('Gateway Timeout', { status: 504 }),
+    },
+    {
+      label: 'HTTP 500 body mentioning runtime_required',
+      expectedReason: 'http_500',
+      expectedStatus: 500,
+      invoke: () => new Response(JSON.stringify({ error: { code: 'runtime_required', message: 'secret-token-should-not-log' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
+      label: 'HTTP 503 body mentioning waiting_runner',
+      expectedReason: 'http_503',
+      expectedStatus: 503,
+      invoke: () => new Response(JSON.stringify({ error: { code: 'waiting_runner', message: 'secret-body-should-not-log' } }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
+      label: 'TimeoutError',
+      expectedReason: 'timeout',
+      expectedStatus: undefined,
+      invoke: () => {
+        const err = new Error('The operation timed out')
+        err.name = 'TimeoutError'
+        throw err
+      },
+    },
+    {
+      label: 'TypeError network failure',
+      expectedReason: 'network_error',
+      expectedStatus: undefined,
+      invoke: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    },
+  ])('does not cache unsupported on transient $label, retries /v1/chatkit on turn 2, and logs safe routing metadata', async ({ expectedReason, expectedStatus, invoke }) => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let chatKitCount = 0
+    let completionCount = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/settings/linx/withdrawn-cards.ttl')) return new Response('', { status: 404 })
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCount += 1
+        if (chatKitCount === 1) {
+          return invoke()
+        }
+        return createHostedChatKitSse([{
+          type: 'thread.item.done',
+          item: { id: 'remote-recovered', type: 'assistant_message', content: [{ type: 'output_text', text: '恢复后的云端回复', annotations: [] }] },
+        }])
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        completionCount += 1
+        return createOpenAiSse('瞬态回退回复')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId,
+      authFetch: authFetch as any,
+    })
+
+    const turn1 = await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: thread.id,
+        input: { content: [{ type: 'input_text', text: 'sensitive-user-prompt-1' }], attachments: [] },
+      },
+    })
+    expect(findAssistantDone(turn1)?.item?.content?.[0]?.text).toBe('瞬态回退回复')
+    expect(chatKitCount).toBe(1)
+    expect(completionCount).toBe(1)
+
+    const fallbackLog = warnSpy.mock.calls.find(([label]) => String(label).includes('Hosted ChatKit fallback'))
+    expect(fallbackLog).toBeDefined()
+    expect(fallbackLog?.[1]).toMatchObject({
+      route: 'chat_completions_fallback',
+      origin: 'https://api.undefineds.cn',
+      reason: expectedReason,
+      cachedUnsupported: false,
+      ...(expectedStatus !== undefined ? { status: expectedStatus } : {}),
+    })
+    const serializedLog = JSON.stringify(fallbackLog?.[1] ?? {})
+    expect(serializedLog).not.toContain('sensitive-user-prompt-1')
+    expect(serializedLog).not.toContain('secret-token-should-not-log')
+    expect(serializedLog).not.toContain('secret-body-should-not-log')
+
+    const turn2 = await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: {
+        thread_id: thread.id,
+        input: { content: [{ type: 'input_text', text: '第二轮应恢复云端' }], attachments: [] },
+      },
+    })
+    expect(findAssistantDone(turn2)?.item?.content?.[0]?.text).toBe('恢复后的云端回复')
+    expect(chatKitCount).toBe(2)
+    expect(completionCount).toBe(1)
+    expect(infoSpy.mock.calls.some(([label, meta]) => String(label).includes('Turn routed') && meta?.route === 'hosted_chatkit')).toBe(true)
+  })
+
+  it('caches unsupported on HTTP 405 method not allowed', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let chatKitCount = 0
+    let completionCount = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCount += 1
+        return new Response('Method Not Allowed', { status: 405 })
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        completionCount += 1
+        return createOpenAiSse(`405回退-${completionCount}`)
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId,
+      authFetch: authFetch as any,
+    })
+
+    await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: 'turn 1' }], attachments: [] } },
+    })
+    await collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: 'turn 2' }], attachments: [] } },
+    })
+
+    expect(chatKitCount).toBe(1)
+    expect(completionCount).toBe(2)
+    expect(warnSpy.mock.calls.some(([label, meta]) => (
+      String(label).includes('Hosted ChatKit fallback')
+      && meta?.reason === 'http_405'
+      && meta?.cachedUnsupported === true
+    ))).toBe(true)
+  })
+
+  it('logs runtime_required and waiting_runner distinctly on hosted fallback', async () => {
+    for (const code of ['runtime_required', 'waiting_runner'] as const) {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const { webId, thread, store, db, agentMetaTurtle } = createHarness({
+        podUrl: `https://id.undefineds.${code === 'runtime_required' ? 'cn' : 'co'}/alice/`,
+        webId: `https://id.undefineds.${code === 'runtime_required' ? 'cn' : 'co'}/alice/profile/card#me`,
+        agentMetaTurtle: `<https://id.undefineds.${code === 'runtime_required' ? 'cn' : 'co'}/alice/agents/__secretary__/> <https://undefineds.co/ns#provider> <https://undefineds.co/ns#undefineds> ; <https://undefineds.co/ns#model> <https://undefineds.co/ns#linx-lite> .`,
+      })
+      const apiOrigin = code === 'runtime_required' ? 'https://api.undefineds.cn' : 'https://api.undefineds.co'
+
+      const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/agents/__secretary__/.meta')) {
+          return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+        }
+        if (url === `${apiOrigin}/v1/chatkit`) {
+          return createHostedChatKitSse([{ type: 'error', error: { code, message: 'private detail' } }])
+        }
+        if (url.endsWith('/v1/chat/completions')) {
+          return createOpenAiSse(`fallback-${code}`)
+        }
+        return new Response('', { status: 404 })
+      })
+
+      const service = new LocalChatKitService({
+        store: store as any,
+        db: db as any,
+        webId,
+        authFetch: authFetch as any,
+      })
+
+      const events = await collectStreamEvents(service, {
+        type: 'threads.add_user_message',
+        params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: 'hello' }], attachments: [] } },
+      })
+      expect(findAssistantDone(events)?.item?.content?.[0]?.text).toBe(`fallback-${code}`)
+      const log = warnSpy.mock.calls.find(([label]) => String(label).includes('Hosted ChatKit fallback'))
+      expect(log?.[1]).toMatchObject({
+        route: 'chat_completions_fallback',
+        origin: apiOrigin,
+        reason: code,
+        cachedUnsupported: true,
+      })
+      expect(JSON.stringify(log?.[1] ?? {})).not.toContain('private detail')
+      warnSpy.mockRestore()
+    }
+  })
+
   it('does NOT fall back after an assistant text delta has already been emitted', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { webId, thread, store, db, agentMetaTurtle } = createHarness()
@@ -651,5 +882,230 @@ describe('LocalChatKitService hosted Xpod /v1/chatkit thin-client routing', () =
     if (_name.startsWith('stays local')) return
     await send()
     expect(workerLookups).toBe(1)
+  })
+
+  it.each([
+    {
+      label: '503 transient error',
+      expectedErrorKind: 'transient_error',
+      expectedStatus: 503,
+      fail: () => new Response('', { status: 503 }),
+    },
+    {
+      label: '401 unauthorized',
+      expectedErrorKind: 'auth_error',
+      expectedStatus: 401,
+      fail: () => new Response('', { status: 401 }),
+    },
+    {
+      label: '403 forbidden',
+      expectedErrorKind: 'auth_error',
+      expectedStatus: 403,
+      fail: () => new Response('', { status: 403 }),
+    },
+    {
+      label: 'network TypeError',
+      expectedErrorKind: 'transient_error',
+      expectedStatus: undefined,
+      fail: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    },
+  ])('does not permanently lock hosted chat when worker lookup fails with $label and recovers on turn 2', async ({ expectedErrorKind, expectedStatus, fail }) => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let workerCalls = 0
+    let chatKitCalls = 0
+    let completionCalls = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url.endsWith('/worker/-/sparql')) {
+        workerCalls += 1
+        if (workerCalls === 1) return fail()
+        return Response.json({ results: { bindings: [] } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCalls += 1
+        return createHostedChatKitSse([{
+          type: 'thread.item.done',
+          item: { id: 'remote-a1', type: 'assistant_message', content: [{ type: 'output_text', text: '云端恢复', annotations: [] }] },
+        }])
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        completionCalls += 1
+        return createOpenAiSse('本地暂留')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({ store: store as any, db: db as any, webId, authFetch: authFetch as any })
+    const send = () => collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: '你好' }], attachments: [] } },
+    })
+
+    expect(findAssistantDone(await send())?.item?.content?.[0]?.text).toBe('本地暂留')
+    expect(workerCalls).toBe(1)
+    expect(chatKitCalls).toBe(0)
+    expect(completionCalls).toBe(1)
+    expect(warnSpy.mock.calls.some(([label, meta]) => (
+      String(label).includes('Could not check for a Pod worker')
+      && meta?.reason === expectedErrorKind
+      && (expectedStatus === undefined || meta?.status === expectedStatus)
+    ))).toBe(true)
+    expect(infoSpy.mock.calls.some(([label, meta]) => (
+      String(label).includes('Keeping turn on local tool loop')
+      && meta?.reason === 'pod_worker_check_failed'
+      && meta?.errorKind === expectedErrorKind
+    ))).toBe(true)
+
+    expect(findAssistantDone(await send())?.item?.content?.[0]?.text).toBe('云端恢复')
+    expect(workerCalls).toBe(2)
+    expect(chatKitCalls).toBe(1)
+    expect(completionCalls).toBe(1)
+  })
+
+  it('confirms a worker from announced targets even if task SPARQL query fails', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const { webId, thread, store, db, agentMetaTurtle } = createHarness()
+    let workerCalls = 0
+    let chatKitCalls = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url.endsWith('/task/-/sparql')) {
+        return new Response('', { status: 503 })
+      }
+      if (url.endsWith('/worker/-/sparql')) {
+        workerCalls += 1
+        return Response.json({ results: { bindings: [workerRow] } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCalls += 1
+        return createHostedChatKitSse([])
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        return createOpenAiSse('本地-有worker')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({ store: store as any, db: db as any, webId, authFetch: authFetch as any })
+    const send = () => collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: '跑测试' }], attachments: [] } },
+    })
+
+    expect(findAssistantDone(await send())?.item?.content?.[0]?.text).toBe('本地-有worker')
+    expect(chatKitCalls).toBe(0)
+    expect(infoSpy.mock.calls.some(([label, meta]) => (
+      String(label).includes('Keeping turn on local tool loop')
+      && meta?.reason === 'pod_worker_present'
+    ))).toBe(true)
+
+    await send()
+    expect(workerCalls).toBe(1)
+  })
+
+  it('allows aiRuntimeLocation=server on Cloud Pods to route through hosted /v1/chatkit without silently downgrading to browser completions', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { webId, thread, store, agentMetaTurtle } = createHarness({
+      threadMetadata: { chat_id: 'chat-server-1' },
+    })
+    const podUrl = 'https://id.undefineds.cn/alice/'
+    const db = {
+      findById: vi.fn(async (_resource: any, id: string) => {
+        if (id === 'chat-server-1' || id.startsWith('chat-server-1/')) {
+          return { id: 'chat-server-1/index.ttl#this', participants: ['contact-server-1'] }
+        }
+        if (id === 'contact-server-1') {
+          return { id: 'contact-server-1', about: 'agent-server-1/', contactType: 'agent' }
+        }
+        if (id === 'agent-server-1/') {
+          return {
+            id: 'agent-server-1/',
+            provider: 'undefineds',
+            model: 'linx-lite',
+            metadata: { linx: { aiRuntimeLocation: 'server' } },
+          }
+        }
+        return null
+      }),
+      findByIri: vi.fn(async () => null),
+      select: () => ({ from: () => ({ execute: async () => [] }) }),
+      getDialect: () => ({ getPodUrl: () => podUrl }),
+    }
+    let chatKitCount = 0
+    let completionCount = 0
+    let workerLookups = 0
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/agents/__secretary__/.meta')) {
+        return new Response(agentMetaTurtle, { status: 200, headers: { 'Content-Type': 'text/turtle' } })
+      }
+      if (url.endsWith('/v1/models')) {
+        return Response.json({ data: [{ id: 'undefineds/linx-lite', owned_by: 'undefineds', capabilities: ['chat_completions'] }] })
+      }
+      if (url.endsWith('/worker/-/sparql')) {
+        workerLookups += 1
+        return Response.json({ results: { bindings: [workerRow] } })
+      }
+      if (url === 'https://api.undefineds.cn/v1/chatkit') {
+        chatKitCount += 1
+        if (chatKitCount === 1) {
+          return createHostedChatKitSse([{
+            type: 'thread.item.done',
+            item: { id: 'remote-srv-1', type: 'assistant_message', content: [{ type: 'output_text', text: '云端服务端运行成功', annotations: [] }] },
+          }])
+        }
+        return new Response('', { status: 503 })
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        completionCount += 1
+        return createOpenAiSse('不应该静默降级到浏览器直调')
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const service = new LocalChatKitService({ store: store as any, db: db as any, webId, authFetch: authFetch as any })
+    const send = () => collectStreamEvents(service, {
+      type: 'threads.add_user_message',
+      params: { thread_id: thread.id, input: { content: [{ type: 'input_text', text: '你好' }], attachments: [] } },
+    })
+
+    const okEvents = await send()
+    expect(findAssistantDone(okEvents)?.item?.content?.[0]?.text).toBe('云端服务端运行成功')
+    expect(chatKitCount).toBe(1)
+    expect(completionCount).toBe(0)
+    expect(workerLookups).toBe(0)
+    expect(infoSpy.mock.calls.some(([label, meta]) => (
+      String(label).includes('Turn routed')
+      && meta?.route === 'hosted_chatkit'
+      && meta?.runtimeLocation === 'server'
+    ))).toBe(true)
+
+    // Turn 2: hosted /v1/chatkit returns 503 -> must NOT silently downgrade to browser-direct /v1/chat/completions
+    const fallbackEvents = await send()
+    expect(chatKitCount).toBe(2)
+    expect(completionCount).toBe(0)
+    expect(findAssistantDone(fallbackEvents)?.item?.status).toBe('failed')
+    expect(fallbackEvents).toContainEqual(expect.objectContaining({
+      type: 'error',
+      error: expect.objectContaining({
+        code: 'generation_error',
+        message: '服务端 AI 运行只支持 LinX 桌面或本地服务。请切回客户端运行，或先启动本机空间。',
+      }),
+    }))
   })
 })

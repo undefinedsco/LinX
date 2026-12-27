@@ -101,6 +101,16 @@ function iri(value: string, label = '工作区'): string {
   return `<${parsed.href}>`
 }
 
+export class PodWorkerQueryError extends Error {
+  public readonly status?: number
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'PodWorkerQueryError'
+    this.status = status
+  }
+}
+
 export class PodWorkerTasksClient {
   public readonly podUrl: string
   private readonly authFetch: typeof fetch
@@ -212,7 +222,7 @@ SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
     })
     // The container only exists once something was written to it.
     if (response.status === 404) return []
-    if (!response.ok) throw new Error(`${failure}（HTTP ${response.status}）`)
+    if (!response.ok) throw new PodWorkerQueryError(`${failure}（HTTP ${response.status}）`, response.status)
     const payload = await response.json() as {
       results?: { bindings?: Array<Record<string, { value: string } | undefined>> }
     }
