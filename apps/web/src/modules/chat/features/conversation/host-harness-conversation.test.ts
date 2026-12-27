@@ -1,0 +1,407 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Session } from '@inrupt/solid-client-authn-browser'
+import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
+import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
+import {
+  HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
+  HOST_HARNESS_SESSION_BUSY_MESSAGE,
+  createHostHarnessConversation,
+  isHideableWorkerChat,
+  isHostHarnessThread,
+} from './host-harness-conversation'
+
+const POD_URL = 'https://id.undefineds.cn/alice/'
+const THREAD_ID = 'host-thread/abc#1'
+
+function createBaseConversation(): LocalConversationApi {
+  return {
+    load: vi.fn(async (threadId: string) => ({
+      thread: { id: threadId, status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
+      threadUri: `https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#${threadId}`,
+      items: [],
+    })),
+    resolveItemUri: vi.fn((itemId: string) => `https://id.undefineds.cn/alice/items/${itemId}`),
+    uploadAttachment: vi.fn(async () => {
+      throw new Error('should not be called')
+    }),
+    async *run() {
+      // Unused by host-harness conversation.
+    },
+  }
+}
+
+function makeRequest(prompt = '继续刚才的工作'): StreamingReq {
+  return {
+    type: 'threads.add_user_message',
+    params: {
+      thread_id: THREAD_ID,
+      input: {
+        content: [{ type: 'input_text', text: prompt }],
+      },
+    },
+  }
+}
+
+async function collectEvents(stream: AsyncIterable<ThreadStreamEvent>): Promise<ThreadStreamEvent[]> {
+  const events: ThreadStreamEvent[] = []
+  for await (const event of stream) {
+    events.push(event)
+  }
+  return events
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('host-harness metadata helpers', () => {
+  it('detects hideable workers from object, JSON string, and nested protocol metadata only', () => {
+    expect(isHideableWorkerChat({ metadata: { hideableAsWorker: true } })).toBe(true)
+    expect(isHideableWorkerChat({ metadata: { surfaceRole: 'worker' } })).toBe(true)
+    expect(isHideableWorkerChat({ metadata: JSON.stringify({ hideableAsWorker: true }) })).toBe(true)
+    expect(isHideableWorkerChat({ metadata: JSON.stringify({ surfaceRole: 'worker' }) })).toBe(true)
+    expect(isHideableWorkerChat({
+      metadata: { protocols: { hostHarness: { hideableAsWorker: true } } },
+    })).toBe(true)
+    expect(isHideableWorkerChat({
+      metadata: { protocols: JSON.stringify({ hostHarness: JSON.stringify({ surfaceRole: 'worker' }) }) },
+    })).toBe(true)
+
+    expect(isHideableWorkerChat({ metadata: { surfaceRole: 'primary', hideableAsWorker: false } })).toBe(false)
+    expect(isHideableWorkerChat({ metadata: 'not-json' })).toBe(false)
+    expect(isHideableWorkerChat({ metadata: null })).toBe(false)
+    expect(isHideableWorkerChat(undefined)).toBe(false)
+    // Never infer from IDs or filenames.
+    expect(isHideableWorkerChat({ id: 'worker-chat-1', metadata: {} } as never)).toBe(false)
+  })
+
+  it('detects host-harness threads from structured thread or chat metadata only', () => {
+    expect(isHostHarnessThread({
+      metadata: { protocols: { hostHarness: { source: 'host-harness' } } },
+    })).toBe(true)
+    expect(isHostHarnessThread({
+      metadata: JSON.stringify({ protocols: { hostHarness: { source: 'host-harness' } } }),
+    })).toBe(true)
+    expect(isHostHarnessThread(
+      { metadata: null },
+      { metadata: { protocols: { hostHarness: { source: 'host-harness' } } } },
+    )).toBe(true)
+    expect(isHostHarnessThread(
+      undefined,
+      { metadata: JSON.stringify({ source: 'host-harness' }) },
+    )).toBe(true)
+
+    expect(isHostHarnessThread({ metadata: {} }, { metadata: { source: 'linx' } })).toBe(false)
+    expect(isHostHarnessThread({ metadata: '{bad json' }, { metadata: null })).toBe(false)
+    expect(isHostHarnessThread({ id: 'host-harness-thread-1', metadata: {} } as never)).toBe(false)
+  })
+})
+
+describe('createHostHarnessConversation', () => {
+  it('delegates load and resolveItemUri and rejects attachment uploads with a clear message', async () => {
+    const base = createBaseConversation()
+    const conversation = createHostHarnessConversation({
+      baseConversation: base,
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    const loaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(base.load).toHaveBeenCalledWith(THREAD_ID, 'chat-1')
+    expect(loaded.thread.id).toBe(THREAD_ID)
+    expect(conversation.resolveItemUri('m1')).toBe('https://id.undefineds.cn/alice/items/m1')
+    await expect(
+      conversation.uploadAttachment({ name: 'a.txt', mimeType: 'text/plain', blob: new Blob(['x']) }),
+    ).rejects.toThrow('附件')
+  })
+
+  it('handles 200 OK fast continuation using resolved Xpod API origin and X-Xpod-Pod-Url', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ status: 'completed', replyText: '已经帮你继续执行完成。' }, 200))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest('再跑一遍测试')))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(`https://api.undefineds.cn/api/host-sessions/${encodeURIComponent(THREAD_ID)}/continue`)
+    expect(init.method).toBe('POST')
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json',
+      'X-Xpod-Pod-Url': POD_URL,
+    })
+    expect(JSON.parse(String(init.body))).toEqual({
+      prompt: '再跑一遍测试',
+      mode: 'resume',
+      waitMs: 25_000,
+    })
+
+    expect(events.map((event) => event.type)).toEqual([
+      'thread.item.added',
+      'thread.item.updated',
+      'thread.item.done',
+    ])
+    const done = events[2] as { item: { type: string; status: string; content: Array<{ text: string }> } }
+    expect(done.item.type).toBe('assistant_message')
+    expect(done.item.status).toBe('completed')
+    expect(done.item.content).toEqual([{ type: 'output_text', text: '已经帮你继续执行完成。' }])
+  })
+
+  it('polls 202 queued/running jobs until completed using Xpod { job } envelope', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job-42',
+        pollPath: '/api/host-sessions/jobs/job-42',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'running', jobId: 'job-42' } }, 200))
+      .mockResolvedValueOnce(jsonResponse({
+        job: {
+          status: 'completed',
+          jobId: 'job-42',
+          result: { replyText: '异步任务已完成' },
+        },
+      }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest()))
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0]).toBe(
+      'https://api.undefineds.cn/api/host-sessions/jobs/job-42',
+    )
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].method).toBe('GET')
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toMatchObject({
+      'X-Xpod-Pod-Url': POD_URL,
+    })
+
+    expect(events.map((event) => event.type)).toEqual([
+      'progress_update',
+      'thread.item.added',
+      'thread.item.updated',
+      'thread.item.done',
+    ])
+    const done = events[3] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('异步任务已完成')
+  })
+
+  it('falls back to /api/host-sessions/jobs/:jobId when pollPath is omitted', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job/with slash',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({
+        job: {
+          status: 'completed',
+          result: { replyText: 'fallback 完成' },
+        },
+      }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest()))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0]).toBe(
+      'https://api.undefineds.cn/api/host-sessions/jobs/job%2Fwith%20slash',
+    )
+    const done = events[3] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('fallback 完成')
+  })
+
+  it('surfaces clear Chinese errors for 409 session_busy and 202 pending_handoff', async () => {
+    const busyFetch = vi.fn(async () => jsonResponse({ error: { code: 'session_busy' } }, 409))
+    const busyConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: busyFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(busyConversation.run(makeRequest()))).rejects.toThrow(HOST_HARNESS_SESSION_BUSY_MESSAGE)
+
+    const handoffFetch = vi.fn(async () => jsonResponse({ status: 'pending_handoff' }, 202))
+    const handoffConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: handoffFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(handoffConversation.run(makeRequest()))).rejects.toThrow(HOST_HARNESS_PENDING_HANDOFF_MESSAGE)
+  })
+
+  it('surfaces plain-string error field on non-2xx continue and poll responses', async () => {
+    const continueErrFetch = vi.fn(async () => jsonResponse({ error: '上游宿主机连接中断' }, 502))
+    const continueConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: continueErrFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(continueConversation.run(makeRequest()))).rejects.toThrow('上游宿主机连接中断')
+
+    const pollErrFetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job-poll-err',
+        pollPath: '/api/host-sessions/jobs/job-poll-err',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({ error: '任务不存在' }, 404))
+    const pollConversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: pollErrFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+    await expect(collectEvents(pollConversation.run(makeRequest()))).rejects.toThrow('任务不存在')
+  })
+
+  it('throws a clear error when poll response omits the { job } envelope', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'job-bad',
+        pollPath: '/api/host-sessions/jobs/job-bad',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({ status: 'completed', result: { replyText: 'flat' } }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toThrow('缺少 job 字段')
+  })
+
+  it.each([
+    ['busy', { job: { status: 'busy' } }, HOST_HARNESS_SESSION_BUSY_MESSAGE],
+    ['failed (plain string error)', { job: { status: 'failed', error: '进程异常退出' } }, '宿主机续聊执行失败：进程异常退出'],
+    ['failed (object error)', { job: { status: 'failed', error: { message: '模型超时' } } }, '宿主机续聊执行失败：模型超时'],
+    ['expired', { job: { status: 'expired' } }, '宿主机续聊请求已超时过期，请重新发送。'],
+  ])('handles poll terminal status %s cleanly', async (_label, terminalBody, expectedMessage) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'running',
+        jobId: 'job-err',
+        pollPath: '/api/host-sessions/jobs/job-err',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse(terminalBody, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toThrow(expectedMessage)
+  })
+
+  it('rejects cross-origin pollPath responses', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({
+      status: 'queued',
+      jobId: 'job-evil',
+      pollPath: 'https://evil.example/jobs/job-evil',
+    }, 202))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toThrow('越界')
+  })
+
+  it('stops polling immediately when AbortSignal fires', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn(async () => jsonResponse({
+      status: 'queued',
+      jobId: 'job-abort',
+      pollPath: '/api/host-sessions/jobs/job-abort',
+    }, 202))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 5_000,
+      pollTimeoutMs: 60_000,
+    })
+
+    const promise = collectEvents(conversation.run(makeRequest(), controller.signal))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    controller.abort()
+
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('throws AbortError when AbortSignal fires while reading JSON response body', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => {
+        controller.abort()
+        return { status: 'completed', replyText: 'should not emit' }
+      },
+    } as unknown as Response))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest(), controller.signal))).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  })
+
+  it('rejects non-message streaming requests', async () => {
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    await expect(collectEvents(conversation.run({
+      type: 'threads.custom_action',
+      params: { action: { type: 'message.regenerate' } },
+    }))).rejects.toThrow('文本消息')
+  })
+})

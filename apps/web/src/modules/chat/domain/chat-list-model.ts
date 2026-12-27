@@ -19,6 +19,8 @@ export interface ChatListEntrySource {
   unreadCount: number
   /** The built-in LinX assistant: it can't be deleted, only its topics can. */
   isProtected: boolean
+  /** Explicitly marked in metadata as a hideable worker surface. */
+  hideableAsWorker?: boolean
   headlineTopic?: { title: string; status: TopicStatus } | null
 }
 
@@ -37,6 +39,7 @@ export interface ChatListEntry {
   muted: boolean
   starred: boolean
   isProtected: boolean
+  hideableAsWorker: boolean
   canDelete: boolean
   canLeave: boolean
   sortTime: number
@@ -80,6 +83,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     muted: source.muted,
     starred: source.starred,
     isProtected: source.isProtected,
+    hideableAsWorker: Boolean(source.hideableAsWorker),
     canDelete: !source.isProtected && source.kind !== 'group',
     canLeave: source.kind === 'group',
     sortTime: listTimeValue(source.lastActiveAt),
