@@ -1,5 +1,9 @@
 # feat/mobile-session-control-ui 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中以 `inboxTable` 作为审批存储模型的方案已废弃。现行 Solid 建模中，`/inbox/` 仅作 LDN 通知通道（`inboxNotificationResource`），审批本体与决定状态统一落在 `approvalResource`（`/.data/approvals/`）、长期授权落在 `grantResource`（`/settings/autonomy/grants/`）、审计落在 `auditResource`。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave B
 
 ## 1. 目标与范围

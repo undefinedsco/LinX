@@ -1,5 +1,9 @@
 # feat/cli-collector 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中 `INSERT inboxTable` 及旧 `ToolApprovalBlock` 审批流已废弃。现行审批必须源于上游原生运行时请求，持久化使用 `approvalResource`（`/.data/approvals/`）、`grantResource` 与 `auditResource`，`/inbox/` 仅作通知通道。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave B
 
 ## 1. 目标与范围

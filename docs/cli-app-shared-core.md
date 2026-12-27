@@ -58,11 +58,11 @@ Pod 交互的 collection / use-case / models / ORM / service 具体分层见 `do
 - 允许留在 CLI / App 的逻辑只有壳层适配：TTY/GUI 渲染、快捷键、命令参数、Pi/Codex/Claude 协议事件到 shared insert/update DTO 的映射、本地缓存策略、错误展示。它不能决定 shared Pod resource 的存储路径、predicate、subject 或跨端状态机。
 - remote approval 的审批颗粒度必须跟原生运行时对齐：只有 Pi/Codex/Claude 等上游原生流程请求审批时，LinX 才写 `approval`/`inbox` 控制面；LinX CLI 不得用自己的工具名 allowlist/blocklist 额外发明一套审批策略。
 - remote approval 的读取分两类：等待/处理一个已知 approval 时，优先使用持久化的 `approvalUri` 做精确 subject lookup；App/Inbox 这类列表界面可以做最近日期分桶的有界发现，但不得对 `/.data/approvals/` 做无界递归扫描，也不得把列表优化理解成改变 approval URI 存储语义。
-- remote approval 的倒计时和 auto/session 决策能力必须来自 shared model 字段：`approval.expiresAt` 表示截止时间，`approval.approvalOptions` 表示上游原生协议提供的选项。AI secretary/App 可以据此判断是否有倒计时、是否支持一次同意或 session 级同意；CLI/App 不得用本地私有字段重新推断。
+- remote approval 的倒计时和 auto/session 决策能力必须来自 shared model 字段：`approval.expiresAt` 仅表示请求过期失效（绝不因过期自动批准），`auto-judge` 倒计时只使用 `approval.leaseExpiresAt`（同步记录在 `context.linxAutoJudge.decideAt`），`approval.approvalOptions` 表示上游原生协议提供的选项。AI secretary/App 可以据此判断是否有倒计时、是否支持一次同意或 session 级同意；CLI/App 不得用本地私有字段重新推断。
 - Workspace kind 只表达执行现场形态：`folder` 或 `worktree`。`git repository` 是 workspace 关联的 Repository 元信息，不是第三种 workspace kind；repo 根目录执行也按 `worktree` 处理，只是 `folderPath === repoPath`。CLI/App/Symphony 不得再写入新的 `workspaceKind = git`。
-- grant 是用户可维护的 LLM Wiki 文档资源，不是隐藏的 request fingerprint。`grantResource` 以一页一个 TTL 文档存储在 `/settings/autonomy/grants/{id}.ttl`；文档 URI 本身就是 RDF subject，页面属性通过 `title/summary/body/schema/pageKind/wikiStatus/tags/source/sourceHash/compiledAt/compiledFrom/related/context` 等 predicate 描述。
+- grant 是用户可维护的 LLM Wiki 文档资源，不是隐藏的 request fingerprint。`grantResource` 以一页一个 TTL 文档存储在 `/settings/autonomy/grants/{id}.ttl`；文档 URI 本身就是 RDF subject，页面属性通过 `title/summary/description/policy/schema/pageKind/wikiStatus/tags/source/sourceHash/compiledAt/compiledFrom/related/context` 等 predicate 描述（当前暂不补 `body` 列，统一使用现有 `description` / `policy`）。
 - grant 的 `schema` 是 Solid schema/shape URI 关系，对应 `dcterms:conformsTo </settings/autonomy/schema/grant.ttl#GrantWikiPage>`，不是 `path`/`wikiPath` 字符串；TTL wiki page 不需要 `.meta` subject。
-- grant 覆盖判断必须由 AI secretary 基于当前请求语义、grant wiki 页面正文、摘要、标签、来源、上下文和 provenance 判断；`target/action/riskCeiling` 只能用于候选排序或粗筛，不能单独作为自动审批依据。
+- grant 覆盖判断采用“硬前置过滤 + 语义核验”两步：先由硬规则排除 `revoked`、超出 `riskCeiling`、未单独确认高影响（外发/花钱/删除须带 `high-impact-confirmed` 标签）的候选；再由「决策」模型读取 Grant Wiki 正文/字段（`title/summary/description/policy/tags/source/context` 及 provenance）与当前请求语义核验是否真正覆盖。`target/action/riskCeiling` 不能单独作为自动审批依据。
 - AI provider/model 的接口 id 可以是 `provider/model` 形式，但这不是 Pod 存储路径约定。LinX 自供模型来自 ai-gateway discovery/runtime，不写入用户 Pod 的 AI provider/model 配置资源。用户自己维护的第三方 AI 配置按 provider-scoped 文档建模：provider 位于 `/settings/providers/{providerId}.ttl`，model 位于同一文档的 `/settings/providers/{providerId}.ttl#{modelId}` fragment，两者通过 `xpod-ai:hasModel` / `xpod-ai:isProvidedBy` 的 IRI 关系关联。这里的 `{providerId}.ttl` 是 provider 文档，不代表接口层把 provider/model 合并成一个模型 id。
 - CLI/App 不得为 `approval/grant/audit` 字段定义自己的业务 predicate。shared 字段必须先在 `@undefineds.co/models` 的 namespace/vocab/schema 中定义清楚并发布，再由壳层消费。
 - structured user-input 是 backend 共享协议的一等请求类型，不是 CLI 私有 prompt。AI secretary 可以在答案能从 session context、Pod credential source 或请求选项中明确推出时代答；不能明确推出时必须展示建议并等待用户，不得捏造 secret、token、路径或用户偏好。
@@ -156,8 +156,9 @@ Pod 交互的 collection / use-case / models / ORM / service 具体分层见 `do
 
 - `packages/agent-runtime` 是 CLI/App 共用的公共运行时组件包，负责描述 ACP、LinX ChatKit、LinX Cloud 等 agent runtime 的能力边界。
 - `packages/agent-runtime` 可以定义 turn-controller 这类公共调度策略，例如 auto-mode 场景下何时让 AI secretary 观察 approval/input 请求并产出审批、输入答案或控制命令。
-- `packages/agent-runtime` 统一定义 fast companion model，当前默认是 `linx-lite`。它是类似 Claude Code 快速旁路模型的公共能力，可用于 turn routing、审批判断、structured input 代答、上下文摘要/压缩、标题生成、检索排序等低延迟辅助任务。
-- `Agent Turn Controller` 默认使用 fast companion model 做轻量仲裁；`AI Secretary` 本身的回复/判断模型仍使用用户配置，不由 controller package 硬编码。
+- `packages/agent-runtime` 统一定义 fast companion model，当前默认是 `linx-lite`。它是类似 Claude Code 快速旁路模型的公共能力，可用于 turn routing、structured input 代答、上下文摘要/压缩、标题生成、检索排序等低延迟辅助任务。
+- 独立「决策」模型槽位（decision model）负责审批判断、Grant 语义覆盖核验与 `auto-judge` 把握度评估（见 `packages/agent-runtime/src/auto-judge.ts` 与跨仓收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`，PR `undefinedsco/xpod#461`），与 `fast companion model` 及 `AI Secretary` 对话模型解耦。过渡期允许用户显式指定 `chat` 或 `fast` 模型代理判断，但 UI 必须明确标明降级态，不得冒充专用决策模型；AI 不可用时退回人工等待，禁止静默放行。
+- `Agent Turn Controller` 默认使用 fast companion model 做轻量仲裁；`AI Secretary` 本身的回复模型仍使用用户配置，不由 controller package 硬编码。
 - `apps/cli` 只保留子进程、TTY、ACP stdio 适配；`apps/web` 只保留 React/GUI/runtime-sidecar 适配。两端不得再各自定义一份 runtime capability schema。
 - AI Secretary 的产品能力、授权判断、用户请示和存储建模边界见 `docs/secretary/README.md`；本文档只记录 CLI/App 共享内核和数据面约束。
 
