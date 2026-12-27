@@ -38,6 +38,7 @@ export interface SettingsContentViewProps {
   setStartupView: (view: StartupView) => void
   networkContent: ReactNode
   spaceContent?: ReactNode
+  voiceModelsContent?: ReactNode
   /** Narrow windows show one level at a time: the section list, then one section. */
   compact: boolean
   compactNavigation?: ReactNode
@@ -261,14 +262,17 @@ function GeneralSection({
   )
 }
 
-function ModelsSection({ openModelServices }: SettingsContentViewProps) {
+function ModelsSection({ openModelServices, voiceModelsContent }: SettingsContentViewProps) {
   return (
-    <SettingsGroup note="LinX 和助手用到的 AI 模型，在这里连接和管理。">
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <span className="text-sm">管理模型连接</span>
-        <Button variant="outline" size="sm" onClick={openModelServices}>打开模型连接</Button>
-      </div>
-    </SettingsGroup>
+    <div className="space-y-6">
+      <SettingsGroup note="LinX 和助手用到的 AI 模型，在这里连接和管理。">
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <span className="text-sm">管理模型连接</span>
+          <Button variant="outline" size="sm" onClick={openModelServices}>打开模型连接</Button>
+        </div>
+      </SettingsGroup>
+      {voiceModelsContent}
+    </div>
   )
 }
 
