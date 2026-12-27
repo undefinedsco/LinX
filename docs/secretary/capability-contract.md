@@ -112,11 +112,17 @@ AI Secretary may recommend:
 - inject a clarifying message,
 - pause or stop the backend when the runtime supports that control.
 
-If the recommendation has enough confidence and is allowed by current mode,
-LinX may show a visible reaction window before applying it. The reaction window
-must not be shorter than the product minimum and should be longer for lower
-confidence. If AI Secretary cannot decide safely, LinX waits for the user with
-the recommended option still visible.
+If an active grant covers the request and the decision model has sufficient
+confidence, LinX applies the R6 `auto-judge` reaction windows before approving
+(`high`: 10 min, `medium`: 2 h, `low`: never — returned to the user), user-configurable
+via `settings/linx/auto-judge.ttl`. Outbound send, spend, and delete actions require
+a grant separately confirmed with `AUTO_JUDGE_HIGH_IMPACT_TAG` (`high-impact-confirmed`);
+otherwise they always ask the user. Local fallback `reactionWindowMs: 0` is abolished:
+when no grant applies or AI decisioning is unavailable, LinX waits for the user with
+the recommended option still visible instead of silently approving. See
+[`packages/agent-runtime/src/auto-judge.ts`](../../packages/agent-runtime/src/auto-judge.ts),
+[`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md),
+and `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md` (PR `undefinedsco/xpod#461`).
 
 Secretary recommendations are one-time decisions only. `allow_for_session` and
 `allow_always` are user grant decisions; they are materialized by the shared

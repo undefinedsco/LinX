@@ -37,7 +37,7 @@ Inbox 是跨工作待决定入口，头部稳定可达；不新增一级导航�
 
 删除旧“手动/安全操作自动/当前容器自动”三档产品模式。不能因为位于某容器就自行判定安全，也不在此文件另建 ApprovalPolicy schema。
 
-`docs/approval-grant-design.md` 当前缺失，统一反应窗口/授权期限/撤回合同由原 owner 提供（R6 DEP05）。在明确该依赖之前，不以 UI 的计时器或假提交填补协议。
+原缺失的 `docs/approval-grant-design.md`（R6 DEP05）现已收口为：跨仓权威合同 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）、现行交互规范 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md) 与实现契约 [`packages/agent-runtime/src/auto-judge.ts`](../../packages/agent-runtime/src/auto-judge.ts)。统一反应窗口（`high` 10m / `medium` 2h / `low` 永不）、高影响单独确认（`high-impact-confirmed`）、`expiresAt` 仅表失效（绝不自动批）及 AI 不可用退回人工等待均以这些文档为准；UI 不得以私有计时器或假提交填补协议。
 
 ## 提交、并发与运行续接
 

@@ -102,9 +102,11 @@ inbox 仅做通知通道，不承载审批本体：
 
 | 运行时事件 | 持久化目标 | 触发条件 |
 |-----------|-----------|---------|
-| `tool.call` (waiting_approval) | `approvalResource` INSERT + `inboxNotificationTable` INSERT | 仅当事件携带 `target/action`（触达 Pod 数据）且需要审批 |
-| `tool.call` (approved/rejected) | `approvalResource` UPDATE + `auditResource` INSERT + `inboxNotificationTable` INSERT | 同上 |
-| `inbox.approval` (resolved) | `approvalResource` UPDATE + `inboxNotificationTable` INSERT | 审批结果从 Web/Mobile 回写 |
+| `tool.call` (waiting_approval) | `approvalResource` INSERT + `inboxNotificationResource` INSERT | 仅当事件携带 `target/action`（触达 Pod 数据）且需要审批 |
+| `tool.call` (approved/rejected) | `approvalResource` UPDATE + `auditResource` INSERT + `inboxNotificationResource` INSERT | 同上 |
+| `inbox.approval` (resolved) | `approvalResource` UPDATE + `inboxNotificationResource` INSERT | 审批结果从 Web/Mobile 回写 |
+
+> 对齐注记（2026-12-27）：表中通知资源以现行 `inboxNotificationResource` 为准（旧称 `inboxNotificationTable` 仅作历史兼容名），`/inbox/` 只承载通知，审批本体与状态真相统一在 `approvalResource`（`/.data/approvals/`），长期授权在 `grantResource`（`/settings/autonomy/grants/`），审计在 `auditResource`（`/.data/audits/`）。详见 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 与 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）。
 
 > 注意：runtime-only 字段（arguments、result/error、duration 等）不作为 Pod 稳定列，也不写入 `auditResource.context`。Audit 仅保留可索引事件和资源指针；需要回放时读取 message/tool block 或关联 approval/grant 资源。
 
@@ -146,7 +148,7 @@ interface ToolCallEvent {
   result?: unknown
   error?: string
   duration?: number   // ms，仅 done/error 时有值
-  inboxItemId?: string
+  inboxItemId?: string // 历史字段：现行审批标识统一使用 approvalResource 精确 URI（approvalUri），不与 inbox 通知 ID 混用
   decisionBy?: string         // 审批执行者 WebID
   decisionRole?: 'human' | 'secretary' | 'system'
   onBehalfOf?: string         // 委托方 WebID
@@ -160,9 +162,10 @@ interface ToolCallEvent {
 ```
 calling → waiting_approval → approved → running → done
                            → rejected
-calling → running → done      （auto_approved，risk=low）
 calling → running → error
 ```
+
+> 注：原草案中的 `calling → running → done（auto_approved，risk=low）` 已废除。无有效 Grant 时一律等待用户（绝不因低风险或过期自动批准）；仅当命中有效 `grantResource`（含高影响确认核验）且经 `auto-judge` 把握度窗口倒计时（`high` 10m / `medium` 2h / `low` 永不，见 `auto-judge.ts`）或满足「本机 `routine` + 外层 OS 沙箱探测通过」边界时，才允许自动放行。
 
 ### 7.2 Session 状态变更事件
 
@@ -191,12 +194,12 @@ interface SessionStateEvent {
 interface ToolControlCommand {
   commandId: string
   type: 'tool.control'
-  command: 'approve' | 'reject' | 'pause' | 'resume' | 'stop' | 'inject_message' | 'approve_pattern'
+  command: 'approve' | 'reject' | 'pause' | 'resume' | 'stop' | 'inject_message' | 'approve_pattern' // approve_pattern 已废弃：长期授权须用户显式创建 grantResource
   sessionId: string
   toolCallId?: string   // approve/reject 时必填
   message?: string      // inject_message 时必填
-  pattern?: string      // approve_pattern 时必填
-  inboxItemId?: string  // 来自集中审批队列时必填
+  pattern?: string      // 历史字段（随 approve_pattern 废弃，由 grantResource 替代）
+  inboxItemId?: string  // 历史字段：现行定位审批请使用 approvalResource 精确 URI（approvalUri），inbox 仅作通知通道
   actor: {
     actorWebId: string
     actorRole: 'human' | 'secretary' | 'system'
@@ -237,8 +240,8 @@ interface InboxApprovalEvent {
 }
 ```
 
-- 所有 `waiting_approval` 事件必须同步创建/更新对应 `inbox.approval`。
-- Web/Mobile 任意入口处理审批后，必须回写同一个 `inboxItemId`。
+- 所有 `waiting_approval` 事件必须同步创建/更新对应 `approvalResource`（并可发送 `inboxNotificationResource` 通知）。
+- Web/Mobile 任意入口处理审批后，必须回写同一个 `approvalResource` 精确 URI（旧草案 `inboxItemId` 不再作为审批本体主键）。
 
 ### 7.6 事件版本与兼容性
 
@@ -251,6 +254,6 @@ CP0 冻结 v1 为 strict：任何字段变更都必须引入 v2（本分支不�
 | `tool.call` (waiting_approval) | 04-web-chat-ui, 09-mobile | 显示审批卡片 / 推送通知 |
 | `tool.call` (done/error) | 04-web-chat-ui | 更新 ToolCallCard 状态（spinner→✓/✗） |
 | `session.state` | ChatListPane, 08-web-session | 更新列表项状态标签和控制栏 |
-| `tool.control` (approve/reject/approve_pattern) | 11-bridge-adapter(chatkit) | 转发审批结果给 action 控制面 |
+| `tool.control` (approve/reject/approve_pattern) | 11-bridge-adapter(chatkit) | 转发审批结果给 action 控制面（`approve_pattern` 已废弃，改走 `grantResource`） |
 | `inbox.approval` | Web Inbox / Mobile Inbox | 集中审批队列同步 |
 | `streaming.delta` (tool_use_*) | useChatHandler | 实时渲染 tool call 卡片 |

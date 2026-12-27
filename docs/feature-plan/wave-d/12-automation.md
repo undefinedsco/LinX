@@ -1,5 +1,9 @@
 # feat/automation 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中 `AutonomySettings` 三档自治（`manual` / `semi_auto` / `full_auto`）、`autonomy.level` 与 `autonomy.commandWhitelist` 已废弃。现行产品中 `auto` 仅为单开关（决定输入槽位由谁驱动），工具放权由用户维护的 `grantResource` 与 R6 `auto-judge` 三档窗口（`high` 10m / `medium` 2h / `low` 永不）承载，AI 不可用时退回人工等待。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave D
 
 ## 1. 目标与范围
