@@ -35,7 +35,7 @@ export interface CompactMoreMenuProps {
 
 /**
  * Narrow-viewport utility menu (⋯): holds secondary and demoted entries so the
- * mobile bottom bar stays strictly focused on 对话 / 文件 / 收件箱.
+ * mobile bottom bar stays strictly focused on 对话 / 文件 / 总览.
  */
 export function CompactMoreMenu({
   onNavigate,
@@ -55,7 +55,7 @@ export function CompactMoreMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-9 w-9 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          className="h-9 w-9 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground max-md:h-11 max-md:w-11"
           aria-label="更多功能与设备"
           title="更多"
         >
@@ -63,6 +63,23 @@ export function CompactMoreMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-52" align="end" sideOffset={8}>
+        <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">
+          <Users className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>联系人</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onNavigate('favorites')} className="cursor-pointer">
+          <Star className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>收藏</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onOpenSettings} className="cursor-pointer">
+          <Settings className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>设置</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onOpenAgentMethod} className="cursor-pointer">
+          <Compass className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>助手习惯与指令</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
           设备与移动端
         </DropdownMenuLabel>
@@ -78,31 +95,14 @@ export function CompactMoreMenu({
           <Smartphone className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>{env.isNativeApp ? '通知提醒' : '添加到主屏幕与通知'}</span>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onOpenAgentMethod} className="cursor-pointer">
-          <Compass className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>助手做事的方法</span>
-        </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">
-          <Users className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>联系人</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onNavigate('favorites')} className="cursor-pointer">
-          <Star className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>收藏</span>
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onNavigate('model-services')} className="cursor-pointer">
           <Bot className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>模型连接</span>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onNavigate('profile')} className="cursor-pointer">
           <UserRound className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>个人资料</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onOpenSettings} className="cursor-pointer">
-          <Settings className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          <span>设置</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onSignOut} className="cursor-pointer">
           <LogOut className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />

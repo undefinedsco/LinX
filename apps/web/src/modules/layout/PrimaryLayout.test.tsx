@@ -36,7 +36,11 @@ const mockSessionState = vi.hoisted(() => ({
 // and needs providers this test does not set up. The panes are tested on their own, so they
 // are stubbed here; layout config bridges stay real (the width contracts come from them).
 vi.mock('@/modules/chat/components/ChatListPane', () => ({ ChatListPane: () => <div data-testid="ChatListPane-stub" /> }))
-vi.mock('@/modules/chat/components/ChatContentPane', () => ({ ChatContentPane: () => <div data-testid="ChatContentPane-stub" /> }))
+vi.mock('@/modules/chat/components/ChatContentPane', () => ({
+  ChatContentPane: ({ compactNavigation }: { compactNavigation?: import('react').ReactNode }) => (
+    <div data-testid="ChatContentPane-stub">{compactNavigation}</div>
+  ),
+}))
 vi.mock('@/modules/overview/components/OverviewListPane', () => ({ OverviewListPane: () => <div data-testid="OverviewListPane-stub" /> }))
 vi.mock('@/modules/overview/components/OverviewContentPane', () => ({ OverviewContentPane: () => <div data-testid="OverviewContentPane-stub" /> }))
 vi.mock('@/modules/inbox/components/InboxListPane', () => ({ InboxListPane: () => <div data-testid="InboxListPane-stub" /> }))
@@ -428,6 +432,8 @@ describe('PrimaryLayout', () => {
     try {
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
       render(<PrimaryLayout microAppId="chat" />)
+      // Level-1 mobile chat list merges into a single header owned by ChatListPane (no outer shell head).
+      expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
       // Mobile top header renders the bell inbox trigger next to the overflow menu.
       fireEvent.click(screen.getByRole('button', { name: '收件箱' }))
@@ -450,6 +456,41 @@ describe('PrimaryLayout', () => {
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+    }
+  })
+
+  it('opens the Settings section list when clicking 设置 from the mobile ⋯ menu', async () => {
+    const { useChatStore } = await import('@/modules/chat/store')
+    const { useSettingsStore } = await import('@/modules/settings/store')
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+      useSettingsStore.setState({ compactLevel: 'section' })
+      render(<PrimaryLayout microAppId="chat" />)
+
+      fireEvent.pointerDown(screen.getByRole('button', { name: '更多功能与设备' }), { button: 0, ctrlKey: false })
+      expect(await screen.findByRole('menuitem', { name: '助手习惯与指令' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('menuitem', { name: '设置' }))
+
+      expect(useSettingsStore.getState().compactLevel).toBe('list')
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'settings' } })
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+      useSettingsStore.setState({ compactLevel: 'list' })
     }
   })
 

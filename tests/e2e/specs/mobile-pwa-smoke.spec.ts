@@ -139,7 +139,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     // 3. Open ⋯ utility menu -> PWA guide dialog
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await expect(page.getByRole('menuitem', { name: '设备扫码接入' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: '助手做事的方法' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: '助手习惯与指令' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '添加到主屏幕与通知' })).toBeVisible()
     await page.waitForTimeout(250)
     await maybeShot(page, '04-mobile-more-menu.png')
@@ -273,11 +273,13 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail)
+    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (list -> general -> runtime), Model Services (list <-> detail)
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '设置' }).click()
     await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
     await expect(page.getByTestId('micro-app-content-head')).toHaveCount(0)
+    await expect(nav).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: /通用/ }).click()
     await expect(nav).toHaveCount(0)
     await expect(page.getByText('主屏幕与锁屏通知')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText('Enter（Shift + Enter 换行）')).toHaveCount(0)

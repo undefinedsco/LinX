@@ -43,7 +43,11 @@ describe('useChatLayoutConfig', () => {
     mockUseThreadList.mockReturnValue({ data: [] })
   })
 
-  it('sets hideHeaderOnCompact on Level 2 of a multi-session worker chat and clears it on Level 3', () => {
+  it('sets hideHeaderOnCompact on Level 1 chat list and Level 2 worker list, and clears it on Level 3', () => {
+    storeState.selectedChatId = null
+    storeState.selectedThreadId = null
+    expect(renderHook(() => useChatLayoutConfig()).result.current.hideHeaderOnCompact).toBe(true)
+
     mockUseChatList.mockReturnValue({
       data: [{
         id: 'hch_worker',
