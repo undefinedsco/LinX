@@ -4,7 +4,8 @@ import {
 } from '@inrupt/solid-client-authn-browser'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { capturePendingCallbackError } from '@/modules/login/login-utils'
+import { capturePendingCallbackError, notifySolidSessionExpired } from '@/modules/login/login-utils'
+import { isSolidAuthorizationExpired } from '@/lib/user-facing-errors'
 import { getPersistentBrowserStorage, PersistentSessionStorage } from './persistent-session-storage'
 import { SessionContext, useSession } from './solid-session-context'
 import { waitForSessionRestore } from './session-restore-timeout'
@@ -142,6 +143,17 @@ export function SolidSessionProvider({
   )
 }
 
+export function isTerminalAuthExpiryError(code: unknown, error?: unknown): boolean {
+  const codeText = typeof code === 'string' ? code.trim().toLowerCase() : ''
+  if (codeText === 'invalid_grant' || codeText === 'token_expired') {
+    return true
+  }
+  if (error instanceof Error || typeof error === 'string') {
+    return isSolidAuthorizationExpired(error)
+  }
+  return false
+}
+
 function SessionEventBridge({
   children,
   onError,
@@ -163,10 +175,25 @@ function SessionEventBridge({
       setSessionRequestInProgress?.(false)
       bumpVersion()
     }
+    const handleSessionExpired = () => {
+      setSessionRequestInProgress?.(false)
+      bumpVersion()
+      notifySolidSessionExpired({
+        reason: 'session-expired',
+        webId: session.info.webId ?? null,
+      })
+    }
     const handleError = (code: unknown, error?: unknown) => {
       setSessionRequestInProgress?.(false)
       bumpVersion()
       console.warn('[solid-session] auth error', code, error)
+      if (isTerminalAuthExpiryError(code, error)) {
+        notifySolidSessionExpired({
+          reason: 'auth-error',
+          code: typeof code === 'string' ? code : undefined,
+          webId: session.info.webId ?? null,
+        })
+      }
       if (error instanceof Error) {
         onError?.(error)
         return
@@ -183,15 +210,17 @@ function SessionEventBridge({
     session.events.on(EVENTS.LOGIN, handleLogin)
     session.events.on(EVENTS.LOGOUT, handleLogout)
     session.events.on(EVENTS.SESSION_RESTORED, handleLogin)
+    session.events.on(EVENTS.SESSION_EXPIRED, handleSessionExpired)
     session.events.on(EVENTS.ERROR, handleError)
 
     return () => {
       session.events.off(EVENTS.LOGIN, handleLogin)
       session.events.off(EVENTS.LOGOUT, handleLogout)
       session.events.off(EVENTS.SESSION_RESTORED, handleLogin)
+      session.events.off(EVENTS.SESSION_EXPIRED, handleSessionExpired)
       session.events.off(EVENTS.ERROR, handleError)
     }
-  }, [bumpVersion, onError, session.events, setSessionRequestInProgress])
+  }, [bumpVersion, onError, session.events, session.info, setSessionRequestInProgress])
 
   const value = useMemo(() => {
     void version

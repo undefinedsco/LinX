@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatErrorForUser, formatFilesErrorForUser } from './user-facing-errors'
+import { formatErrorForUser, formatFilesErrorForUser, isSolidAuthorizationExpired } from './user-facing-errors'
 
 describe('formatErrorForUser model guidance', () => {
   it('points to 设置 → 模型连接 when no model or provider is configured', () => {
@@ -26,6 +26,16 @@ describe('formatErrorForUser file writes', () => {
   it('explains a bare network failure without mentioning sign-in', () => {
     expect(formatErrorForUser(new TypeError('Failed to fetch')))
       .toBe('网络连接不稳定，操作没有完成。请检查网络后重试。')
+  })
+
+  it('classifies invalid_grant and token_expired as expired auth, but not 403, 500, or network errors', () => {
+    expect(isSolidAuthorizationExpired(new Error('invalid_grant'))).toBe(true)
+    expect(isSolidAuthorizationExpired('token_expired')).toBe(true)
+    expect(formatErrorForUser('invalid_grant')).toBe('登录状态已失效。请重新登录。')
+    expect(isSolidAuthorizationExpired(new Error('HTTP 403 Forbidden'))).toBe(false)
+    expect(isSolidAuthorizationExpired(new Error('HTTP 500 Internal Server Error'))).toBe(false)
+    expect(isSolidAuthorizationExpired(new TypeError('Failed to fetch'))).toBe(false)
+    expect(isSolidAuthorizationExpired(new Error('API Error 401: invalid_api_key'))).toBe(false)
   })
 })
 
