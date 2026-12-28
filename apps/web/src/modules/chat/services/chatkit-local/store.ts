@@ -58,12 +58,13 @@ const ABSOLUTE_IRI = /^[a-zA-Z][a-zA-Z\d+.-]*:/
 const SINGLE_SEGMENT_CHAT_ID_RE = /^[A-Za-z0-9._-]+$/u
 
 /**
- * Only the 10 columns read by `messageRecordToItem` and visibility filtering.
- * Omitting the 13 unused OPTIONAL columns eliminates ~60-70% of per-row OPTIONAL
+ * Only the 11 columns read by `messageRecordToItem` and visibility filtering.
+ * Omitting the 12 unused OPTIONAL columns eliminates ~60-70% of per-row OPTIONAL
  * triple lookups in Xpod's SPARQL engine.
  */
 const MESSAGE_QUERY_COLUMNS = {
   id: (Message as any).id,
+  parent: (Message as any).parent,
   chat: (Message as any).chat,
   thread: (Message as any).thread,
   maker: (Message as any).maker,
@@ -950,11 +951,16 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       return this.createOrderedMessageQuery(table, chatId, effectiveWhere, normalizedOrder)
     }
     const executeQuery = async (buildQuery: (table: typeof Message) => any, queryLimit: number): Promise<any[]> => {
-      const runOnTable = (table: typeof Message) => withTimeout<any[]>(
-        buildQuery(table).limit(queryLimit).execute(),
-        POD_MESSAGE_QUERY_TIMEOUT_MS,
-        timeoutMessage,
-      )
+      const runOnTable = (table: typeof Message) => {
+        if (table === Message && !where && !fallbackParentUri) {
+          throw new Error('Refusing unfiltered Pod-wide message query.')
+        }
+        return withTimeout<any[]>(
+          buildQuery(table).limit(queryLimit).execute(),
+          POD_MESSAGE_QUERY_TIMEOUT_MS,
+          timeoutMessage,
+        )
+      }
       if (scopedTable === Message) {
         return runOnTable(Message)
       }
@@ -976,10 +982,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const buildTieQuery = (table: typeof Message) => {
       let tieQuery = createOrderedQuery(table)
       if (typeof tieQuery.whereCursor === 'function') {
-        tieQuery = tieQuery.whereCursor(and(
-          eq((Message as any).createdAt, cursor.createdAt),
-          gt((Message as any).id, cursor.rowId),
-        ))
+        tieQuery = tieQuery.whereCursor(
+          table === Message && fallbackParentUri
+            ? and(
+                eq((Message as any).parent, fallbackParentUri),
+                eq((Message as any).createdAt, cursor.createdAt),
+                gt((Message as any).id, cursor.rowId),
+              )
+            : and(
+                eq((Message as any).createdAt, cursor.createdAt),
+                gt((Message as any).id, cursor.rowId),
+              ),
+        )
       }
       return tieQuery
     }
@@ -1033,9 +1047,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   }
 
   private async selectMessagesForChat(chatId: string): Promise<{ rows: any[]; complete: boolean }> {
-    const fallbackParentUri = resolveCurrentPodBaseUrl(this.db)
-      ? this.buildChatUri(chatId)
-      : undefined
+    if (!resolveCurrentPodBaseUrl(this.db) || !chatId.trim()) {
+      return { rows: [], complete: false }
+    }
+    let fallbackParentUri: string | undefined
+    try {
+      fallbackParentUri = this.buildChatUri(chatId)
+    } catch {
+      return { rows: [], complete: false }
+    }
+    if (!fallbackParentUri) {
+      return { rows: [], complete: false }
+    }
     const collected: any[] = []
     const seenRowIds = new Set<string>()
     let cursor: ThreadItemCursor | null = null

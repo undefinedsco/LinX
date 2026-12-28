@@ -1054,25 +1054,29 @@ describe('LocalChatKitStore storage routing', () => {
 
     const endpoints: string[] = []
     const whereCalls: unknown[] = []
+    const selectedColumns: Array<Record<string, unknown>> = []
     const execute = vi.fn(async () => rows)
     const db = {
       getDialect: () => ({ getPodUrl: () => root }),
-      select: vi.fn(() => ({
-        from: vi.fn((table: any) => {
-          endpoints.push(typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown')
-          const query = {
-            where: vi.fn((condition: unknown) => {
-              whereCalls.push(condition)
-              return query
-            }),
-            orderBy: vi.fn().mockReturnThis(),
-            whereCursor: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            execute,
-          }
-          return query
-        }),
-      })),
+      select: vi.fn((cols: Record<string, unknown>) => {
+        selectedColumns.push(cols)
+        return {
+          from: vi.fn((table: any) => {
+            endpoints.push(typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown')
+            const query = {
+              where: vi.fn((condition: unknown) => {
+                whereCalls.push(condition)
+                return query
+              }),
+              orderBy: vi.fn().mockReturnThis(),
+              whereCursor: vi.fn().mockReturnThis(),
+              limit: vi.fn().mockReturnThis(),
+              execute,
+            }
+            return query
+          }),
+        }
+      }),
     }
     const onThreadItemsChange = vi.fn()
     const store = new LocalChatKitStore(
@@ -1102,6 +1106,7 @@ describe('LocalChatKitStore storage routing', () => {
     expect(endpoints).toEqual([`/.data/chat/${chatId}/-/sparql`])
     // Never filter by optional inverse `chat` or per-thread `thread` on the scoped endpoint.
     expect(whereCalls).toEqual([])
+    expect(selectedColumns[0]).toHaveProperty('parent')
     expect(onThreadItemsChange).not.toHaveBeenCalled()
 
     // Every thread (including empty ones) is now served from memory with 0 extra queries.
@@ -1224,6 +1229,98 @@ describe('LocalChatKitStore storage routing', () => {
     const p2 = await store.loadThreadItems(threadIds[1]!, undefined, 250, 'asc', {})
     expect(p1.data.map((i) => i.id)).toEqual(['fb-1'])
     expect(p2.data).toEqual([])
+  })
+
+  it('preserves required parent filter across tie-break and range cursor pages on Pod-wide fallback', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_fallback_paged'
+    const expectedParent = `${root}.data/chat/${chatId}/index.ttl#this`
+    const threadIds = [`chat/${chatId}/index.ttl#t-1`, `chat/${chatId}/index.ttl#t-2`]
+    const allRows = Array.from({ length: 260 }, (_, idx) => ({
+      id: `chat/${chatId}/2026/12/01/messages.ttl#row-${String(idx + 1).padStart(4, '0')}`,
+      parent: expectedParent,
+      thread: `${root}.data/${threadIds[idx % 2]}`,
+      role: 'user',
+      content: `msg ${idx + 1}`,
+      richContent: null,
+      metadata: { chatkitItemId: `fbp-${idx + 1}` },
+      status: 'completed',
+      createdAt: new Date(1_700_000_000_000 + idx * 1000),
+    }))
+    const fallbackWhereCalls: unknown[] = []
+    const fallbackWhereCursorCalls: unknown[] = []
+    let fallbackCall = 0
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn((table: any) => {
+          const endpoint = typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown'
+          const isFallback = endpoint === '/.data/-/sparql'
+          const query = {
+            where: vi.fn((condition: unknown) => {
+              if (isFallback) fallbackWhereCalls.push(condition)
+              return query
+            }),
+            whereCursor: vi.fn((condition: unknown) => {
+              if (isFallback) fallbackWhereCursorCalls.push(condition)
+              return query
+            }),
+            orderBy: vi.fn().mockReturnThis(),
+            limit: vi.fn().mockReturnThis(),
+            execute: vi.fn(async () => {
+              if (!isFallback) throw new Error('404 container sparql unavailable')
+              fallbackCall += 1
+              if (fallbackCall === 1) return allRows.slice(0, 250)
+              if (fallbackCall === 2) return [] // tie-break query
+              return allRows.slice(250) // range query
+            }),
+          }
+          return query
+        }),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+
+    await store.prefetchChatThreadItems(chatId, threadIds, {})
+
+    const containsParentEq = (node: any): boolean => {
+      if (!node || typeof node !== 'object') return false
+      if (node.type === 'binary_expr' && node.operator === '=' && node.left?.name === 'parent' && node.right === expectedParent) {
+        return true
+      }
+      return Array.isArray(node.expressions) && node.expressions.some(containsParentEq)
+    }
+
+    // Fallback page 1 calls where({ parent }); page 2 tie-break calls where({ parent })
+    // then whereCursor(and(eq(parent), eq(createdAt), gt(id))); page 2 range calls
+    // where({ parent }) then where(and(eq(parent), gt(createdAt))).
+    expect(fallbackWhereCalls).toHaveLength(4)
+    expect(fallbackWhereCalls[0]).toEqual({ parent: expectedParent })
+    expect(fallbackWhereCalls[1]).toEqual({ parent: expectedParent })
+    expect(fallbackWhereCalls[2]).toEqual({ parent: expectedParent })
+    expect(containsParentEq(fallbackWhereCalls[3])).toBe(true)
+    expect(fallbackWhereCursorCalls).toHaveLength(1)
+    expect(containsParentEq(fallbackWhereCursorCalls[0])).toBe(true)
+
+    const p1 = await store.loadThreadItems(threadIds[0]!, undefined, 250, 'asc', {})
+    const p2 = await store.loadThreadItems(threadIds[1]!, undefined, 250, 'asc', {})
+    expect(p1.data).toHaveLength(130)
+    expect(p2.data).toHaveLength(130)
+  })
+
+  it('refuses unfiltered Pod-wide batch prefetch when Pod base URL cannot be resolved', async () => {
+    const select = vi.fn()
+    const store = new LocalChatKitStore(
+      { getDialect: () => ({ getPodUrl: () => undefined }), select } as any,
+      'https://id.undefineds.co/alice/profile/card#me',
+      successfulAuthFetch(),
+    )
+    const threadIds = ['chat/hch_no_pod/index.ttl#t-1', 'chat/hch_no_pod/index.ttl#t-2']
+
+    await store.prefetchChatThreadItems('hch_no_pod', threadIds, {})
+    expect(select).not.toHaveBeenCalled()
+    expect((store as any).completeThreadItemCaches.has(threadIds[0])).toBe(false)
+    expect((store as any).completeThreadItemCaches.has(threadIds[1])).toBe(false)
   })
 
   it('does not mark threads complete when batch pagination hits the safety cap', async () => {
