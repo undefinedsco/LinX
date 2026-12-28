@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
+import { Eye, EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { ContactPickerDialog } from '@/modules/contacts/features/picker/ContactPickerDialog'
 import { useBrowserOnline } from '@/lib/use-browser-online'
@@ -190,13 +190,14 @@ export function ChatListPane(_props: ChatListPaneProps) {
         <Button
           size="icon"
           variant="ghost"
-          title="隐藏 Worker"
+          title={hideWorkers ? '显示 Worker' : '隐藏 Worker'}
           aria-label="隐藏 Worker"
           aria-pressed={hideWorkers}
+          data-icon={hideWorkers ? 'eye-off' : 'eye'}
           onClick={() => setHideWorkers((current) => !current)}
           className={cn('h-8 w-8 shrink-0 rounded-sm', hideWorkers ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80')}
         >
-          <EyeOff strokeWidth={1.5} className="h-4 w-4" />
+          {hideWorkers ? <EyeOff strokeWidth={1.5} className="h-4 w-4" /> : <Eye strokeWidth={1.5} className="h-4 w-4" />}
         </Button>
 
         <DropdownMenu>
