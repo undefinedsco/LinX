@@ -299,8 +299,8 @@ export function projectFilesListEmptyStateModel({
   }
 
   return {
-    title: '当前容器为空',
-    description: '这个范围里还没有可浏览的资源。',
+    title: '这个文件夹是空的',
+    description: '这里还没有文件，点下方新建或上传',
     iconKind: 'folder',
   }
 }

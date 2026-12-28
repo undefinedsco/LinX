@@ -112,7 +112,7 @@ describe('folder operation model', () => {
       .toEqual({
         confirmLabel: '重命名',
         confirmTone: 'primary',
-        description: 'readme.md · https://pod.example/files/readme.md',
+        description: 'readme.md',
         inputLabel: '新名称',
         requiresInput: true,
         title: '重命名',

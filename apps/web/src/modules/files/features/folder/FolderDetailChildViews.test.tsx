@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   projectFolderChildCollectionChrome,
@@ -34,6 +34,29 @@ function row(child: FilesEntry): FolderChildCollectionRow {
 }
 
 describe('FolderChildCollectionView', () => {
+  const originalMatchMedia = window.matchMedia
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    })
+  })
+
+  function mockCompactMatchMedia(matches: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: matches && (query.includes('max-width: 699px') || query.includes('pointer: coarse')),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    })
+  }
+
   it('uses responsive two-column mobile layout in list mode and hides modified/size columns below sm', () => {
     const docs = entry('docs', 'container')
     render(
@@ -74,5 +97,40 @@ describe('FolderChildCollectionView', () => {
     expect(cells[1]).not.toHaveClass('hidden')
     expect(cells[2]).toHaveClass('hidden', 'sm:block')
     expect(cells[3]).toHaveClass('hidden', 'sm:block')
+  })
+
+  it('opens folders and files on single tap and shows a 44x44 more button on compact/touch viewports', () => {
+    mockCompactMatchMedia(true)
+    const docs = entry('docs', 'container')
+    const onOpen = vi.fn()
+    render(
+      <FolderChildCollectionView
+        viewMode="list"
+        rows={[row(docs)]}
+        selectedUris={new Set()}
+        sort={{ key: 'name', direction: 'asc' }}
+        actionMenu={{ items: [{ kind: 'open', label: '打开' }] }}
+        collectionChrome={projectFolderChildCollectionChrome('list')}
+        onSortKey={vi.fn()}
+        onSelect={vi.fn()}
+        onKeyboardSelect={vi.fn()}
+        onContextMenuSelect={vi.fn()}
+        onOpen={onOpen}
+        onCopyUri={vi.fn()}
+        onRename={vi.fn()}
+        onCopy={vi.fn()}
+        onMove={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /^docs/ }))
+    expect(onOpen).toHaveBeenCalledWith(docs, 'click', { singleTapOpen: true })
+
+    const moreButton = screen.getByRole('button', { name: '更多 docs 操作' })
+    expect(moreButton).toHaveClass('min-h-11', 'min-w-11')
+    onOpen.mockClear()
+    fireEvent.click(moreButton)
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })

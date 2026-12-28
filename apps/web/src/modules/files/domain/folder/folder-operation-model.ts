@@ -94,7 +94,7 @@ export function projectFolderChildOperationSheetModel(
     case 'rename':
       return {
         title: '重命名',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '新名称',
         confirmLabel: '重命名',
         confirmTone: 'primary',
@@ -103,7 +103,7 @@ export function projectFolderChildOperationSheetModel(
     case 'copy':
       return {
         title: '复制到',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '目标路径',
         confirmLabel: '复制',
         confirmTone: 'primary',
@@ -112,7 +112,7 @@ export function projectFolderChildOperationSheetModel(
     case 'move':
       return {
         title: '移动到',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '目标路径',
         confirmLabel: '移动',
         confirmTone: 'primary',

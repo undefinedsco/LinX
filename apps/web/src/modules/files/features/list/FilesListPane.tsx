@@ -115,14 +115,14 @@ function ListSearchBar({
   const directionActionLabel = sortDirection === 'desc' ? '升序' : '降序'
 
   return (
-    <div aria-label={toolbarChrome.toolbarLabel} className="flex h-12 items-center gap-2 border-b border-border/50 px-3 shrink-0">
+    <div aria-label={toolbarChrome.toolbarLabel} className="flex h-12 items-center gap-2 border-b border-border/50 px-3 shrink-0 max-md:h-auto max-md:min-h-12 max-md:py-1">
       {canGoBack ? (
         <>
           <button
             type="button"
             aria-label="返回上一级文件夹"
             title={`返回上一级：${currentPathLabel}`}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
             onClick={onGoBack}
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -144,7 +144,7 @@ function ListSearchBar({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={toolbarChrome.searchPlaceholder}
-          className="pl-8 pr-8 h-7 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 transition-colors"
+          className="pl-8 pr-8 h-7 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 transition-colors max-md:min-h-11 max-md:pr-11"
         />
         {value && (
           <button
@@ -152,7 +152,7 @@ function ListSearchBar({
             aria-label={toolbarChrome.clearSearchLabel}
             title={toolbarChrome.clearSearchLabel}
             onClick={() => onChange('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-muted-foreground/20 rounded-full"
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-muted-foreground/20 rounded-full max-md:right-0 max-md:flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
           >
             <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
           </button>
@@ -169,7 +169,7 @@ function ListSearchBar({
           <button
             aria-label={toolbarChrome.filterAndSortLabel}
             className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground',
+              'flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11',
               (mimeTypeFilter || tagFilter) && 'bg-primary/10 text-primary',
             )}
             title={`${toolbarChrome.filterAndSortLabel} · ${currentSortLabel}`}
@@ -471,7 +471,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
               type="button"
               aria-label={listSelection.batchSelectionActions.copyLabel}
               title={listSelection.batchSelectionActions.copyLabel}
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
               onClick={() => listPane.copyFiles(listSelection.selectedVisibleFiles)}
             >
               <Copy strokeWidth={1.5} className="h-3.5 w-3.5" />
@@ -481,7 +481,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
               aria-label={listSelection.batchSelectionActions.deleteLabel}
               title={listSelection.batchSelectionActions.deleteLabel}
               disabled={listOperation.deletePending}
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-40"
+              className="flex h-7 w-7 items-center justify-center rounded-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-40 max-md:min-h-11 max-md:min-w-11"
               onClick={openDeleteSelectedFiles}
             >
               <Trash2 strokeWidth={1.5} className="h-3.5 w-3.5" />
@@ -490,7 +490,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
               type="button"
               aria-label={listSelection.batchSelectionActions.cancelLabel}
               title={listSelection.batchSelectionActions.cancelLabel}
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
               onClick={() => listSelection.clearListSelection()}
             >
               <X strokeWidth={1.5} className="h-3.5 w-3.5" />
@@ -504,7 +504,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
         <FilesEmptyState
           {...listPane.errorState}
           action={(
-            <button type="button" className="text-xs text-primary hover:underline" onClick={listPane.retryEntries}>
+            <button type="button" className="text-xs text-primary hover:underline max-md:min-h-11 max-md:px-3" onClick={listPane.retryEntries}>
               重新读取
             </button>
           )}
@@ -517,7 +517,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
           action={listPane.searchText || listPane.mimeTypeFilter || listPane.tagFilter ? (
             <button
               type="button"
-              className="text-xs text-primary hover:underline"
+              className="text-xs text-primary hover:underline max-md:min-h-11 max-md:px-3"
               onClick={() => {
                 listPane.setSearchText('')
                 listPane.setMimeTypeFilter(null)
@@ -527,7 +527,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
               清除筛选
             </button>
           ) : listPane.emptyState.iconKind === 'folder' ? (
-            <button type="button" className="text-xs text-primary hover:underline" onClick={() => setAddMenuOpen(true)}>
+            <button type="button" className="text-xs text-primary hover:underline max-md:min-h-11 max-md:px-3" onClick={() => setAddMenuOpen(true)}>
               添加资源
             </button>
           ) : undefined}
@@ -576,7 +576,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
                         type="button"
                         aria-label={`重试读取 ${row.containerUri}`}
                         title="重试"
-                        className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                        className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
                         onClick={() => explorer.retryContainer?.(row.containerUri)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {

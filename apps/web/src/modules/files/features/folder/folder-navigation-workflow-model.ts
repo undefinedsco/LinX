@@ -7,8 +7,9 @@ import type { FilesDetail, FilesEntry } from '../../domain/resource/resource-mod
 export function planFolderChildOpenEffect(
   child: FilesEntry,
   trigger: FolderChildOpenTrigger,
+  options?: { singleTapOpen?: boolean },
 ) {
-  return resolveFolderChildOpenDecision(child, trigger)
+  return resolveFolderChildOpenDecision(child, trigger, options)
 }
 
 export function projectFolderChildCopyText(child: FilesEntry) {
