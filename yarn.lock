@@ -10364,6 +10364,24 @@
     lucide-react "^0.525.0"
     tailwind-merge "^3.5.0"
 
+"@undefineds.co/shared-ui@0.1.6":
+  version "0.1.6"
+  resolved "https://registry.yarnpkg.com/@undefineds.co/shared-ui/-/shared-ui-0.1.6.tgz#e70abc0a639b6a1f3310143070008492441f6e1d"
+  integrity sha512-GimoNtkVN11KK+hrwF7xKvwhwg5Pbw8nDSzJrGQc7V3tE8QhTiSJ1CN3UPI/t311KMk01Ygnh1v3sRHkyMoFVQ==
+  dependencies:
+    "@radix-ui/react-avatar" "^1.1.11"
+    "@radix-ui/react-dialog" "^1.1.15"
+    "@radix-ui/react-scroll-area" "^1.2.10"
+    "@radix-ui/react-select" "^2.2.6"
+    "@radix-ui/react-separator" "^1.1.8"
+    "@radix-ui/react-slot" "^1.2.4"
+    "@radix-ui/react-switch" "^1.2.6"
+    "@radix-ui/react-tooltip" "^1.2.8"
+    class-variance-authority "^0.7.1"
+    clsx "^2.1.1"
+    lucide-react "^0.525.0"
+    tailwind-merge "^3.5.0"
+
 "@undefineds.co/solid-sdk@0.1.5":
   version "0.1.5"
   resolved "https://registry.yarnpkg.com/@undefineds.co/solid-sdk/-/solid-sdk-0.1.5.tgz#d3bf3f68459bff32f2032568d5b8a911a3ae591f"

@@ -1,36 +1,36 @@
 import type { ReactNode } from 'react'
+import { PodSignInFrame } from '@undefineds.co/shared-ui'
 
+/**
+ * Shared sign-in dialog shell backed by `@undefineds.co/shared-ui`'s
+ * `PodSignInFrame` so every LinX sign-in screen shares the exact v13 geometry,
+ * typography, tokens, and focus trap with zero layout jump across transitions.
+ */
 export function LoginCardShell({
   children,
-  overlayClassName,
-  cardClassName,
   cardSize = 'compact',
+  onClose,
+  closeLabel,
+  ariaLabel = '登录 LinX',
 }: {
   children: ReactNode
   overlayClassName?: string
   cardClassName?: string
   cardSize?: 'compact' | 'auto'
+  onClose?: () => void
+  closeLabel?: string
+  ariaLabel?: string
 }) {
-  const baseCardClassName = cardSize === 'auto'
-    ? 'w-compact-modal max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] overflow-hidden rounded-xl border border-border/50 bg-card flex flex-col'
-    : 'w-compact-modal h-compact-modal max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] overflow-hidden rounded-xl border border-border/50 bg-card flex flex-col'
-
   return (
-    <div className={['fixed inset-0 z-[999] flex items-center justify-center bg-black/50', overlayClassName]
-      .filter(Boolean)
-      .join(' ')}
+    <PodSignInFrame
+      presentation="dialog"
+      modal
+      ariaLabel={ariaLabel}
+      onClose={onClose}
+      closeLabel={closeLabel}
+      dataAttributes={{ 'data-login-card-size': cardSize }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="登录 LinX"
-        data-login-card-size={cardSize}
-        className={[baseCardClassName, cardClassName]
-        .filter(Boolean)
-        .join(' ')}
-      >
-        {children}
-      </div>
-    </div>
+      {children}
+    </PodSignInFrame>
   )
 }
