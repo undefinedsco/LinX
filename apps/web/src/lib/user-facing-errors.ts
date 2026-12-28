@@ -72,7 +72,7 @@ export function formatErrorForUser(error: unknown, fallback = '操作失败，�
   }
 
   if (/unknown client|unknown_client|invalid_client|invalid client|unauthorized_client/.test(normalized)) {
-    return '登录凭据已失效（OIDC 客户端未注册）。LinX 已清除本地登录状态，请重新登录。'
+    return '登录状态已过期，请重新登录。'
   }
 
   if (/login_required|interaction_required|consent_required|account_selection_required|account cookie is required/.test(normalized)) {

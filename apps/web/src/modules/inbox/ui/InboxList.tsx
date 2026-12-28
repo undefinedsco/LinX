@@ -82,7 +82,7 @@ function SegmentButton({ active, onClick, children }: {
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'h-6 rounded-[5px] px-2 text-xs transition-colors',
+        'h-6 rounded-[5px] px-2 text-xs transition-colors max-md:min-h-11 max-md:min-w-11 max-md:px-2.5',
         active ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
       )}
     >
@@ -119,14 +119,14 @@ export function InboxList({
 
   return (
     <div className="flex h-full flex-col bg-layout-list-item">
-      <div className="h-12 flex items-center gap-2 px-3 border-b border-border bg-layout-list-header shrink-0">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3 max-md:h-auto max-md:min-h-14 max-md:py-1">
         {isActivityLog ? (
           <>
             <button
               type="button"
               onClick={() => setFilter('pending')}
               aria-label={backLabel}
-              className="-ml-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-layout-list-hover hover:text-foreground"
+              className="-ml-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-layout-list-hover hover:text-foreground max-md:min-h-11 max-md:min-w-11"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -149,7 +149,7 @@ export function InboxList({
                 <button
                   type="button"
                   aria-label="更多操作"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-layout-list-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-layout-list-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11 max-md:min-w-11"
                 >
                   <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -254,10 +254,10 @@ export function InboxList({
                         {row.remainingLabel} · {row.confidenceLabel}{row.detail ? ` · ${row.detail}` : ''}
                       </span>
                     </button>
-                    <div className="mt-1.5 flex gap-1.5">
-                      <button type="button" onClick={() => onApproveWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">现在批准</button>
-                      <button type="button" onClick={() => onRejectWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">拒绝</button>
-                      <button type="button" onClick={() => onTakeOverWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0">我来判断</button>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => onApproveWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:min-h-11 max-md:min-w-11 max-md:px-3">现在批准</button>
+                      <button type="button" onClick={() => onRejectWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:min-h-11 max-md:min-w-11 max-md:px-3">拒绝</button>
+                      <button type="button" onClick={() => onTakeOverWaiting(row.id)} className="h-6 rounded-md border border-border px-2 text-xs text-foreground outline-none hover:bg-layout-list-hover focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:min-h-11 max-md:min-w-11 max-md:px-3">我来判断</button>
                     </div>
                   </li>
                 ))}

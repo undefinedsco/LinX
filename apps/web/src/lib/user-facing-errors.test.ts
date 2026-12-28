@@ -28,6 +28,11 @@ describe('formatErrorForUser file writes', () => {
       .toBe('网络连接不稳定，操作没有完成。请检查网络后重试。')
   })
 
+  it('uses plain Chinese copy when OIDC client registration is invalid', () => {
+    expect(formatErrorForUser(new Error('invalid_client'))).toBe('登录状态已过期，请重新登录。')
+    expect(formatErrorForUser(new Error('unknown_client'))).toBe('登录状态已过期，请重新登录。')
+  })
+
   it('classifies invalid_grant and token_expired as expired auth, but not 403, 500, or network errors', () => {
     expect(isSolidAuthorizationExpired(new Error('invalid_grant'))).toBe(true)
     expect(isSolidAuthorizationExpired('token_expired')).toBe(true)
