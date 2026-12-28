@@ -43,9 +43,9 @@ export const useChatLayoutConfig = () => {
     [activeChat, isSecretary, threads],
   )
   const isCompactViewport = useCompactViewport()
-  // On compact viewports, Level 2 renders ChatListPane (which draws its own
-  // single 48px `← <title>` header bar), so hide the outer shell header.
-  const hideHeaderOnCompact = Boolean(activeChat && isMultiSessionWorker && !selectedThreadId)
+  // On compact viewports, Level 1 (ChatListPane) and Level 2 (HostSessionListView)
+  // each render their own single 48px header bar, so hide the outer shell header.
+  const hideHeaderOnCompact = !selectedChatId || Boolean(activeChat && isMultiSessionWorker && !selectedThreadId)
 
   useChatHistorySync({
     isCompact: isCompactViewport,

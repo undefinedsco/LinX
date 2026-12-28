@@ -3,6 +3,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ChatListPane } from './ChatListPane'
 import { projectChatListEntry, type ChatListEntrySource } from '../domain/chat-list-model'
 
+const mockNavigate = vi.fn()
+const mockShowSectionList = vi.fn()
+const mockSelectSection = vi.fn()
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mockNavigate,
+}))
+
+vi.mock('@/modules/settings/store', () => ({
+  useSettingsStore: {
+    getState: () => ({
+      showSectionList: mockShowSectionList,
+      selectSection: mockSelectSection,
+    }),
+  },
+}))
+
 const mockUseChatStore = vi.fn()
 vi.mock('../store', () => ({
   useChatStore: (selector: (state: unknown) => unknown) => mockUseChatStore(selector),
@@ -127,11 +144,11 @@ describe('ChatListPane', () => {
     const toggle = screen.getByRole('button', { name: '只看未读' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '显示全部对话' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByText('已读')).not.toBeInTheDocument()
     expect(screen.getByText('有未读')).toBeInTheDocument()
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: '显示全部对话' }))
+    expect(screen.getByRole('button', { name: '只看未读' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText('已读')).toBeInTheDocument()
   })
 
@@ -141,24 +158,26 @@ describe('ChatListPane', () => {
       entry({ id: 'worker-named-regular', title: 'worker 讨论组', hideableAsWorker: false }),
     ]
     render(<ChatListPane theme="light" />)
-    const toggle = screen.getByRole('button', { name: '隐藏 Worker' })
+    const toggle = screen.getByRole('button', { name: '隐藏后台助手' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     expect(toggle).toHaveAttribute('data-icon', 'eye')
-    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
+    expect(toggle).toHaveAttribute('title', '隐藏后台助手')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-label', '显示后台助手')
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
     expect(toggle).toHaveAttribute('data-icon', 'eye-off')
-    expect(toggle).toHaveAttribute('title', '显示 Worker')
+    expect(toggle).toHaveAttribute('title', '显示后台助手')
     expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-label', '隐藏后台助手')
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     expect(toggle).toHaveAttribute('data-icon', 'eye')
-    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
+    expect(toggle).toHaveAttribute('title', '隐藏后台助手')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
   })
 
@@ -167,8 +186,36 @@ describe('ChatListPane', () => {
       entry({ id: 'w1', title: 'Worker 1', hideableAsWorker: true }),
     ]
     render(<ChatListPane theme="light" />)
-    fireEvent.click(screen.getByRole('button', { name: '隐藏 Worker' }))
-    expect(screen.getByText('没有可显示的非 Worker 会话')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '隐藏后台助手' }))
+    expect(screen.getByText('暂时没有其他对话')).toBeInTheDocument()
+  })
+
+  it('combines mobile filters into a labeled menu and mounts compactNavigation inside the single header', async () => {
+    listState.entries = [
+      entry({ id: 'w1', title: '子任务执行器', hideableAsWorker: true }),
+      entry({ id: 'u1', title: '周禾', unreadCount: 2 }),
+    ]
+    render(
+      <ChatListPane
+        theme="light"
+        compact
+        compactNavigation={<button type="button" aria-label="收件箱">铃铛</button>}
+      />,
+    )
+
+    expect(screen.getByTestId('chat-list-header')).toContainElement(screen.getByRole('button', { name: '收件箱' }))
+    const searchInput = screen.getByRole('textbox', { name: '搜索' })
+    expect(searchInput.className).toContain('pr-8')
+    expect(searchInput.className).toContain('sm:pr-14')
+
+    const filterTrigger = screen.getByRole('button', { name: '筛选对话' })
+    fireEvent.pointerDown(filterTrigger, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '隐藏后台助手' }))
+    expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '筛选对话（已隐藏后台助手）' })).toBeInTheDocument()
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: '筛选对话（已隐藏后台助手）' }), { button: 0, ctrlKey: false })
+    expect(await screen.findByRole('menuitem', { name: '显示后台助手' })).toBeInTheDocument()
   })
 
   it('offers only 找人聊天 and 发起群聊 (no 新的 AI 工作) from the + menu', async () => {
@@ -194,7 +241,10 @@ describe('ChatListPane', () => {
     expect(listState.refetch).toHaveBeenCalled()
     listState.isForbidden = true
     rerender(<ChatListPane theme="light" />)
-    expect(screen.getByText(/没有权限读取你的会话/u)).toBeInTheDocument()
+    expect(screen.getByText('没有权限读取你的对话，请到设置里检查空间授权')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '打开设置' }))
+    expect(mockSelectSection).toHaveBeenCalledWith('space')
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'settings' } })
   })
 
   it('shows loading and empty states', () => {

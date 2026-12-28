@@ -131,6 +131,7 @@ function MicroAppContentRenderer({
   isWideViewport,
   compactHeadActions,
   compactTopBanner,
+  forceHideHeaderOnCompact = false,
 }: {
   microAppId: MicroAppId
   theme: ThemeMode
@@ -139,6 +140,7 @@ function MicroAppContentRenderer({
   isWideViewport: boolean
   compactHeadActions?: ReactNode
   compactTopBanner?: ReactNode
+  forceHideHeaderOnCompact?: boolean
 }) {
   const activeMicroApp = microAppRegistry[microAppId]
   const ListPane = activeMicroApp.ListPane
@@ -173,7 +175,11 @@ function MicroAppContentRenderer({
   })
   const hideHeader = Boolean(layoutConfig?.hideHeader)
     || Boolean(activeMicroApp.hideContentHeader)
-    || (isCompactViewport && Boolean(activeMicroApp.hideContentHeaderOnCompact || layoutConfig?.hideHeaderOnCompact))
+    || (isCompactViewport && (
+      forceHideHeaderOnCompact
+      || Boolean(activeMicroApp.hideContentHeaderOnCompact)
+      || Boolean(layoutConfig?.hideHeaderOnCompact)
+    ))
   const rightSidebarToggle = layoutConfig?.rightSidebarToggle
   // Below 1280 the open right pane floats over the content: Esc or a click
   // outside closes it.
@@ -406,6 +412,13 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
   }
 
+  const openSettingsList = () => {
+    useSettingsStore.getState().showSectionList()
+    if (microAppId === 'settings') return
+    onNavigate?.('settings', 'default')
+    navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
+  }
+
   const sidebarWidth = linxLayout.sidebar.defaultWidth // This is the leftmost App Nav width
 
   useEffect(() => {
@@ -450,7 +463,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
       <InboxRailButton
         active={microAppId === 'inbox'}
         onOpen={() => handleNavigate('inbox')}
-        className="h-8 w-8"
+        className="h-8 w-8 max-md:h-11 max-md:w-11"
       />
       <CompactMoreMenu
         onNavigate={handleNavigate}
@@ -459,7 +472,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
         }}
         onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
         onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
-        onOpenSettings={() => openSettings('general')}
+        onOpenSettings={openSettingsList}
         onSignOut={handleSignOut}
       />
     </div>
@@ -566,6 +579,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
             compactHeadActions={isCompactViewport ? compactHeadActions : undefined}
+            forceHideHeaderOnCompact={microAppId === 'chat' && !selectedChatId}
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
               <MobileTaskStatusStrip onOpenTasks={() => handleNavigate('tasks')} />
             ) : null}
