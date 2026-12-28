@@ -12,15 +12,17 @@ import { ProcessLine } from './ProcessLine'
 import { SourcesLine } from './SourcesLine'
 import { useSpeakerName } from './speaker'
 
-function Avatar({ name, assistant }: { name: string; assistant: boolean }) {
+function Avatar({ name, assistant, compact = false, className }: { name: string; assistant: boolean; compact?: boolean; className?: string }) {
   // Assistants always show “AI” (W5: only the avatar tells people and assistants apart).
   const initial = Array.from(name.trim())[0] ?? '我'
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-md text-[13px] font-semibold',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-md font-semibold',
+        compact ? 'h-5 w-5 text-[10px]' : 'h-9 w-9 text-[13px]',
         assistant ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
+        className,
       )}
     >
       {assistant ? 'AI' : initial}
@@ -70,10 +72,18 @@ function BranchPicker() {
   )
 }
 
-function Speaker({ role }: { role: 'user' | 'assistant' }) {
+function Speaker({ role, avatar }: { role: 'user' | 'assistant'; avatar?: { name: string; assistant: boolean } }) {
   const name = useSpeakerName(role)
   if (!name) return null
-  return <span className="px-1 text-xs text-muted-foreground" data-testid="speaker-name">{name}</span>
+  if (!avatar) {
+    return <span className="px-1 text-xs text-muted-foreground" data-testid="speaker-name">{name}</span>
+  }
+  return (
+    <div className="flex items-center gap-1.5">
+      <Avatar name={avatar.name} assistant={avatar.assistant} compact className="sm:hidden" />
+      <span className="px-1 text-xs text-muted-foreground" data-testid="speaker-name">{name}</span>
+    </div>
+  )
 }
 
 export function UserMessage() {
@@ -84,7 +94,7 @@ export function UserMessage() {
   return (
     <MessagePrimitive.Root className="group/message flex items-start justify-end gap-2.5" data-role="user" data-message-id={messageId}>
       <MessageActionsBoundary role="user" disabled={editing}>
-      <div className="flex min-w-0 max-w-[68%] flex-col items-end gap-1.5">
+      <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[68%]">
         <Speaker role="user" />
         {editing ? (
           <EditComposer />
@@ -102,7 +112,7 @@ export function UserMessage() {
         )}
       </div>
       </MessageActionsBoundary>
-      <Avatar name={speaker ?? identity?.selfName ?? '我'} assistant={false} />
+      <Avatar name={speaker ?? identity?.selfName ?? '我'} assistant={false} className="hidden sm:inline-flex" />
     </MessagePrimitive.Root>
   )
 }
@@ -137,14 +147,14 @@ export function AssistantMessage() {
   if (error && !hasText) {
     return (
       <MessagePrimitive.Root
-        className="group/message flex items-center gap-2 pl-11"
+        className="group/message flex items-center gap-2 sm:pl-11"
         data-role="assistant"
         data-notice="error"
         data-message-id={messageId}
       >
         <div
           role="alert"
-          className="inline-flex max-w-[72%] items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          className="inline-flex max-w-full items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:max-w-[72%]"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">{errorText}</span>
@@ -161,7 +171,7 @@ export function AssistantMessage() {
   if (cancelled && !hasText) {
     return (
       <MessagePrimitive.Root
-        className="group/message flex items-center gap-2 pl-11"
+        className="group/message flex items-center gap-2 sm:pl-11"
         data-role="assistant"
         data-notice="cancelled"
         data-message-id={messageId}
@@ -174,10 +184,13 @@ export function AssistantMessage() {
 
   return (
     <MessagePrimitive.Root className="group/message flex items-start gap-2.5" data-role="assistant" data-message-id={messageId}>
-      <Avatar name={identity?.agentName ?? 'AI'} assistant />
+      <Avatar name={identity?.agentName ?? 'AI'} assistant className="hidden sm:inline-flex" />
       <MessageActionsBoundary role="assistant">
-      <div className="flex min-w-0 max-w-[72%] flex-col items-start gap-1.5">
-        <Speaker role="assistant" />
+      <div className="flex w-full min-w-0 max-w-full flex-col items-start gap-1.5 sm:w-auto sm:max-w-[72%]">
+        <Speaker
+          role="assistant"
+          avatar={identity?.isGroup ? { name: identity.agentName, assistant: true } : undefined}
+        />
         <MessagePrimitive.Parts
           components={{
             Text: MarkdownText,
