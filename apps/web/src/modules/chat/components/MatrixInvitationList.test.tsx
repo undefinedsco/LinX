@@ -40,6 +40,7 @@ vi.mock('../store', () => ({
 }))
 
 import { MatrixInterfaceAuthorizeUnavailableError } from '@/lib/matrix/pod-interface-access'
+import { SWITCH_ACCOUNT_EVENT } from '@/modules/login/login-utils'
 import { MatrixInvitationList } from './MatrixInvitationList'
 
 const INVITE = {
@@ -137,6 +138,46 @@ describe('MatrixInvitationList', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '授权群聊' }))
     expect(await screen.findByText('群聊需要一次空间授权')).toBeInTheDocument()
+  })
+
+  it('preserves pendingPostLoginPath when triggering mobile re-auth via MatrixNativeGrantPanel', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      onchange: null,
+    }))
+    window.history.replaceState({}, '', '/chat?view=invites')
+    const events: Array<CustomEvent<{ preservePostLoginPath?: boolean; returnPath?: string }>> = []
+    const listener = (event: Event) => {
+      events.push(event as CustomEvent<{ preservePostLoginPath?: boolean; returnPath?: string }>)
+    }
+    window.addEventListener(SWITCH_ACCOUNT_EVENT, listener)
+    try {
+      mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+      COLD_ACCESS.authorize.mockRejectedValue(new MatrixInterfaceAuthorizeUnavailableError('https://id.cloud.example'))
+      render(<MatrixInvitationList />)
+
+      fireEvent.click(await screen.findByRole('button', { name: '授权群聊' }))
+      fireEvent.click(await screen.findByRole('button', { name: '重新登录授权' }))
+
+      expect(events).toHaveLength(1)
+      expect(events[0]?.detail).toEqual({
+        preservePostLoginPath: true,
+        returnPath: '/chat?view=invites',
+      })
+      expect(window.sessionStorage.getItem('linx-post-login-path')).toBe('/chat?view=invites')
+    } finally {
+      window.removeEventListener(SWITCH_ACCOUNT_EVENT, listener)
+      window.matchMedia = originalMatchMedia
+      window.sessionStorage.clear()
+      window.history.replaceState({}, '', '/')
+    }
   })
 
   it('disables accept and explains an unverified binding', async () => {

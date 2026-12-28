@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useLiveQuery } from '@tanstack/react-db'
 import {
@@ -40,6 +40,37 @@ import {
   type InviteStatus,
   type PublicInvitePreview,
 } from '../../data/matrix-room-invites'
+
+export const PENDING_AUTO_JOIN_TOKEN_KEY = 'linx:invite-pending-auto-join-token:v1'
+const PENDING_ACL_POLL_INTERVAL_MS = 5000
+
+export function setPendingAutoJoinToken(token: string): void {
+  if (typeof window === 'undefined' || !token.trim()) return
+  try {
+    window.sessionStorage.setItem(PENDING_AUTO_JOIN_TOKEN_KEY, token.trim())
+  } catch {
+    // Best-effort session hint.
+  }
+}
+
+export function readPendingAutoJoinToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_AUTO_JOIN_TOKEN_KEY)
+    return raw && raw.trim() ? raw.trim() : null
+  } catch {
+    return null
+  }
+}
+
+export function clearPendingAutoJoinToken(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(PENDING_AUTO_JOIN_TOKEN_KEY)
+  } catch {
+    // Best-effort session hint.
+  }
+}
 
 export interface InviteLandingPageProps {
   token: string
@@ -120,25 +151,49 @@ function AuthenticatedJoinControls({
   const chatQuery = useLiveQuery(chatCollection)
   const chatRows = (chatQuery.data ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>
 
-  const handleRedeem = async () => {
-    if (!normalizedToken) return
-    setJoinState({ kind: 'joining' })
+  const mountedRef = useRef(true)
+  const redeemingRef = useRef(false)
+  const autoRedeemAttemptedRef = useRef<string | null>(null)
+  const sessionFetchRef = useRef(session.fetch)
+  sessionFetchRef.current = session.fetch
+  const matrixAccessRef = useRef(matrixAccess)
+  matrixAccessRef.current = matrixAccess
+  const chatRowsRef = useRef(chatRows)
+  chatRowsRef.current = chatRows
+  const bringSuperAgentRef = useRef(bringSuperAgent)
+  bringSuperAgentRef.current = bringSuperAgent
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const handleRedeem = useCallback(async (options?: { silent?: boolean }) => {
+    if (!normalizedToken || redeemingRef.current) return
+    redeemingRef.current = true
+    if (!options?.silent) {
+      setJoinState({ kind: 'joining' })
+    }
 
     try {
       const result = await redeemRoomInvite({
         issuerOrigin,
         token: normalizedToken,
         input: {
-          bringSuperAgent: preview.allowSuperAgentJoin ? bringSuperAgent : false,
+          bringSuperAgent: preview.allowSuperAgentJoin ? bringSuperAgentRef.current : false,
         },
-        access: matrixAccess,
-        sessionFetch: session.fetch,
+        access: matrixAccessRef.current,
+        sessionFetch: sessionFetchRef.current,
       })
+
+      if (!mountedRef.current) return
 
       if (result.status === 'pending_acl') {
         setJoinState({
           kind: 'pending_acl',
-          message: result.message || '已提交入群申请，等待群主确认',
+          message: result.message || '已申请，通过后会通知你',
         })
         return
       }
@@ -160,9 +215,11 @@ function AuthenticatedJoinControls({
           threadIri,
           name: roomName,
         }
-        const saved = await rememberSharedRoom(reference, chatRows)
+        const saved = await rememberSharedRoom(reference, chatRowsRef.current)
         selectedChatId = saved.id
       }
+
+      if (!mountedRef.current) return
 
       if (selectedChatId) {
         markInviteJoinBannerPending(selectedChatId)
@@ -171,23 +228,60 @@ function AuthenticatedJoinControls({
 
       await navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : '加入群聊失败，请稍后重试。'
-      setJoinState({ kind: 'error', message })
+      if (!mountedRef.current) return
+      const isTerminalPollError = options?.silent
+        && cause instanceof MatrixInviteApiError
+        && (cause.status === 403 || cause.status === 404 || cause.status === 410)
+      if (!options?.silent || isTerminalPollError) {
+        const message = cause instanceof Error ? cause.message : '加入群聊失败，请稍后重试。'
+        setJoinState({ kind: 'error', message })
+      }
+    } finally {
+      redeemingRef.current = false
     }
-  }
+  }, [issuerOrigin, navigate, normalizedToken, preview, selectChat, setJoinState])
+
+  // Auto-redeem once after returning from login/register when auto_grant matches pendingAutoJoinToken.
+  useEffect(() => {
+    if (!normalizedToken || preview.status !== 'active' || preview.joinMode !== 'auto_grant') {
+      return
+    }
+    if (autoRedeemAttemptedRef.current === normalizedToken) {
+      return
+    }
+    if (readPendingAutoJoinToken() !== normalizedToken) {
+      return
+    }
+    autoRedeemAttemptedRef.current = normalizedToken
+    clearPendingAutoJoinToken()
+    void handleRedeem()
+  }, [handleRedeem, normalizedToken, preview.joinMode, preview.status])
+
+  // Lightweight polling while awaiting owner approval, cleanly stopped on unmount or state change.
+  useEffect(() => {
+    if (joinState.kind !== 'pending_acl') {
+      return undefined
+    }
+    const timer = window.setInterval(() => {
+      void handleRedeem({ silent: true })
+    }, PENDING_ACL_POLL_INTERVAL_MS)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [handleRedeem, joinState.kind])
 
   if (joinState.kind === 'pending_acl') {
     return (
       <div data-testid="invite-pending-acl" role="status" className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4 text-center">
-        <p className="text-sm font-medium text-foreground">已提交入群申请，等待群主确认</p>
+        <p className="text-sm font-medium text-foreground">已申请，通过后会通知你</p>
         <p className="text-xs text-muted-foreground">
-          群主批准后即可查看群消息。你也可以稍后点击刷新查看最新状态。
+          群主确认后会自动进入群聊，你也可以随时点击下方按钮刷新状态。
         </p>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="gap-1.5"
+          className="gap-1.5 max-md:min-h-11 max-md:px-4"
           onClick={() => void handleRedeem()}
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -200,14 +294,14 @@ function AuthenticatedJoinControls({
   return (
     <div className="space-y-3">
       {preview.allowSuperAgentJoin ? (
-        <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-xs">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-xs">
           <input
             type="checkbox"
             checked={bringSuperAgent}
             onChange={(event) => setBringSuperAgent(event.target.checked)}
             className="h-4 w-4 rounded border-border accent-primary"
           />
-          <span className="text-foreground">同时携带我的 SuperAgent 加入群聊</span>
+          <span className="text-foreground">同时携带我的 AI 助手加入群聊</span>
         </label>
       ) : null}
 
@@ -252,8 +346,8 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
   const [previewState, setPreviewState] = useState<PreviewState>({ kind: 'loading' })
   const [joinState, setJoinState] = useState<JoinState>({ kind: 'idle' })
   const [bringSuperAgent, setBringSuperAgent] = useState(false)
-  const [showCustomPod, setShowCustomPod] = useState(false)
-  const [customPodUrl, setCustomPodUrl] = useState('')
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [customSpaceUrl, setCustomSpaceUrl] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
   const [loggingIn, setLoggingIn] = useState(false)
   const [pwaGuideOpen, setPwaGuideOpen] = useState(false)
@@ -274,7 +368,7 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
       return
     }
     if (hasInvalidIssuerParam) {
-      setPreviewState({ kind: 'error', message: '邀请服务地址不安全或无效，仅支持 HTTPS 或本机回环地址。' })
+      setPreviewState({ kind: 'error', message: '邀请链接地址无效，请输入有效的 https:// 地址。' })
       return
     }
 
@@ -307,23 +401,30 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
     return () => controller.abort()
   }, [loadPreview])
 
+  const persistReturnForAutoJoin = () => {
+    if (normalizedToken) {
+      setPendingAutoJoinToken(normalizedToken)
+    }
+    setPendingPostLoginPath(returnPath)
+  }
+
   const handleLogin = async () => {
     setLoginError(null)
-    const targetIssuer = showCustomPod && customPodUrl.trim()
-      ? validateInviteIssuerOrigin(customPodUrl.trim())
+    const targetIssuer = showAdvanced && customSpaceUrl.trim()
+      ? validateInviteIssuerOrigin(customSpaceUrl.trim())
       : issuerOrigin
 
     if (!targetIssuer) {
-      setLoginError('请输入有效的 Pod 服务地址（仅支持 HTTPS 或本机回环地址）。')
+      setLoginError('请输入有效的 https:// 地址。')
       return
     }
 
     setLoggingIn(true)
     try {
-      setPendingPostLoginPath(returnPath)
+      persistReturnForAutoJoin()
       await connect(targetIssuer, {
         returnToMicroAppId: 'chat',
-        authorizationSurface: 'window',
+        ...(env.isMobile ? {} : { authorizationSurface: 'window' as const }),
       })
     } catch (cause) {
       setLoginError(cause instanceof Error ? cause.message : '发起登录失败，请稍后重试。')
@@ -377,13 +478,13 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
                 {previewState.message}
               </p>
               <div className="flex gap-2">
-                <Button type="button" variant="outline" className="flex-1" onClick={() => void loadPreview()}>
+                <Button type="button" variant="outline" className="flex-1 max-md:min-h-11" onClick={() => void loadPreview()}>
                   重试
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
-                  className="flex-1"
+                  className="flex-1 max-md:min-h-11"
                   onClick={() => void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })}
                 >
                   前往 LinX
@@ -407,7 +508,7 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                    {preview.superAgentCount} 个 SuperAgent
+                    {preview.superAgentCount} 个 AI 助手
                   </span>
                 </div>
 
@@ -447,14 +548,16 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
                 <div className="space-y-3">
                   {registerUrl ? (
                     <Button asChild className="h-11 w-full text-sm font-medium">
-                      <a href={registerUrl}>没有账号？创建账号并直接进群</a>
+                      <a href={registerUrl} onClick={persistReturnForAutoJoin}>
+                        没有账号？创建账号并直接进群
+                      </a>
                     </Button>
                   ) : null}
 
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-10 w-full text-sm"
+                    className="h-11 w-full text-sm"
                     disabled={loggingIn}
                     onClick={() => void handleLogin()}
                   >
@@ -464,29 +567,30 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
                   <div className="pt-1">
                     <button
                       type="button"
-                      className="flex w-full items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                      onClick={() => setShowCustomPod((current) => !current)}
+                      aria-expanded={showAdvanced}
+                      className="flex min-h-9 max-md:min-h-11 w-full items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowAdvanced((current) => !current)}
                     >
-                      <span>使用自定义 Pod 服务地址</span>
-                      {showCustomPod ? (
+                      <span>高级选项</span>
+                      {showAdvanced ? (
                         <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                       ) : (
                         <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </button>
 
-                    {showCustomPod ? (
+                    {showAdvanced ? (
                       <div className="mt-2.5 space-y-1.5 rounded-xl border border-border/70 bg-muted/20 p-3">
-                        <Label htmlFor="invite-custom-pod-url" className="text-[11px] text-muted-foreground">
-                          Pod / Identity 服务地址
+                        <Label htmlFor="invite-custom-space-url" className="text-[11px] text-muted-foreground">
+                          自定义空间地址
                         </Label>
                         <Input
-                          id="invite-custom-pod-url"
+                          id="invite-custom-space-url"
                           type="url"
-                          value={customPodUrl}
-                          onChange={(event) => setCustomPodUrl(event.target.value)}
+                          value={customSpaceUrl}
+                          onChange={(event) => setCustomSpaceUrl(event.target.value)}
                           placeholder={issuerOrigin}
-                          className="h-8 text-xs"
+                          className="h-9 max-md:min-h-11 text-xs"
                         />
                       </div>
                     ) : null}
@@ -508,7 +612,7 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
         {env.isMobile ? (
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => setPwaGuideOpen(true)}
           >
             <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />

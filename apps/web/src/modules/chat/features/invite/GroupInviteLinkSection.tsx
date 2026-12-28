@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Copy, Link2, QrCode, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { Check, Copy, Link2, QrCode, RefreshCw, Share2, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -231,6 +231,25 @@ export function GroupInviteLinkSection({
     }
   }
 
+  const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+
+  const handleShare = async (invite: RoomInviteRecord) => {
+    if (!canWebShare) return
+    try {
+      const url = getInviteUrl(invite)
+      await navigator.share({
+        title: `邀请你加入「${roomName}」`,
+        text: `点击链接加入 LinX 群聊「${roomName}」`,
+        url,
+      })
+    } catch (cause) {
+      if (cause && typeof cause === 'object' && (cause as { name?: string }).name === 'AbortError') {
+        return
+      }
+      toast({ description: '暂无法唤起系统分享，请复制链接发送。', variant: 'destructive' })
+    }
+  }
+
   const selectedUrl = selectedInvite?.token
     ? (() => {
         try {
@@ -271,7 +290,7 @@ export function GroupInviteLinkSection({
                   <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   生成或撤销链接前，需先授权群聊服务访问当前空间。
                 </span>
-                <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" disabled={authorizing} onClick={() => void handleAuthorize()}>
+                <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs max-md:min-h-11 max-md:px-3" disabled={authorizing} onClick={() => void handleAuthorize()}>
                   {authorizing ? '授权中…' : '立即授权'}
                 </Button>
               </div>
@@ -305,7 +324,7 @@ export function GroupInviteLinkSection({
                       size="sm"
                       variant={expiresInSeconds === option.seconds ? 'default' : 'outline'}
                       aria-pressed={expiresInSeconds === option.seconds}
-                      className="h-8 text-xs"
+                      className="h-8 text-xs max-md:min-h-11"
                       onClick={() => setExpiresInSeconds(option.seconds)}
                     >
                       {option.label}
@@ -324,7 +343,7 @@ export function GroupInviteLinkSection({
                       size="sm"
                       variant={maxUses === count ? 'default' : 'outline'}
                       aria-pressed={maxUses === count}
-                      className="h-8 text-xs"
+                      className="h-8 text-xs max-md:min-h-11"
                       onClick={() => setMaxUses(count)}
                     >
                       {count} 次
@@ -335,11 +354,11 @@ export function GroupInviteLinkSection({
 
               <div className="flex items-center justify-between gap-3 pt-1">
                 <div>
-                  <p className="text-sm font-medium text-foreground">允许携带 SuperAgent</p>
-                  <p className="text-[11px] text-muted-foreground">允许受邀者将自己的 SuperAgent 一并拉入群聊。</p>
+                  <p className="text-sm font-medium text-foreground">允许携带 AI 助手</p>
+                  <p className="text-[11px] text-muted-foreground">允许受邀者将自己的 AI 助手一并拉入群聊。</p>
                 </div>
                 <Switch
-                  aria-label="允许携带 SuperAgent"
+                  aria-label="允许携带 AI 助手"
                   checked={allowSuperAgentJoin}
                   onCheckedChange={setAllowSuperAgentJoin}
                 />
@@ -347,7 +366,7 @@ export function GroupInviteLinkSection({
 
               <Button
                 type="button"
-                className="w-full"
+                className="w-full max-md:min-h-11"
                 disabled={creating}
                 onClick={() => void handleCreate()}
               >
@@ -383,19 +402,19 @@ export function GroupInviteLinkSection({
                   <QrCodeSvg value={selectedUrl} size={160} label={`「${roomName}」邀请二维码`} />
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Input
                     readOnly
                     aria-label="邀请链接地址"
                     value={selectedUrl}
-                    className="h-9 font-mono text-xs"
+                    className="h-9 min-w-0 flex-1 font-mono text-xs max-md:min-h-11"
                     onFocus={(event) => event.currentTarget.select()}
                   />
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-9 shrink-0 gap-1.5"
+                    className="h-9 shrink-0 gap-1.5 max-md:min-h-11"
                     onClick={() => void handleCopy(selectedInvite)}
                   >
                     {copiedId === selectedInvite.inviteId ? (
@@ -410,6 +429,18 @@ export function GroupInviteLinkSection({
                       </>
                     )}
                   </Button>
+                  {canWebShare ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      className="h-9 shrink-0 gap-1.5 max-md:min-h-11"
+                      onClick={() => void handleShare(selectedInvite)}
+                    >
+                      <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      分享
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -424,7 +455,7 @@ export function GroupInviteLinkSection({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground max-md:min-h-11 max-md:px-3"
                   disabled={loading}
                   onClick={() => void fetchInvites()}
                 >
@@ -453,7 +484,7 @@ export function GroupInviteLinkSection({
                             {invite.joinMode === 'auto_grant' ? '免审批直入' : '需群主确认'}
                           </span>
                           {invite.allowSuperAgentJoin ? (
-                            <span className="text-[10px] text-muted-foreground">· 可携 Agent</span>
+                            <span className="text-[10px] text-muted-foreground">· 可携 AI 助手</span>
                           ) : null}
                         </div>
                         <p className="truncate text-[11px] text-muted-foreground">
@@ -469,17 +500,29 @@ export function GroupInviteLinkSection({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="h-7 w-7 p-0"
+                          className="h-7 w-7 p-0 max-md:min-h-11 max-md:min-w-11"
                           aria-label="查看二维码"
                           onClick={() => setSelectedInvite(invite)}
                         >
                           <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
                         </Button>
+                        {canWebShare ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0 max-md:min-h-11 max-md:min-w-11"
+                            aria-label="分享该邀请链接"
+                            onClick={() => void handleShare(invite)}
+                          >
+                            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="h-7 w-7 p-0"
+                          className="h-7 w-7 p-0 max-md:min-h-11 max-md:min-w-11"
                           aria-label="复制该邀请链接"
                           onClick={() => void handleCopy(invite)}
                         >
@@ -493,7 +536,7 @@ export function GroupInviteLinkSection({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                          className="h-7 w-7 p-0 text-destructive hover:text-destructive max-md:min-h-11 max-md:min-w-11"
                           aria-label="撤销邀请"
                           disabled={revokingId === invite.inviteId}
                           onClick={() => void handleRevoke(invite)}

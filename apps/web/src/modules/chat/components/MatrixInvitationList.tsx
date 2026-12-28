@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { MatrixNativeGrantPanel } from '@/lib/matrix/MatrixNativeGrantPanel'
 import { MatrixInterfaceAuthorizeUnavailableError } from '@/lib/matrix/pod-interface-access'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
+import { requestSwitchAccount, setPendingPostLoginPath } from '@/modules/login/login-utils'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useChatStore } from '../store'
 import { useLiveQuery } from '@tanstack/react-db'
@@ -206,6 +207,18 @@ export function MatrixInvitationList({
               busy={authorizing}
               error={error}
               onImport={(credential) => { void importKey(credential) }}
+              onReauth={() => {
+                const returnPath = typeof window !== 'undefined'
+                  ? `${window.location.pathname}${window.location.search}`
+                  : undefined
+                if (returnPath) {
+                  setPendingPostLoginPath(returnPath)
+                }
+                requestSwitchAccount({
+                  preservePostLoginPath: true,
+                  ...(returnPath ? { returnPath } : {}),
+                })
+              }}
               onCancel={() => { setNativeGrant(false); setError(null) }}
             />
           </div>
