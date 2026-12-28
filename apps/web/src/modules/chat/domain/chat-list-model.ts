@@ -21,6 +21,8 @@ export interface ChatListEntrySource {
   isProtected: boolean
   /** Explicitly marked in metadata as a hideable worker surface. */
   hideableAsWorker?: boolean
+  /** Multi-session host-harness worker chat that opens on its secondary session list. */
+  isMultiSessionWorker?: boolean
   headlineTopic?: { title: string; status: TopicStatus } | null
 }
 
@@ -40,6 +42,7 @@ export interface ChatListEntry {
   starred: boolean
   isProtected: boolean
   hideableAsWorker: boolean
+  isMultiSessionWorker?: boolean
   canDelete: boolean
   canLeave: boolean
   sortTime: number
@@ -84,6 +87,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     starred: source.starred,
     isProtected: source.isProtected,
     hideableAsWorker: Boolean(source.hideableAsWorker),
+    ...(source.isMultiSessionWorker ? { isMultiSessionWorker: true } : {}),
     canDelete: !source.isProtected && source.kind !== 'group',
     canLeave: source.kind === 'group',
     sortTime: listTimeValue(source.lastActiveAt),

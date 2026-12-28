@@ -16,7 +16,8 @@ const mockUseWorkspaceList = vi.fn()
 const mockUseChatList = vi.fn()
 const mockUseThreadList = vi.fn()
 const mockRefetchMessages = vi.fn(async () => undefined)
-const mockUseMessageList = vi.fn(() => ({ data: [] as any[], refetch: mockRefetchMessages }))
+const mockUseMessageList = vi.fn((_chatId?: string | null, _threadId?: string | null) => ({ data: [] as any[], refetch: mockRefetchMessages }))
+const mockUseChatMessageRows = vi.fn((_chatId?: string | null) => mockUseMessageList().data ?? [])
 const mockUseMessageIndex = vi.fn(() => ({ data: [] as any[], refetch: mockRefetchMessages }))
 const mockUseDefaultSecretaryBootstrapSettling = vi.fn()
 const mockChatRefetch = vi.fn()
@@ -109,8 +110,8 @@ vi.mock('../collections', () => ({
   useChatInit: () => ({ isReady: true }),
   useChatList: () => mockUseChatList(),
   useThreadList: () => mockUseThreadList(),
-  useMessageList: () => mockUseMessageList(),
-  useChatMessageRows: () => mockUseMessageList().data ?? [],
+  useMessageList: (chatId: string | null, threadId: string | null) => mockUseMessageList(chatId, threadId),
+  useChatMessageRows: (chatId: string | null) => mockUseChatMessageRows(chatId),
   useMessageIndex: () => mockUseMessageIndex(),
   useWorkspaceList: () => mockUseWorkspaceList(),
   useChatMutations: () => mockMutations,
@@ -140,8 +141,12 @@ vi.mock('./ChatListPane', () => ({
 }))
 
 vi.mock('../features/conversation/ConversationSurface', () => ({
-  ConversationSurface: ({ sendDisabled }: { sendDisabled: boolean }) => (
-    <div data-testid="conversation-surface-stub" aria-disabled={sendDisabled} />
+  ConversationSurface: ({ sendDisabled, mergeChatThreads }: { sendDisabled: boolean; mergeChatThreads?: boolean }) => (
+    <div
+      data-testid="conversation-surface-stub"
+      aria-disabled={sendDisabled}
+      data-merge-chat-threads={String(mergeChatThreads ?? true)}
+    />
   ),
 }))
 
@@ -1034,6 +1039,74 @@ describe('ChatContentPane', () => {
     rerender(<ChatContentPane theme="dark" />)
 
     expect(mockUseRuntimeSessionEvents.mock.calls.at(-1)?.[1]).toBe(initialHandler)
+  })
+
+  it('shows the secondary session list for a multi-session worker chat without auto-selecting or querying messages', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = null
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { status: 'active', cwd: '/repo/one', updatedAt: '2026-12-28T06:00:00.000Z' } } } },
+        { id: 'hs_2', title: 'Session Two', metadata: { protocols: { hostHarness: { status: 'completed', cwd: '/repo/two', updatedAt: '2026-12-27T06:00:00.000Z' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.getByTestId('host-session-list-view')).toBeInTheDocument()
+    expect(screen.queryByTestId('conversation-surface-stub')).not.toBeInTheDocument()
+    expect(storeState.selectThread).not.toHaveBeenCalled()
+    expect(mockMutations.createThread.mutate).not.toHaveBeenCalled()
+    expect(mockUseMessageList).toHaveBeenCalledWith(null, null)
+    expect(mockUseChatMessageRows).toHaveBeenCalledWith(null)
+
+    fireEvent.click(screen.getAllByTestId('host-session-row')[0])
+    expect(storeState.selectThread).toHaveBeenCalledWith('hs_1')
+  })
+
+  it('renders a compact back header and disables thread merging when a worker session is selected', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = 'hs_1'
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { cwd: '/repo/one', gitBranch: 'main' } } } },
+        { id: 'hs_2', title: 'Session Two', metadata: { protocols: { hostHarness: { cwd: '/repo/two' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.getByTestId('host-session-header-bar')).toHaveTextContent('Session One')
+    expect(screen.getByTestId('conversation-surface-stub')).toHaveAttribute('data-merge-chat-threads', 'false')
+
+    fireEvent.click(screen.getByRole('button', { name: '会话列表 (2)' }))
+    expect(storeState.selectThread).toHaveBeenCalledWith(null)
   })
 
 })

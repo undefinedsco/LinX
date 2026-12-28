@@ -39,6 +39,8 @@ export interface ConversationSurfaceProps {
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
   sendDisabled: boolean
+  /** When false, loads only `selectedThreadId` and isolates cache per thread. */
+  mergeChatThreads?: boolean
   welcome?: InlineWelcome
   /** The runtime moved new messages to a successor internal thread (see chat-threads.ts). */
   onSendThreadChanged?: (threadId: string) => void
@@ -47,7 +49,9 @@ export interface ConversationSurfaceProps {
 export function ConversationSurface(props: ConversationSurfaceProps) {
   const { toast } = useToast()
   const [anchorThreadId] = useState(props.selectedThreadId)
-  const { chatRows, prepareSendThread } = useSendThreadRollover(props.selectedChatId, props.onSendThreadChanged)
+  const mergeChatThreads = props.mergeChatThreads ?? true
+  const cacheThreadId = mergeChatThreads ? undefined : anchorThreadId
+  const { chatRows, prepareSendThread } = useSendThreadRollover(props.selectedChatId, props.onSendThreadChanged, { enabled: mergeChatThreads })
   const refreshFromPodRef = useRef<(() => Promise<void>) | null>(null)
   const runtime = useLocalChatRuntime({
     session: props.session,
@@ -82,18 +86,18 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const agent = useMemo(
     () => new LinxConversationAgent({
       localThreadId: anchorThreadId,
-      threadUri: props.selectedThreadId,
-      chatId: props.selectedChatId,
+      threadUri: anchorThreadId,
+      chatId: mergeChatThreads ? props.selectedChatId : undefined,
       backend: runtime.conversation,
-      ...(isSharedRoom ? {} : { takeInferenceOptions, prepareSendThread }),
+      ...(isSharedRoom ? {} : { takeInferenceOptions, ...(mergeChatThreads ? { prepareSendThread } : {}) }),
     }),
-    [isSharedRoom, localFetch.conversation, runtime.conversation, anchorThreadId, props.selectedChatId, takeInferenceOptions, prepareSendThread],
+    [isSharedRoom, mergeChatThreads, localFetch.conversation, runtime.conversation, anchorThreadId, props.selectedChatId, takeInferenceOptions, prepareSendThread],
   )
   const webId = props.session.info.webId
   const selectedChatId = props.selectedChatId
   const initialCached = useMemo(
-    () => (!isSharedRoom ? readChatHistoryCache(webId, selectedChatId) : null),
-    [isSharedRoom, selectedChatId, webId],
+    () => (!isSharedRoom ? readChatHistoryCache(webId, selectedChatId, undefined, cacheThreadId) : null),
+    [cacheThreadId, isSharedRoom, selectedChatId, webId],
   )
   const [loadError, setLoadError] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
@@ -111,7 +115,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       const loaded = await agent.loadSettled()
       setThreadUri(agent.threadId)
       runtimeRef.current?.thread.import(toRepository(loaded))
-      if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId)
+      if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
       setLoadError(false)
       setLoadErrorMessage(null)
     } catch (error) {
@@ -119,12 +123,12 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       setLoadErrorMessage(describeConversationLoadError(error))
       throw error
     }
-  }, [agent, isSharedRoom, selectedChatId, toRepository, webId])
+  }, [agent, cacheThreadId, isSharedRoom, selectedChatId, toRepository, webId])
   refreshFromPodRef.current = refreshFromPod
 
   const history = useMemo<ThreadHistoryAdapter>(() => ({
     load: async () => {
-      const cached = !isSharedRoom ? readChatHistoryCache(webId, selectedChatId) : null
+      const cached = !isSharedRoom ? readChatHistoryCache(webId, selectedChatId, undefined, cacheThreadId) : null
       if (cached) {
         if (cached.threadUri) setThreadUri(cached.threadUri)
         setLoadError(false)
@@ -135,7 +139,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       try {
         const loaded = await agent.loadSettled()
         setThreadUri(agent.threadId)
-        if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId)
+        if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
         setLoadError(false)
         return toRepository(loaded)
       } catch (error) {
@@ -147,7 +151,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       }
     },
     append: async () => undefined,
-  }), [agent, isSharedRoom, selectedChatId, toRepository, webId])
+  }), [agent, cacheThreadId, isSharedRoom, selectedChatId, toRepository, webId])
 
   useConversationUpdates(runtime.conversation, agent, refreshFromPod, isSharedRoom && firstLoadDone)
   const { isOnline: online, synchronize } = useChatConnectivity({
@@ -171,8 +175,8 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     },
   })
   runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
-  useLiveChatSync({ agent, rows: chatRows, ready: firstLoadDone, refresh: refreshFromPod })
-  usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
+  useLiveChatSync({ agent, rows: chatRows, ready: mergeChatThreads && firstLoadDone, refresh: refreshFromPod })
+  usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: mergeChatThreads && firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
   usePersistVersionChoice(
     assistantRuntime,
     agent,

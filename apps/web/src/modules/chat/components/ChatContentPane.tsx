@@ -18,6 +18,7 @@ import { ChatListPane } from './ChatListPane'
 import { projectChatContentState, type ChatContentState, type ChatContentStateKind } from '../domain/chat-content-state'
 import type { SecretaryStarterAction } from '../ui/SecretaryWelcome'
 import { RuntimeSessionToolbar } from '../features/runtime/RuntimeSessionToolbar'
+import { HostSessionHeaderBar, HostSessionListView } from './HostSessionListView'
 import { ConversationSurface } from '../features/conversation/ConversationSurface'
 import { InlineWelcomeHost, WelcomeConversation, type InlineWelcome } from '../features/conversation/welcome/WelcomeConversation'
 import { useSecretaryChatController } from '../features/secretary/useSecretaryChatController'
@@ -95,10 +96,12 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   const {
     selectedChatId,
     selectedThreadId,
+    threads,
     activeChat,
     activeThread,
     persistedActiveBranchByParent,
     isSecretary,
+    isMultiSessionWorker,
     isDefaultSecretarySettling,
     isChatsLoading,
     isThreadsLoading,
@@ -160,7 +163,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   }, [databaseStatus, db, refetchChats, refetchThreads, retryDatabase])
   const isStagedSecretaryWelcome = isSecretary && !activeThread
   const isWaitingForChat = isChatsLoading && !activeChat
-  const isWaitingForThread = isThreadsLoading && !effectiveThreadId
+  const isWaitingForThread = isThreadsLoading && !effectiveThreadId && !isMultiSessionWorker
 
   const isAuthenticated = Boolean(session.info.webId && session.fetch)
   const rawContentState = projectChatContentState({
@@ -169,14 +172,14 @@ export function ChatContentPane(props: ChatContentPaneProps) {
       || !db
       || isWaitingForChat
       || isWaitingForThread
-      || (!isSecretary && !effectiveThreadId && !threadCreationError),
+      || (!isSecretary && !isMultiSessionWorker && !effectiveThreadId && !threadCreationError),
     isChatLoading: !db || databaseStatus === 'initializing' || isWaitingForChat,
     error: databaseStatus === 'error'
       ? databaseError ?? new Error('Solid database initialization failed.')
       : isStagedSecretaryWelcome ? null : chatError ?? threadError,
     activeChat,
     isSecretary,
-    hasThread: Boolean(effectiveThreadId && (activeThread || sharedRoomThreadId || (!chatError && !threadError))),
+    hasThread: Boolean(isMultiSessionWorker || (effectiveThreadId && (activeThread || sharedRoomThreadId || (!chatError && !threadError)))),
   })
   const isErrorDerivedLoginRequired = rawContentState.kind === 'login-required' && isAuthenticated
   const [loginRequiredGraceExpired, setLoginRequiredGraceExpired] = useState(false)
@@ -305,6 +308,17 @@ export function ChatContentPane(props: ChatContentPaneProps) {
     )
   }
 
+  if (isMultiSessionWorker && activeChat && !effectiveThreadId) {
+    return (
+      <HostSessionListView
+        chatTitle={activeChat.title}
+        threads={threads}
+        isLoading={isThreadsLoading}
+        onSelectThread={selectThread}
+      />
+    )
+  }
+
   if (!effectiveThreadId || !activeChat) {
     return <EmptyState title="正在加载聊天" description="正在同步当前聊天。" />
   }
@@ -335,6 +349,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
         : null}
       onComposerDraftApplied={completeSecretaryDraftHandoff}
       sendDisabled={databaseStatus !== 'ready' || !db}
+      mergeChatThreads={!isMultiSessionWorker}
       welcome={welcome}
     />
   )
@@ -342,6 +357,9 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   return (
     <div className="flex h-full flex-1 overflow-hidden bg-background">
       <div data-testid="chat-workspace-surface" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        {isMultiSessionWorker ? (
+          <HostSessionHeaderBar sessionCount={threads.length} thread={activeThread} onBack={() => selectThread(null)} />
+        ) : null}
         <RuntimeSessionToolbar
           threadId={effectiveThreadId}
           threadTitle={activeThread?.title ?? '默认话题'}

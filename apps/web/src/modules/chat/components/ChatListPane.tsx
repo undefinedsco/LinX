@@ -90,6 +90,11 @@ export function ChatListPane(_props: ChatListPaneProps) {
   )
   const selectedIndex = visible.findIndex((entry) => entry.id === selectedChatId)
 
+  const openChatEntry = useCallback((entry: { id: string; isMultiSessionWorker?: boolean }) => {
+    if (entry.isMultiSessionWorker) selectChat(entry.id, { resetThread: true })
+    else selectChat(entry.id)
+  }, [selectChat])
+
   const onItemKeyDown = useCallback((index: number, event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
     if (event.key === 'ArrowDown') next = Math.min(index + 1, visible.length - 1)
@@ -98,9 +103,9 @@ export function ChatListPane(_props: ChatListPaneProps) {
     else if (event.key === 'End') next = visible.length - 1
     else return
     event.preventDefault()
-    selectChat(visible[next].id)
+    openChatEntry(visible[next])
     optionRefs.current[next]?.focus()
-  }, [selectChat, visible])
+  }, [openChatEntry, visible])
 
   const updateFlag = useCallback(async (chatId: string, values: { starred?: boolean; muted?: boolean; unreadCount?: number }) => {
     try {
@@ -264,7 +269,7 @@ export function ChatListPane(_props: ChatListPaneProps) {
                     tabIndex={tabbable ? 0 : -1}
                     itemRef={(node) => { optionRefs.current[index] = node }}
                     onRovingKeyDown={(event) => onItemKeyDown(index, event)}
-                    onOpen={() => selectChat(entry.id)}
+                    onOpen={() => openChatEntry(entry)}
                     onToggleStar={() => { void updateFlag(entry.id, { starred: !entry.starred }) }}
                     onMarkUnread={() => { void updateFlag(entry.id, { unreadCount: 1 }) }}
                     onToggleMute={() => { void updateFlag(entry.id, { muted: !entry.muted }) }}

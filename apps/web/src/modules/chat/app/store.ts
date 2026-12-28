@@ -93,7 +93,7 @@ interface ChatStore {
 
   // Actions
   setSearch: (val: string) => void
-  selectChat: (id: string | null) => void
+  selectChat: (id: string | null, options?: { resetThread?: boolean }) => void
   selectThread: (id: string | null) => void
   rememberChatThread: (chatId: string, threadId: string) => void
   setMessageAnchor: (id: string | null) => void
@@ -138,8 +138,8 @@ export const useChatStore = create<ChatStore>((set) => ({
   searchRequest: 0,
 
   setSearch: (search) => set({ search }),
-  selectChat: (id) => set((state) => {
-    const selectedThreadId = id ? state.lastThreadByChat[id] ?? null : null
+  selectChat: (id, options) => set((state) => {
+    const selectedThreadId = id && !options?.resetThread ? state.lastThreadByChat[id] ?? null : null
     writeStoredChatSelection({ selectedChatId: id, selectedThreadId, lastThreadByChat: state.lastThreadByChat })
     return {
       selectedChatId: id,
