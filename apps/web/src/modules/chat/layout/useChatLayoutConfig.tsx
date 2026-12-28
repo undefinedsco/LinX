@@ -16,6 +16,7 @@ import {
   useThreadList,
 } from '../collections'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
+import { useChatHistorySync, useCompactViewport } from '../app/useChatHistorySync'
 import { ChatRightSidebar } from '../components/ChatRightSidebar'
 import { ChatHeader } from '../components/ChatHeader'
 
@@ -41,9 +42,17 @@ export const useChatLayoutConfig = () => {
     () => resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary }),
     [activeChat, isSecretary, threads],
   )
+  const isCompactViewport = useCompactViewport()
   // On compact viewports, Level 2 renders ChatListPane (which draws its own
   // single 48px `← <title>` header bar), so hide the outer shell header.
   const hideHeaderOnCompact = Boolean(activeChat && isMultiSessionWorker && !selectedThreadId)
+
+  useChatHistorySync({
+    isCompact: isCompactViewport,
+    selectedChatId,
+    selectedThreadId,
+    isMultiSessionWorker,
+  })
 
   return useMemo(
     () => ({

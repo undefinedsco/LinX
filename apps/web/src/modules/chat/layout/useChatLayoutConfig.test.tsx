@@ -6,6 +6,8 @@ const mockUseThreadList = vi.fn()
 const storeState = {
   selectedChatId: null as string | null,
   selectedThreadId: null as string | null,
+  selectChat: vi.fn(),
+  selectThread: vi.fn(),
   showRightSidebar: false,
   toggleRightSidebar: vi.fn(),
 }
