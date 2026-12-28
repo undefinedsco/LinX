@@ -108,18 +108,18 @@ function TreeRow({
       data-folder-tree-item="true"
       aria-selected={shared.selectedUris.has(child.uri)}
       className={cn(
-        'grid h-7 grid-cols-[minmax(0,1.4fr)_112px_112px_72px] items-center gap-3 border-b border-border/20 px-3 text-xs last:border-0 hover:bg-layout-list-hover',
+        'grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border/20 px-3 text-xs last:border-0 hover:bg-layout-list-hover sm:h-7 sm:min-h-0 sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]',
         shared.selectedUris.has(child.uri) && 'bg-primary/10',
       )}
     >
-      <div className="flex min-w-0 items-center">
+      <div className="flex min-w-0 items-center self-stretch">
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <button
               type="button"
               data-folder-tree-row="true"
               data-folder-uri={child.uri}
-              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0"
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0 sm:min-h-0"
               onClick={handleOpen}
               onDoubleClick={() => shared.onOpen(child, 'double-click')}
               onContextMenu={() => shared.onContextMenuSelect(child)}
@@ -147,9 +147,9 @@ function TreeRow({
           </ContextMenuContent>
         </ContextMenu>
       </div>
-      <span className="truncate text-muted-foreground">{row.typeLabel}</span>
-      <span className="truncate text-muted-foreground">{row.modifiedLabel}</span>
-      <span className="text-right text-muted-foreground">{row.sizeLabel}</span>
+      <span className="truncate text-right text-muted-foreground sm:text-left">{row.typeLabel}</span>
+      <span className="hidden truncate text-muted-foreground sm:block">{row.modifiedLabel}</span>
+      <span className="hidden text-right text-muted-foreground sm:block">{row.sizeLabel}</span>
     </div>
   )
 }
@@ -171,12 +171,17 @@ export function FolderDetailTreeView({
   const siblingEntries = rows.map((row) => row.entry)
   return (
     <div data-folder-tree="true" aria-label={collectionChrome.ariaLabel} className="overflow-hidden border-y border-border/30">
-      <div className="grid grid-cols-[minmax(0,1.4fr)_112px_112px_72px] gap-3 border-b border-border/25 bg-muted/15 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border/25 bg-muted/15 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]">
         {collectionChrome.sortHeaders.map((header) => (
           <button
             key={header.key}
             type="button"
-            className={cn('truncate text-left hover:text-foreground', header.align === 'right' && 'text-right')}
+            className={cn(
+              'truncate text-left hover:text-foreground',
+              header.align === 'right' && 'text-right',
+              header.key === 'type' && 'text-right sm:text-left',
+              (header.key === 'modified' || header.key === 'size') && 'hidden sm:block',
+            )}
             aria-label={header.ariaLabel}
             onClick={() => onSortKey(header.key)}
           >
@@ -198,7 +203,7 @@ export function FolderDetailTreeView({
         <button
           type="button"
           aria-label="添加"
-          className="flex h-7 w-full items-center justify-center gap-1 text-xs text-muted-foreground hover:bg-layout-list-hover hover:text-foreground"
+          className="flex min-h-10 w-full items-center justify-center gap-1 text-xs text-muted-foreground hover:bg-layout-list-hover hover:text-foreground sm:h-7 sm:min-h-0"
           onClick={onAdd}
         >
           <Plus className="h-3 w-3" aria-hidden="true" />

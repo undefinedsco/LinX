@@ -43,7 +43,7 @@ function folderChildButtonClassName({
     selected && 'bg-primary/10',
     viewMode === 'icons'
       ? 'flex min-h-24 flex-col items-center justify-center gap-2 rounded-md border border-border/30 px-3 py-3 text-center text-xs transition-colors hover:bg-muted/50'
-      : 'grid h-7 w-full grid-cols-[minmax(0,1.4fr)_112px_112px_72px] items-center gap-3 border-b border-border/20 px-3 text-left text-xs transition-colors last:border-0 hover:bg-layout-list-hover',
+      : 'grid min-h-10 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border/20 px-3 text-left text-xs transition-colors last:border-0 hover:bg-layout-list-hover sm:h-7 sm:min-h-0 sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]',
   )
 }
 
@@ -63,6 +63,8 @@ function FolderSortHeaderButton({
       className={cn(
         'truncate rounded px-1 py-0.5 text-[10px] font-medium uppercase transition-colors hover:bg-muted/70 hover:text-foreground',
         header.align === 'right' && 'text-right',
+        header.key === 'type' && 'text-right sm:text-center',
+        (header.key === 'modified' || header.key === 'size') && 'hidden sm:block',
         sort.key === header.key ? 'text-foreground' : 'text-muted-foreground',
       )}
       onClick={() => onSortKey(header.key)}
@@ -172,7 +174,7 @@ export function FolderChildCollectionView({
       aria-label={collectionChrome.ariaLabel}
     >
       {viewMode === 'list' ? (
-        <div className="grid grid-cols-[minmax(0,1.4fr)_112px_112px_72px] gap-3 border-b border-border/25 bg-muted/20 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border/25 bg-muted/20 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]">
           {collectionChrome.sortHeaders.map((header) => (
             <FolderSortHeaderButton key={header.key} sort={sort} header={header} onSortKey={onSortKey} />
           ))}
@@ -213,9 +215,9 @@ export function FolderChildCollectionView({
                     <span className="truncate text-foreground/80" title={child.name}>{projectEntryDisplayName(child, agentNames)}</span>
                     {unconfirmedUris?.has(child.uri) ? <AiDraftDot showText /> : null}
                   </span>
-                  <span className="truncate text-muted-foreground">{row.typeLabel}</span>
-                  <span className="truncate text-muted-foreground">{row.modifiedLabel}</span>
-                  <span className="text-right text-muted-foreground">{row.sizeLabel}</span>
+                  <span className="truncate text-right text-muted-foreground sm:text-left">{row.typeLabel}</span>
+                  <span className="hidden truncate text-muted-foreground sm:block">{row.modifiedLabel}</span>
+                  <span className="hidden text-right text-muted-foreground sm:block">{row.sizeLabel}</span>
                 </>
               )}
             </button>
