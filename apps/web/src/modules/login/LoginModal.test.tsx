@@ -250,7 +250,7 @@ describe('LoginModal', () => {
     render(<LoginModal {...props} />)
 
     expect(screen.getByText('登录已过期')).toBeTruthy()
-    expect(screen.getByText('没发出的草稿还在这台电脑，重新登录后继续。')).toBeTruthy()
+    expect(screen.getByText('没发出的草稿还在这台设备上，重新登录后继续。')).toBeTruthy()
     expect(screen.queryByText('登录状态已失效。请重新登录。')).toBeNull()
     expect(screen.queryByRole('button', { name: '关闭错误提示' })).toBeNull()
 
@@ -617,7 +617,7 @@ describe('LoginModal', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '添加' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('请输入合法的 URL')
+    expect(await screen.findByRole('alert')).toHaveTextContent('地址格式不对，请检查后再试')
     expect(screen.getByLabelText('输入其他 Pod 空间地址…')).toHaveValue('https://')
     expect(props.onAddProvider).not.toHaveBeenCalled()
     expect(props.onConnect).not.toHaveBeenCalled()
