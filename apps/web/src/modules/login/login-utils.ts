@@ -1246,10 +1246,19 @@ export function requestSignOut() {
   window.dispatchEvent(new CustomEvent(SIGN_OUT_EVENT))
 }
 
+export interface SwitchAccountOptions {
+  /** Preserve the pending relative post-login return path across logout/session clear. */
+  preservePostLoginPath?: boolean
+  /** Explicit safe relative path to restore after re-authentication. */
+  returnPath?: string
+}
+
 /** Leave this account and go back to the login screen to pick another. */
-export function requestSwitchAccount() {
+export function requestSwitchAccount(options?: SwitchAccountOptions) {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent(SWITCH_ACCOUNT_EVENT))
+  window.dispatchEvent(new CustomEvent<SwitchAccountOptions>(SWITCH_ACCOUNT_EVENT, {
+    detail: options ?? {},
+  }))
 }
 
 export function requestSessionRecovery() {

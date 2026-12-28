@@ -33,6 +33,10 @@ import {
   resolvePostLoginMicroAppId,
   SIGN_OUT_EVENT,
   SOLID_SESSION_EXPIRED_EVENT,
+  getPendingPostLoginPath,
+  normalizeSafeRelativePath,
+  setPendingPostLoginPath,
+  type SwitchAccountOptions,
   SWITCH_ACCOUNT_EVENT,
   type SolidSessionExpiredDetail,
 } from './login-utils'
@@ -1276,7 +1280,12 @@ export function useLoginController() {
     state,
   ])
 
-  const switchAccount = useCallback(async () => {
+  const switchAccount = useCallback(async (options?: SwitchAccountOptions) => {
+    const preservedPostLoginPath = options?.returnPath
+      ? normalizeSafeRelativePath(options.returnPath)
+      : options?.preservePostLoginPath
+        ? getPendingPostLoginPath()
+        : null
     loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     suppressAutoLoginRef.current = true
@@ -1292,6 +1301,9 @@ export function useLoginController() {
     clearPendingLoginAttempt()
     clearPendingPostLoginMicroAppId()
     clearStoredSolidSession()
+    if (preservedPostLoginPath) {
+      setPendingPostLoginPath(preservedPostLoginPath)
+    }
     setError(null)
     setStorageConflict(null)
     setStoredAccount(null)
@@ -1475,7 +1487,10 @@ export function useLoginController() {
   }, [signOut])
 
   useEffect(() => {
-    const handler = () => void switchAccount()
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<SwitchAccountOptions | undefined>).detail
+      void switchAccount(detail)
+    }
     window.addEventListener(SWITCH_ACCOUNT_EVENT, handler)
     return () => window.removeEventListener(SWITCH_ACCOUNT_EVENT, handler)
   }, [switchAccount])

@@ -285,6 +285,41 @@ describe('InviteLandingPage', () => {
     }
   })
 
+  it('stops silent pending_acl polling when the server returns a terminal 404/410 error', async () => {
+    vi.useFakeTimers()
+    try {
+      const { MatrixInviteApiError } = await import('../../data/matrix-room-invites')
+      mocks.isLoggedIn = true
+      mocks.redeemRoomInvite
+        .mockResolvedValueOnce({
+          status: 'pending_acl',
+          roomId: '!room:example',
+          roomName: '设计评审群',
+          storageBinding: null,
+          roomContainer: null,
+          chatIri: null,
+          threadIri: null,
+          message: '已申请，通过后会通知你',
+        })
+        .mockRejectedValueOnce(new MatrixInviteApiError('邀请已过期', 410))
+
+      render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+      await vi.waitFor(() => expect(screen.getByText('设计评审群')).toBeInTheDocument())
+
+      fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+      await vi.waitFor(() => expect(screen.getByTestId('invite-pending-acl')).toBeInTheDocument())
+
+      await vi.advanceTimersByTimeAsync(5000)
+      await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('邀请已过期'))
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects insecure issuer query parameters before fetching with plain Chinese copy', async () => {
     render(<InviteLandingPage token="tok_hello" issuer="http://insecure.example.com" />)
     expect(await screen.findByRole('alert')).toHaveTextContent('请输入有效的 https:// 地址')

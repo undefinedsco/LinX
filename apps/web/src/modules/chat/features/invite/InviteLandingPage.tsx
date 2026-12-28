@@ -229,7 +229,10 @@ function AuthenticatedJoinControls({
       await navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
     } catch (cause) {
       if (!mountedRef.current) return
-      if (!options?.silent) {
+      const isTerminalPollError = options?.silent
+        && cause instanceof MatrixInviteApiError
+        && (cause.status === 403 || cause.status === 404 || cause.status === 410)
+      if (!options?.silent || isTerminalPollError) {
         const message = cause instanceof Error ? cause.message : '加入群聊失败，请稍后重试。'
         setJoinState({ kind: 'error', message })
       }

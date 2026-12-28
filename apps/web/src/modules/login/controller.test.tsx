@@ -3591,4 +3591,39 @@ describe('useLoginController', () => {
     }))
     expect(connectMock.mock.calls[0][1]?.prompt).toBeUndefined()
   })
+
+  it('preserves pendingPostLoginPath across requestSwitchAccount when preservePostLoginPath is set, and clears it otherwise', async () => {
+    const { requestSwitchAccount, setPendingPostLoginPath, getPendingPostLoginPath } = await import('./login-utils')
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: {
+        displayName: 'Alice',
+        issuerUrl: 'https://cloud.example.com',
+        issuerLabel: 'Cloud',
+        storageProviderUrl: 'https://cloud.example.com',
+        storageProviderLabel: 'Cloud',
+        webId: 'https://cloud.example.com/alice/profile/card#me',
+      },
+      customProviders: [],
+    })
+
+    const { result } = renderHook(() => useLoginController())
+
+    setPendingPostLoginPath('/chat?view=invites')
+    act(() => {
+      requestSwitchAccount({ preservePostLoginPath: true, returnPath: '/chat?view=invites' })
+    })
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+    })
+    expect(getPendingPostLoginPath()).toBe('/chat?view=invites')
+
+    act(() => {
+      requestSwitchAccount()
+    })
+    await waitFor(() => {
+      expect(getPendingPostLoginPath()).toBeNull()
+    })
+  })
 })

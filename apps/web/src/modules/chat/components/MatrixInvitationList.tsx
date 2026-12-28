@@ -208,10 +208,16 @@ export function MatrixInvitationList({
               error={error}
               onImport={(credential) => { void importKey(credential) }}
               onReauth={() => {
-                if (typeof window !== 'undefined') {
-                  setPendingPostLoginPath(`${window.location.pathname}${window.location.search}`)
+                const returnPath = typeof window !== 'undefined'
+                  ? `${window.location.pathname}${window.location.search}`
+                  : undefined
+                if (returnPath) {
+                  setPendingPostLoginPath(returnPath)
                 }
-                requestSwitchAccount()
+                requestSwitchAccount({
+                  preservePostLoginPath: true,
+                  ...(returnPath ? { returnPath } : {}),
+                })
               }}
               onCancel={() => { setNativeGrant(false); setError(null) }}
             />
