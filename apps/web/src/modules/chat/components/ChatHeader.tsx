@@ -20,6 +20,7 @@ import { useModelServices } from '@/modules/model-services/data/use-model-servic
 import type { AIProvider } from '@/modules/model-services/domain/types'
 import { useToast } from '@/components/ui/use-toast'
 import { useChatStore } from '../store'
+import { navigateChatBack, useCompactViewport } from '../app/useChatHistorySync'
 import { getPrimaryParticipantUri } from '../utils/chat-participants'
 import { useThreadSchedule } from '../features/schedule/useThreadSchedule'
 import { describeScheduleRepeat } from '../domain/schedule-label'
@@ -108,35 +109,6 @@ export function buildChatModelOptions(
       capabilities: (configuredModel?.capabilities ?? []) as ModelOption['capabilities'],
     },
   ]
-}
-
-const COMPACT_VIEWPORT_QUERY = '(max-width: 699px)'
-const DESKTOP_VIEWPORT_QUERY = '(min-width: 700px)'
-
-function readIsCompactViewport(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  if (window.matchMedia(DESKTOP_VIEWPORT_QUERY).matches) return false
-  return window.matchMedia(COMPACT_VIEWPORT_QUERY).matches
-}
-
-function useCompactViewport(): boolean {
-  const [isCompactViewport, setIsCompactViewport] = useState(readIsCompactViewport)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
-    const compactQuery = window.matchMedia(COMPACT_VIEWPORT_QUERY)
-    const desktopQuery = window.matchMedia(DESKTOP_VIEWPORT_QUERY)
-    const update = () => setIsCompactViewport(readIsCompactViewport())
-    update()
-    compactQuery.addEventListener?.('change', update)
-    desktopQuery.addEventListener?.('change', update)
-    return () => {
-      compactQuery.removeEventListener?.('change', update)
-      desktopQuery.removeEventListener?.('change', update)
-    }
-  }, [])
-
-  return isCompactViewport
 }
 
 export function ChatHeader() {
@@ -414,7 +386,14 @@ export function ChatHeader() {
               size="icon"
               className="mr-1 h-8 w-8 shrink-0 md:hidden"
               aria-label={backToSessionList ? '返回会话列表' : '返回聊天列表'}
-              onClick={() => (backToSessionList ? selectThread(null) : selectChat(null))}
+              onClick={() => {
+                navigateChatBack({
+                  isCompact: isCompactViewport,
+                  backToSessionList,
+                  selectChat,
+                  selectThread,
+                })
+              }}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>

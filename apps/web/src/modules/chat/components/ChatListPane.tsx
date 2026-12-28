@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '../store'
+import { navigateChatBack, readIsCompactViewport } from '../app/useChatHistorySync'
 import {
   LINX_DEFAULT_SECRETARY,
   chatOps,
@@ -44,7 +45,7 @@ type ListFilter = 'all' | 'unread'
 
 export interface ChatListPaneProps extends MicroAppPaneProps {}
 
-export function ChatListPane(_props: ChatListPaneProps) {
+export function ChatListPane(props: ChatListPaneProps) {
   useChatInit()
   const { toast } = useToast()
   const search = useChatStore((state) => state.search)
@@ -204,7 +205,13 @@ export function ChatListPane(_props: ChatListPaneProps) {
         threads={threadsQuery.data ?? []}
         selectedThreadId={selectedThreadId}
         isLoading={Boolean(threadsQuery.isLoading)}
-        onBack={() => selectChat(null)}
+        onBack={() => {
+          navigateChatBack({
+            isCompact: props.compact ?? readIsCompactViewport(),
+            selectChat,
+            selectThread,
+          })
+        }}
         onSelectThread={selectThread}
       />
     )
