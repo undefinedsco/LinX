@@ -3,7 +3,11 @@ import { EVENTS } from '@inrupt/solid-client-authn-browser'
 import { useSession } from '@/providers/solid-session-context'
 import { useLoginStore } from '@linx/stores/login'
 
-import { getPendingLoginAttempt, SESSION_RECOVERY_EVENT } from '../login-utils'
+import {
+  getPendingLoginAttempt,
+  SESSION_RECOVERY_EVENT,
+  SOLID_SESSION_EXPIRED_EVENT,
+} from '../login-utils'
 import { useEmbeddedAuthorizationState } from './use-embedded-authorization-state'
 import { useOidcConnect } from './use-oidc-connect'
 
@@ -33,6 +37,7 @@ export function useSessionTokenMaintenance() {
   const embeddedAuthorization = useEmbeddedAuthorizationState()
   const recoveryInProgressRef = useRef(false)
   const recoveryGuardTimerRef = useRef<number | null>(null)
+  const sessionExpiredRef = useRef(false)
 
   const clearRecoveryGuard = useCallback(() => {
     recoveryInProgressRef.current = false
@@ -44,13 +49,19 @@ export function useSessionTokenMaintenance() {
 
   const recover = useCallback(async (reason: string) => {
     if (recoveryInProgressRef.current) return
+    if (sessionExpiredRef.current) return
     if (sessionRequestInProgress) return
     if (!session.info.isLoggedIn) return
     if (embeddedAuthorization.open) return
     if (isAuthCallbackRoute()) return
 
+    const loginState = useLoginStore.getState()
+    // Defer to useLoginController once it has left 'authenticated' so token
+    // maintenance never races the "重新登录" modal with an uncoordinated redirect.
+    if (loginState.state !== 'authenticated') return
+
     const attempt = getPendingLoginAttempt()
-    const storedAccount = useLoginStore.getState().storedAccount
+    const storedAccount = loginState.storedAccount
     const issuerUrl = attempt?.issuerUrl ?? storedAccount?.issuerUrl
     if (!issuerUrl) return
 
@@ -78,26 +89,42 @@ export function useSessionTokenMaintenance() {
   }, [clearRecoveryGuard, embeddedAuthorization.open, oidc, session.info.isLoggedIn, sessionRequestInProgress])
 
   useEffect(() => {
-    const onSessionExpired = () => { void recover('session-expired') }
-    const onSessionSettled = () => clearRecoveryGuard()
+    const onRecoveryRequested = () => { void recover('session-recovery') }
+    const onSessionExpired = () => {
+      // useLoginController owns EVENTS.SESSION_EXPIRED and opens the "重新登录"
+      // modal synchronously. Suppress background recovery immediately so a
+      // queued probe/recovery event cannot race it with an unsolicited redirect.
+      sessionExpiredRef.current = true
+      clearRecoveryGuard()
+    }
+    const onSessionSettled = () => {
+      sessionExpiredRef.current = false
+      clearRecoveryGuard()
+    }
 
     session.events.on(EVENTS.SESSION_EXPIRED, onSessionExpired)
-    window.addEventListener(SESSION_RECOVERY_EVENT, onSessionExpired)
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onSessionExpired)
+    window.addEventListener(SESSION_RECOVERY_EVENT, onRecoveryRequested)
     session.events.on(EVENTS.LOGIN, onSessionSettled)
+    session.events.on(EVENTS.SESSION_RESTORED, onSessionSettled)
     session.events.on(EVENTS.LOGOUT, onSessionSettled)
 
     return () => {
       session.events.off(EVENTS.SESSION_EXPIRED, onSessionExpired)
-      window.removeEventListener(SESSION_RECOVERY_EVENT, onSessionExpired)
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onSessionExpired)
+      window.removeEventListener(SESSION_RECOVERY_EVENT, onRecoveryRequested)
       session.events.off(EVENTS.LOGIN, onSessionSettled)
+      session.events.off(EVENTS.SESSION_RESTORED, onSessionSettled)
       session.events.off(EVENTS.LOGOUT, onSessionSettled)
     }
   }, [clearRecoveryGuard, recover, session.events])
 
   const probeTokenChain = useCallback(async () => {
     if (recoveryInProgressRef.current) return
+    if (sessionExpiredRef.current) return
     if (sessionRequestInProgress) return
     if (!session.info.isLoggedIn || !session.info.webId) return
+    if (useLoginStore.getState().state !== 'authenticated') return
 
     const expiration = session.info.expirationDate
     if (!expiration || expiration - Date.now() > PROBE_EXPIRY_LEEWAY_MS) return
@@ -122,7 +149,7 @@ export function useSessionTokenMaintenance() {
     // The WebID profile may be public and return 200/304 even with an expired
     // token, so the HTTP status alone cannot prove that the token chain works.
     await new Promise((resolve) => window.setTimeout(resolve, PROBE_RETRY_DELAY_MS))
-    if (recoveryInProgressRef.current) return
+    if (recoveryInProgressRef.current || sessionExpiredRef.current) return
     const secondProbeUnauthorized = await probeOnce()
     if (secondProbeUnauthorized || tokenStillNearExpiry()) {
       void recover('probe-401')

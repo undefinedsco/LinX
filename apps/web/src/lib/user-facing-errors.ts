@@ -4,6 +4,8 @@ const INTERNAL_ERROR_PATTERN =
 const STACK_OR_PATH_PATTERN = /(?:\/Users\/|\\Users\\|\.tsx?:\d+|\.jsx?:\d+|Require stack|at\s+\w+[\w.]*\s*\()/i
 const RAW_ADDRESS_PATTERN = /(?:https?:\/\/|file:\/\/|127\.0\.0\.1|0\.0\.0\.0|\[::1\])/i
 
+export const SESSION_EXPIRED_USER_MESSAGE = '登录状态已失效。请重新登录。'
+
 export function isSolidAuthorizationExpired(error: unknown): boolean {
   const message = safeDecodeURIComponent(extractErrorMessage(error)).trim().toLowerCase()
   if (!message) return false
@@ -12,6 +14,10 @@ export function isSolidAuthorizationExpired(error: unknown): boolean {
   // invalidate the user's Solid session.
   if (/api key|invalid key|missing key|incorrect api key|invalid_api_key/.test(message)) {
     return false
+  }
+
+  if (/\b(?:invalid_grant|token_expired)\b/.test(message)) {
+    return true
   }
 
   if (
@@ -38,7 +44,7 @@ export function formatErrorForUser(error: unknown, fallback = '操作失败，�
   const normalized = message.toLowerCase()
 
   if (isSolidAuthorizationExpired(error)) {
-    return '登录状态已失效。请重新登录。'
+    return SESSION_EXPIRED_USER_MESSAGE
   }
 
   // Writes from the Files tables and documents (structured-cell approval commands).

@@ -1,5 +1,38 @@
-import { describe, expect, it } from 'vitest'
-import { resolveIncomingRedirectHandling } from './solid-session-provider'
+import { act, render, waitFor } from '@testing-library/react'
+import { EventEmitter } from 'node:events'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SOLID_SESSION_EXPIRED_EVENT } from '@/modules/login/login-utils'
+
+const mockSessionEvents = new EventEmitter()
+const mockSessionInfo = {
+  isLoggedIn: true,
+  sessionId: 'session-test',
+  webId: 'https://id.example.com/alice/profile/card#me',
+}
+
+vi.mock('@inrupt/solid-client-authn-browser', () => ({
+  EVENTS: {
+    LOGIN: 'login',
+    LOGOUT: 'logout',
+    SESSION_RESTORED: 'sessionRestore',
+    SESSION_EXPIRED: 'sessionExpired',
+    ERROR: 'error',
+  },
+  Session: class MockSession {
+    info = mockSessionInfo
+    events = mockSessionEvents
+    fetch = vi.fn()
+    handleIncomingRedirect = vi.fn().mockResolvedValue(undefined)
+    login = vi.fn().mockResolvedValue(undefined)
+    logout = vi.fn().mockResolvedValue(undefined)
+  },
+}))
+
+import {
+  isTerminalAuthExpiryError,
+  resolveIncomingRedirectHandling,
+  SolidSessionProvider,
+} from './solid-session-provider'
 
 describe('resolveIncomingRedirectHandling', () => {
   it('passes full href for OIDC silent session restores returning to /chat', () => {
@@ -51,5 +84,89 @@ describe('resolveIncomingRedirectHandling', () => {
       isDevicePairingUrl: false,
       redirectHandleUrl: href,
     })
+  })
+})
+
+describe('SolidSessionProvider session expiry events', () => {
+  afterEach(() => {
+    mockSessionEvents.removeAllListeners()
+  })
+
+  it('classifies terminal auth expiry errors without false positives on transient errors', () => {
+    expect(isTerminalAuthExpiryError('invalid_grant', 'Refresh token expired')).toBe(true)
+    expect(isTerminalAuthExpiryError('token_expired')).toBe(true)
+    expect(isTerminalAuthExpiryError('redirect', new Error('DPoP-bound access token expired'))).toBe(true)
+
+    expect(isTerminalAuthExpiryError('temporarily_unavailable', 'Try again')).toBe(false)
+    expect(isTerminalAuthExpiryError('server_error', 'HTTP 500')).toBe(false)
+    expect(isTerminalAuthExpiryError('redirect', new TypeError('Failed to fetch'))).toBe(false)
+    expect(isTerminalAuthExpiryError('login_required', 'Login required')).toBe(false)
+    expect(isTerminalAuthExpiryError('access_denied', 'Cancelled')).toBe(false)
+    expect(isTerminalAuthExpiryError('redirect', new Error('API Error 401: invalid_api_key'))).toBe(false)
+  })
+
+  it('subscribes to EVENTS.SESSION_EXPIRED and dispatches SOLID_SESSION_EXPIRED_EVENT', async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+
+    try {
+      render(
+        <SolidSessionProvider restorePreviousSession={false}>
+          <div>child</div>
+        </SolidSessionProvider>,
+      )
+
+      await waitFor(() => {
+        expect(mockSessionEvents.listenerCount('sessionExpired')).toBeGreaterThan(0)
+      })
+
+      act(() => {
+        mockSessionEvents.emit('sessionExpired')
+      })
+
+      expect(onExpired).toHaveBeenCalledTimes(1)
+      expect((onExpired.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+        reason: 'session-expired',
+        webId: mockSessionInfo.webId,
+      })
+    } finally {
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+    }
+  })
+
+  it('dispatches SOLID_SESSION_EXPIRED_EVENT on invalid_grant EVENTS.ERROR but ignores transient errors', async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+
+    try {
+      render(
+        <SolidSessionProvider restorePreviousSession={false}>
+          <div>child</div>
+        </SolidSessionProvider>,
+      )
+
+      await waitFor(() => {
+        expect(mockSessionEvents.listenerCount('error')).toBeGreaterThan(0)
+      })
+
+      act(() => {
+        mockSessionEvents.emit('error', 'server_error', 'HTTP 500')
+        mockSessionEvents.emit('error', 'redirect', new TypeError('Failed to fetch'))
+        mockSessionEvents.emit('error', 'access_denied', 'cancelled')
+      })
+      expect(onExpired).not.toHaveBeenCalled()
+
+      act(() => {
+        mockSessionEvents.emit('error', 'invalid_grant', 'Refresh token revoked')
+      })
+      expect(onExpired).toHaveBeenCalledTimes(1)
+      expect((onExpired.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+        reason: 'auth-error',
+        code: 'invalid_grant',
+        webId: mockSessionInfo.webId,
+      })
+    } finally {
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+    }
   })
 })
