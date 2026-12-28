@@ -57,6 +57,9 @@ const SetupView = lazy(() =>
 const DeviceApprovePage = lazy(() =>
   import('./modules/device/DeviceApprovePage').then((mod) => ({ default: mod.DeviceApprovePage })),
 )
+const InviteLandingPage = lazy(() =>
+  import('./modules/chat/features/invite/InviteLandingPage').then((mod) => ({ default: mod.InviteLandingPage })),
+)
 
 function RouteFallback() {
   return <div className="min-h-app-viewport bg-background" />
@@ -199,6 +202,25 @@ const deviceApproveRoute = createRoute({
   },
 })
 
+// Public group invite landing route (/invite/<token>?issuer=<encodedIssuerOrigin>)
+const inviteLandingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite/$token',
+  validateSearch: (search: Record<string, unknown>): { issuer?: string } => {
+    const raw = typeof search.issuer === 'string' ? search.issuer.trim() : ''
+    return raw ? { issuer: raw } : {}
+  },
+  component: function InviteLandingRouteComponent() {
+    const { token } = useParams({ from: inviteLandingRoute.id })
+    const { issuer } = useSearch({ from: inviteLandingRoute.id })
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <InviteLandingPage token={token} issuer={issuer} />
+      </Suspense>
+    )
+  },
+})
+
 function AuthCallbackRouteComponent() {
   const navigate = useNavigate()
   const { session } = useSession()
@@ -335,6 +357,7 @@ const routeTree = rootRoute.addChildren([
   ...devOnlyRoutes,
   setupRoute,
   deviceApproveRoute,
+  inviteLandingRoute,
   callbackRoute,
   homeRedirectRoute,
   microAppRoute,

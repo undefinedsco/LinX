@@ -46,6 +46,9 @@ vi.mock('@/modules/files/features/search/file-name-search', () => ({ useOpenFile
 vi.mock('@/modules/inbox', () => ({ GrantsView: () => <div>grants</div> }))
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/modules/contacts/domain/contact-projection', () => ({ formatModelLabel: (model?: string) => model ?? null }))
+vi.mock('../features/invite/GroupInviteLinkSection', () => ({
+  GroupInviteLinkSection: ({ roomName }: { roomName: string }) => <div>invite-links:{roomName}</div>,
+}))
 
 import { ChatRightSidebar } from './ChatRightSidebar'
 import { useWorkbenchDialogs } from '../features/conversation/workbench-dialogs'
@@ -127,6 +130,42 @@ describe('ChatRightSidebar (聊天信息)', () => {
     expect(screen.getByText('助手在这个群里')).toBeInTheDocument()
     expect(screen.queryByText('做事的方法')).not.toBeInTheDocument()
     expect(screen.getByText('退出群聊…')).toBeInTheDocument()
+  })
+
+  it('shows invite link section for owner Matrix group rooms only', () => {
+    identityState.value = identity('group', {
+      chat: {
+        id: 'chat-1',
+        starred: false,
+        muted: false,
+        participants: ['me', 'a', 'b'],
+        metadata: { protocols: { matrix: { roomId: '!room:example' } } },
+      },
+    })
+    const { unmount } = render(<ChatRightSidebar />)
+    expect(screen.getByText('invite-links:书店活动组')).toBeInTheDocument()
+    unmount()
+
+    identityState.value = identity('group', {
+      chat: {
+        id: 'chat-1',
+        starred: false,
+        muted: false,
+        participants: ['me', 'a', 'b'],
+        metadata: {
+          protocol: 'matrix',
+          sharedRoom: {
+            roomId: '!room:example',
+            storage: 'https://owner.example/',
+            roomContainer: 'https://owner.example/room/',
+            ownerChat: 'https://owner.example/room/index.ttl#this',
+            ownerThread: 'https://owner.example/room/t1.ttl#this',
+          },
+        },
+      },
+    })
+    render(<ChatRightSidebar />)
+    expect(screen.queryByText('invite-links:书店活动组')).not.toBeInTheDocument()
   })
 
   it('opens the chat dialogs from the 这段聊天 rows', () => {
