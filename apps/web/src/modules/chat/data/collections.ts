@@ -344,8 +344,20 @@ function hasHydratedChatMetadata(metadata: unknown): boolean {
   return isRecord(metadata)
     && (
       'memberRoles' in metadata
+      || 'source' in metadata
+      || 'surfaceRole' in metadata
+      || 'harnessId' in metadata
+      || 'hostHarness' in metadata
+      || 'protocols' in metadata
       || getSecretaryMetadata(metadata)?.linx?.role === 'secretary'
     )
+}
+
+function parseBooleanMetadataLiteral(value: string): boolean | string {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'true') return true
+  if (normalized === 'false') return false
+  return value
 }
 
 function buildChatIri(db: SolidDatabase, chatId: string | undefined): string | null {
@@ -553,17 +565,39 @@ async function hydrateChatRows(
       const metadataUrl = getUrl(thing, UDFS.metadata)
       if (metadataUrl) {
         const metadataThing = getThing(dataset, metadataUrl)
-        const memberRolesLiteral = metadataThing
-          ? getLiteral(metadataThing, UDFS.term('memberRoles'))
-          : null
-        if (memberRolesLiteral?.value) {
-          try {
-            nextRow.metadata = {
-              ...(isRecord(row.metadata) ? row.metadata : {}),
-              memberRoles: JSON.parse(memberRolesLiteral.value) as Record<string, 'owner' | 'admin' | 'member'>,
+        if (metadataThing) {
+          const existingMetadata = isRecord(row.metadata) ? row.metadata : {}
+          const hydratedMetadata: Record<string, unknown> = {}
+          const assignIfMissing = (key: string, value: unknown) => {
+            if (value === undefined || key in existingMetadata) return
+            hydratedMetadata[key] = value
+          }
+
+          for (const key of ['source', 'surfaceRole', 'harnessId', 'harnessName'] as const) {
+            const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+            if (raw) assignIfMissing(key, raw)
+          }
+
+          const hideableLiteral = getLiteral(metadataThing, UDFS.term('hideableAsWorker'))?.value
+          if (hideableLiteral !== undefined && hideableLiteral.trim()) {
+            assignIfMissing('hideableAsWorker', parseBooleanMetadataLiteral(hideableLiteral))
+          }
+
+          for (const key of ['memberRoles', 'protocols', 'hostHarness'] as const) {
+            const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+            if (!raw) continue
+            try {
+              assignIfMissing(key, JSON.parse(raw))
+            } catch (error) {
+              console.warn(`[chatOps] Failed to parse chat metadata ${key}:`, row.id, error)
             }
-          } catch (error) {
-            console.warn('[chatOps] Failed to parse chat metadata:', row.id, error)
+          }
+
+          if (Object.keys(hydratedMetadata).length > 0) {
+            nextRow.metadata = {
+              ...existingMetadata,
+              ...hydratedMetadata,
+            }
           }
         }
       }

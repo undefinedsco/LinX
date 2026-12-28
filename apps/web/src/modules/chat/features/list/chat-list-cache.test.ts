@@ -30,8 +30,39 @@ describe('chat-list-cache', () => {
 
     writeChatListCache(aliceWebId, aliceEntries, 1_000)
 
-    expect(readChatListCache(aliceWebId, 2_000)).toEqual(aliceEntries)
+    expect(readChatListCache(aliceWebId, 2_000)).toEqual(
+      aliceEntries.map((entry) => ({ ...entry, isMultiSessionWorker: false })),
+    )
     expect(readChatListCache(bobWebId, 2_000)).toBeNull()
+  })
+
+  it('round-trips isMultiSessionWorker and leaves missing legacy field as undefined', () => {
+    const webId = 'https://alice.example/profile/card#me'
+    const workerEntry = makeEntry('chats/worker', 'Worker Surface', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+    })
+    const regularEntry = makeEntry('chats/regular', 'Regular Chat', {
+      kind: 'person',
+      isMultiSessionWorker: false,
+    })
+
+    writeChatListCache(webId, [workerEntry, regularEntry], 1_000)
+    const loaded = readChatListCache(webId, 2_000)
+    expect(loaded?.[0]?.isMultiSessionWorker).toBe(true)
+    expect(loaded?.[1]?.isMultiSessionWorker).toBe(false)
+
+    // Legacy cache entry written before isMultiSessionWorker existed.
+    const { isMultiSessionWorker: _omitted, ...legacyEntry } = workerEntry
+    window.localStorage.setItem('linx:chat-list-cache:v1', JSON.stringify({
+      [webId]: {
+        cachedAt: 1_000,
+        entries: [legacyEntry],
+      },
+    }))
+    const legacyLoaded = readChatListCache(webId, 2_000)
+    expect(legacyLoaded).toHaveLength(1)
+    expect(legacyLoaded?.[0]?.isMultiSessionWorker).toBeUndefined()
   })
 
   it('expires stale snapshots after 7 days', () => {

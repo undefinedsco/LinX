@@ -85,6 +85,9 @@ export function readChatListCache(
     .map((entry) => ({
       ...entry,
       hideableAsWorker: Boolean(entry.hideableAsWorker),
+      isMultiSessionWorker: typeof entry.isMultiSessionWorker === 'boolean'
+        ? entry.isMultiSessionWorker
+        : undefined,
     }))
   return valid.length > 0 ? valid : null
 }
@@ -117,6 +120,7 @@ export function writeChatListCache(
       starred: entry.starred,
       isProtected: entry.isProtected,
       hideableAsWorker: Boolean(entry.hideableAsWorker),
+      isMultiSessionWorker: Boolean(entry.isMultiSessionWorker),
       canDelete: entry.canDelete,
       canLeave: entry.canLeave,
       sortTime: entry.sortTime,

@@ -13,6 +13,7 @@ const mutations = {
   deleteChat: { mutateAsync: vi.fn(), isPending: false },
 }
 const mockUseChatList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
+const mockUseThreadIndex = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
 const mockUseThreadList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
 vi.mock('../collections', () => ({
   LINX_DEFAULT_SECRETARY: { chatId: '__secretary__/index.ttl#this', title: 'LinX 助手' },
@@ -20,6 +21,7 @@ vi.mock('../collections', () => ({
     chat?.id === '__secretary__/index.ttl#this' || chat?.title === 'AI Secretary'
   ),
   useChatList: () => mockUseChatList(),
+  useThreadIndex: () => mockUseThreadIndex(),
   useThreadList: () => mockUseThreadList(),
   useChatMutations: () => mutations,
   useChatInit: () => ({ db: null, isReady: true }),
@@ -81,6 +83,7 @@ describe('ChatListPane', () => {
     online.value = true
     Object.assign(listState, { entries: [], isLoading: false, isError: false, isForbidden: false })
     mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
+    mockUseThreadIndex.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
     mockUseThreadList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
     mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector(storeState()))
   })
@@ -243,6 +246,36 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
     fireEvent.click(screen.getByRole('option', { name: 'Worker Surface' }))
     expect(selectChat).toHaveBeenCalledWith('hch_worker', { resetThread: true })
+  })
+
+  it('resets selected thread when opening a legacy cached unprotected assistant without isMultiSessionWorker', () => {
+    const legacyAssistant = entry({ id: 'legacy_assistant', title: 'Legacy Assistant', kind: 'assistant', isProtected: false })
+    expect(legacyAssistant.isMultiSessionWorker).toBeUndefined()
+    listState.entries = [legacyAssistant]
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('option', { name: 'Legacy Assistant' }))
+    expect(selectChat).toHaveBeenCalledWith('legacy_assistant', { resetThread: true })
+  })
+
+  it('resets selected thread when live chat or thread metadata identifies a multi-session worker', () => {
+    const cachedAsNonWorker = {
+      ...entry({ id: 'live_worker', title: 'Live Worker', kind: 'assistant', isProtected: false }),
+      isMultiSessionWorker: false,
+    }
+    listState.entries = [cachedAsNonWorker]
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'live_worker',
+        title: 'Live Worker',
+        metadata: { source: 'host-harness', surfaceRole: 'worker' },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('option', { name: 'Live Worker' }))
+    expect(selectChat).toHaveBeenCalledWith('live_worker', { resetThread: true })
   })
 
   it('keeps LinX 助手 sticky outside ScrollArea with pinned styling, Pin icon, and default logo avatar', () => {
