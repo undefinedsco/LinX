@@ -234,7 +234,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               <button
                 type="button"
                 aria-label={`切换模型，当前 ${identity.modelLabel}`}
-                title="切换模型与运行位置"
+                title="切换模型与偏好"
                 onClick={requestExecutionConditions}
                 className="inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-11"
               >
@@ -268,6 +268,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             >
               <ComposerPrimitive.AddAttachment
                 aria-label="附件"
+                onClick={() => setPlusOpen(false)}
                 className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl bg-muted/50 px-2 py-2.5 text-xs text-foreground transition-colors hover:bg-muted"
               >
                 <Paperclip className="h-5 w-5 text-muted-foreground" aria-hidden="true" />

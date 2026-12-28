@@ -97,7 +97,7 @@ function BranchPicker() {
 
 function shouldToggleToolbarFromTap(event: MouseEvent<HTMLElement>): boolean {
   const target = event.target instanceof Element ? event.target : null
-  if (target?.closest('a, button, summary, input, textarea, select, [role="button"], [role="menuitem"], [data-slot="action-bar"]')) {
+  if (target?.closest('a, button, summary, input, textarea, select, [role="button"], [role="menuitem"], [data-toolbar-touch-visible]')) {
     return false
   }
   const selection = typeof window !== 'undefined' ? window.getSelection?.()?.toString() : ''
