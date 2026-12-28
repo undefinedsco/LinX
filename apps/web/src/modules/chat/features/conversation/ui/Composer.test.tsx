@@ -83,6 +83,15 @@ describe('Composer tools', () => {
     fireEvent.click(button)
     expect(screen.queryByText('生成图片', { selector: '[cmdk-item]' })).not.toBeInTheDocument()
   })
+
+  it('renders a WeChat-style top divider and subtle input box border', () => {
+    render(<Harness />)
+    const input = screen.getByLabelText('消息')
+    const root = input.closest('form')
+    expect(root).not.toBeNull()
+    expect(root).toHaveClass('border-t')
+    expect(input).toHaveClass('rounded-lg', 'border')
+  })
 })
 
 describe('Composer / menu 项目记忆', () => {
