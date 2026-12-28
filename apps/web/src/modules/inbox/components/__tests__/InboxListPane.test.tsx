@@ -10,8 +10,13 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }))
 
+const mockMatrixInvitationListProps = vi.fn()
+
 vi.mock('@/modules/chat/components/MatrixInvitationList', () => ({
-  MatrixInvitationList: () => null,
+  MatrixInvitationList: (props: Record<string, unknown>) => {
+    mockMatrixInvitationListProps(props)
+    return null
+  },
 }))
 
 vi.mock('../../app/store', () => ({
@@ -170,7 +175,7 @@ describe('InboxListPane', () => {
     expect(screen.getByText('待批准')).toBeInTheDocument()
   })
 
-  it('switches between waiting and handled work, with the activity log at the bottom', () => {
+  it('switches between waiting and handled work, with the activity log inside the header overflow menu', () => {
     const setFilter = vi.fn()
     mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) =>
       selector({ filter: 'pending', setFilter, selectedItemId: null, selectItem: vi.fn() }))
@@ -178,13 +183,18 @@ describe('InboxListPane', () => {
 
     render(<InboxListPane />)
 
+    expect(mockMatrixInvitationListProps).toHaveBeenCalledWith(
+      expect.objectContaining({ hideWhenUnauthorized: true }),
+    )
     expect(screen.getByRole('button', { name: '待处理 1' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('没有要决定的事')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '活动记录' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '已处理' }))
     expect(setFilter).toHaveBeenCalledWith('done')
 
-    fireEvent.click(screen.getByRole('button', { name: '活动记录' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
+    fireEvent.click(screen.getByRole('menuitem', { name: '活动记录' }))
     expect(setFilter).toHaveBeenCalledWith('audit')
   })
 

@@ -175,6 +175,23 @@ describe('MatrixInvitationList', () => {
     expect(window.localStorage.getItem('linx:dismiss-matrix-invite-banner:v1')).toBe('true')
   })
 
+  it('returns null when unauthorized and hideWhenUnauthorized is true', () => {
+    mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+    const { container } = render(<MatrixInvitationList hideWhenUnauthorized />)
+
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button', { name: '授权群聊' })).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('linx:dismiss-matrix-invite-banner:v1')).toBeNull()
+  })
+
+  it('renders real invitations when authorized even if hideWhenUnauthorized is true', async () => {
+    mocks.loadMatrixInvitations.mockResolvedValue([INVITE])
+    render(<MatrixInvitationList hideWhenUnauthorized />)
+
+    expect(await screen.findByText('Alice Room')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '接受' })).toBeInTheDocument()
+  })
+
   it('renders nothing without an authorized access or database', () => {
     mocks.usePodInterfaceAccess.mockReturnValue(null)
     const { container } = render(<MatrixInvitationList />)

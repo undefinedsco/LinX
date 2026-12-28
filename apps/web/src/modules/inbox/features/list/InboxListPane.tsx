@@ -10,7 +10,7 @@ export function InboxListPane(props: MicroAppPaneProps) {
     <InboxList
       {...controller}
       compactNavigation={props.compactNavigation}
-      topSlot={<MatrixInvitationList onOpenChat={onOpenGroupChat} />}
+      topSlot={<MatrixInvitationList onOpenChat={onOpenGroupChat} hideWhenUnauthorized />}
     />
   )
 }

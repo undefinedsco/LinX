@@ -38,9 +38,11 @@ function readDismissedMatrixBanner(): boolean {
 export interface MatrixInvitationListProps {
   /** Optional callback after selecting a joined group chat (e.g. navigate from Inbox to /chat). */
   onOpenChat?: (chatId: string) => void
+  /** Hide the optional authorization banner when the person has not authorized group chat yet. */
+  hideWhenUnauthorized?: boolean
 }
 
-export function MatrixInvitationList({ onOpenChat }: MatrixInvitationListProps = {}) {
+export function MatrixInvitationList({ onOpenChat, hideWhenUnauthorized = false }: MatrixInvitationListProps = {}) {
   const matrixAccess = usePodInterfaceAccess()
   const { db } = useSolidDatabase()
   const [invitations, setInvitations] = useState<MatrixRoomInvitation[]>([])
@@ -150,7 +152,7 @@ export function MatrixInvitationList({ onOpenChat }: MatrixInvitationListProps =
     )
   }
   if (!authorized) {
-    if (bannerDismissed) return null
+    if (hideWhenUnauthorized || bannerDismissed) return null
     const dismissBanner = () => {
       setBannerDismissed(true)
       try {
