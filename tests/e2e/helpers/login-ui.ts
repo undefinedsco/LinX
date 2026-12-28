@@ -23,11 +23,43 @@ export async function openLoginMethods(page: Page): Promise<void> {
   }
 }
 
-export async function selectLoginSpace(page: Page, space: 'cloud' | 'local'): Promise<void> {
-  await openLoginMethods(page)
-  const label = space === 'cloud' ? /(中国站|国际站|云端空间)/ : /本机空间/
+const CLOUD_PROVIDER_PATTERN = /(中国站|国际站|云端空间)/
+
+export async function selectLoginSpace(
+  page: Page,
+  space: 'cloud' | 'local',
+  preferredUrl?: string,
+): Promise<void> {
   const dialog = getLoginDialog(page)
-  await dialog.getByRole('option', { name: label }).first().click()
+  await expect(dialog).toBeVisible({ timeout: 15_000 })
+  const trigger = dialog.getByRole('button', { name: '选择空间服务' })
+
+  if (space === 'cloud') {
+    if (preferredUrl) {
+      const host = new URL(preferredUrl).host
+      await openLoginMethods(page)
+      const byHost = dialog.getByRole('option', { name: host })
+      if ((await byHost.count()) > 0) {
+        await byHost.first().click()
+      } else {
+        await dialog.getByRole('option', { name: CLOUD_PROVIDER_PATTERN }).first().click()
+      }
+      await dialog.getByRole('button', { name: '继续' }).click()
+      return
+    }
+    const currentText = (await trigger.textContent()) ?? ''
+    if (CLOUD_PROVIDER_PATTERN.test(currentText)) {
+      await dialog.getByRole('button', { name: '继续' }).click()
+      return
+    }
+    await openLoginMethods(page)
+    await dialog.getByRole('option', { name: CLOUD_PROVIDER_PATTERN }).first().click()
+    await dialog.getByRole('button', { name: '继续' }).click()
+    return
+  }
+
+  await openLoginMethods(page)
+  await dialog.getByRole('option', { name: /本机空间/ }).first().click()
   await dialog.getByRole('button', { name: '继续' }).click()
 }
 
