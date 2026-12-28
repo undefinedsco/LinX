@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { FilesDetail, FilesEntry } from '../../domain/resource/resource-model'
-import type { FolderChildCollectionRow } from '../../domain/folder/folder-detail-model'
+import {
+  projectFolderChildCollectionChrome,
+  type FolderChildCollectionRow,
+  type FolderChildCollectionChrome,
+} from '../../domain/folder/folder-detail-model'
 import { FolderDetailTreeView } from './FolderDetailTreeView'
 
 function entry(name: string, kind: FilesEntry['kind'] = 'resource'): FilesEntry {
@@ -41,11 +45,13 @@ function row(child: FilesEntry): FolderChildCollectionRow {
 
 function renderView({
   children,
+  collectionChrome = { ariaLabel: 'Folder list view', sortHeaders: [] },
   onOpen = vi.fn(),
   onSelect = vi.fn(),
   onKeyboardSelect = vi.fn(),
 }: {
   children: FilesEntry[]
+  collectionChrome?: FolderChildCollectionChrome
   onOpen?: ReturnType<typeof vi.fn>
   onSelect?: ReturnType<typeof vi.fn>
   onKeyboardSelect?: ReturnType<typeof vi.fn>
@@ -57,7 +63,7 @@ function renderView({
       selectedUris={new Set()}
       sort={{ key: 'name', direction: 'asc' }}
       actionMenu={{ items: [] }}
-      collectionChrome={{ ariaLabel: 'Folder list view', sortHeaders: [] }}
+      collectionChrome={collectionChrome}
       onSortKey={vi.fn()}
       onSelect={onSelect}
       onKeyboardSelect={onKeyboardSelect}
@@ -107,5 +113,30 @@ describe('FolderDetailTreeView', () => {
 
     fireEvent.keyDown(guideButton, { key: 'Enter' })
     expect(onOpen).toHaveBeenCalledWith(guide, 'enter')
+  })
+
+  it('uses responsive two-column mobile layout and hides modified/size columns below sm', () => {
+    const docs = entry('docs', 'container')
+    const { container } = renderView({
+      children: [docs],
+      collectionChrome: projectFolderChildCollectionChrome('list'),
+    })
+
+    const header = screen.getByRole('button', { name: '按名称排序' }).parentElement
+    expect(header).toHaveClass('grid-cols-[minmax(0,1fr)_auto]', 'sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]')
+
+    expect(screen.getByRole('button', { name: '按名称排序' })).not.toHaveClass('hidden')
+    expect(screen.getByRole('button', { name: '按类型排序' })).not.toHaveClass('hidden')
+    expect(screen.getByRole('button', { name: '按修改排序' })).toHaveClass('hidden', 'sm:block')
+    expect(screen.getByRole('button', { name: '按大小排序' })).toHaveClass('hidden', 'sm:block')
+
+    const itemRow = container.querySelector('[data-folder-tree-item="true"]')
+    expect(itemRow).toHaveClass('min-h-10', 'sm:h-7', 'grid-cols-[minmax(0,1fr)_auto]', 'sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]')
+
+    const cells = itemRow?.querySelectorAll(':scope > span') ?? []
+    expect(cells).toHaveLength(3)
+    expect(cells[0]).not.toHaveClass('hidden')
+    expect(cells[1]).toHaveClass('hidden', 'sm:block')
+    expect(cells[2]).toHaveClass('hidden', 'sm:block')
   })
 })
