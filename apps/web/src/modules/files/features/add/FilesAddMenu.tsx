@@ -81,7 +81,7 @@ export function FilesAddMenu({
             type="button"
             aria-label={addMenu.menu.triggerLabel}
             title={addMenu.menu.triggerLabel}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
           >
             <Plus strokeWidth={1.5} className="h-3.5 w-3.5" />
           </button>

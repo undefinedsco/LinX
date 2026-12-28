@@ -138,16 +138,18 @@ export function resolveFolderChildTransferDestination({
 export function resolveFolderChildOpenDecision(
   child: FilesEntry,
   trigger: FolderChildOpenTrigger,
+  options: { singleTapOpen?: boolean } = {},
 ): FolderChildOpenDecision {
   const openMode = getFilesEntryOpenMode(child)
 
-  // R6: a single click only selects the row; it must never navigate the workspace to the file page.
-  if (trigger === 'click') return { type: 'noop' }
+  // R6: on desktop a single click only selects the row; on compact/touch viewports
+  // single tap opens the folder or card directly.
+  if (trigger === 'click' && !options.singleTapOpen) return { type: 'noop' }
 
   if (openMode === 'browse-container') {
     return { type: 'browse-container', treeNodeId: createContainerNodeId(child.uri) }
   }
 
-  // R6: double click / Enter opens the card popup for files and tables alike.
+  // R6: double click / Enter (or compact/touch single tap) opens the card popup for files and tables alike.
   return { type: 'open-card', uri: child.uri }
 }

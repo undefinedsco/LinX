@@ -86,6 +86,31 @@ export function FolderDetailPreview({
         }))}
         activeViewId={viewModeOptions.find((option) => option.active)?.mode ?? 'list'}
         onSelectView={setViewMode}
+        rightActions={contentState.kind !== 'empty' ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs max-md:min-h-11"
+              onClick={() => folderOperation.openOperation({ type: 'create-markdown' })}
+            >
+              <FilePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              新建文件
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs max-md:min-h-11"
+              disabled={folderUpload.uploadPending}
+              onClick={folderUpload.openUploadPicker}
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              上传文件
+            </Button>
+          </>
+        ) : undefined}
       />
       <input
         ref={folderUpload.uploadInputRef}
@@ -138,7 +163,7 @@ export function FolderDetailPreview({
       ) : null}
       {contentState.kind === 'empty' ? (
         <FilesEmptyState
-          title="当前容器为空"
+          title="这个文件夹是空的"
           description={contentState.emptyState.message}
           action={(
             <div className="flex items-center gap-2">
@@ -146,7 +171,7 @@ export function FolderDetailPreview({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 text-xs"
+                className="h-7 gap-1.5 text-xs max-md:min-h-11"
                 onClick={() => folderOperation.openOperation({ type: 'create-markdown' })}
               >
                 <FilePlus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -156,7 +181,7 @@ export function FolderDetailPreview({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 text-xs"
+                className="h-7 gap-1.5 text-xs max-md:min-h-11"
                 disabled={folderUpload.uploadPending}
                 onClick={folderUpload.openUploadPicker}
               >

@@ -29,13 +29,18 @@ export function FolderChildOperationSheet({
   const confirmChrome = projectFolderChildOperationConfirmChrome({ sheet, pending })
 
   return (
-    <div className="fixed inset-x-0 top-16 z-50 flex justify-center px-4">
+    <div
+      data-testid="folder-operation-backdrop"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-background/60 backdrop-blur-[1px] sm:items-center sm:p-4"
+      onClick={onClose}
+    >
       <div
         role="dialog"
-        aria-modal="false"
+        aria-modal="true"
         aria-labelledby="folder-child-operation-title"
         aria-describedby="folder-child-operation-description"
-        className="w-[min(420px,calc(100vw-32px))] rounded-xl border border-border/70 bg-popover p-4 text-popover-foreground shadow-xl"
+        className="w-full rounded-t-2xl border border-border/70 bg-popover p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-popover-foreground shadow-xl sm:w-[min(420px,calc(100vw-32px))] sm:rounded-xl sm:pb-4"
+        onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
@@ -57,7 +62,7 @@ export function FolderChildOperationSheet({
             <h2 id="folder-child-operation-title" className="text-sm font-semibold leading-5">
               {sheet.title}
             </h2>
-            <p id="folder-child-operation-description" className="line-clamp-2 break-all text-xs text-muted-foreground">
+            <p id="folder-child-operation-description" className="line-clamp-2 break-words text-xs text-muted-foreground">
               {sheet.description}
             </p>
           </div>
@@ -72,7 +77,7 @@ export function FolderChildOperationSheet({
                 autoFocus
                 value={value}
                 onChange={(event) => onValueChange(event.target.value)}
-                className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 sm:h-8"
               />
               {validationMessage ? (
                 <p className="text-[11px] text-destructive">{validationMessage}</p>
@@ -82,7 +87,7 @@ export function FolderChildOperationSheet({
           <div className="mt-4 flex justify-end gap-2">
             <button
               type="button"
-              className="h-8 rounded-md px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="min-h-11 rounded-md px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:h-8 sm:min-h-0"
               onClick={onClose}
             >
               取消
@@ -90,7 +95,7 @@ export function FolderChildOperationSheet({
             <button
               type="submit"
               className={cn(
-                'h-8 rounded-md px-3 text-xs font-medium text-primary-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                'min-h-11 rounded-md px-3 text-xs font-medium text-primary-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:min-h-0',
                 sheet.confirmTone === 'destructive' ? 'bg-destructive hover:bg-destructive/90' : 'bg-primary hover:bg-primary/90',
               )}
               disabled={confirmDisabled}

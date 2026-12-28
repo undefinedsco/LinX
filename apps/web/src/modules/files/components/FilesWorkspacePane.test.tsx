@@ -301,4 +301,62 @@ describe('FilesWorkspacePane', () => {
     expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
   })
 
+  it('syncs compact file detail navigation with browser history pushState and popstate', async () => {
+    const pushStateSpy = vi.spyOn(window.history, 'pushState')
+    render(<FilesWorkspacePane theme="light" compact />)
+
+    act(() => {
+      useFilesStore.getState().selectFile('https://pod.example/.data/workspaces/ws-1/cards/note.md')
+    })
+
+    await waitFor(() => {
+      expect(pushStateSpy).toHaveBeenCalled()
+    })
+    expect(window.history.state?.__linxFilesNav).toEqual({
+      selectedFileId: 'https://pod.example/.data/workspaces/ws-1/cards/note.md',
+      selectedTreeNodeId: 'container:https://pod.example/.data/workspaces/ws-1/cards/',
+      depth: 1,
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))
+    })
+
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+    })
+    pushStateSpy.mockRestore()
+  })
+
+  it('steps up folder navigation on popstate in compact mode', async () => {
+    const rootNode = 'container:https://pod.example/.data/workspaces/ws-1/cards/'
+    const subUri = 'https://pod.example/.data/workspaces/ws-1/cards/sub/'
+    const subNode = `container:${subUri}`
+    useFilesStore.setState({ selectedTreeNodeId: rootNode, selectedFileId: null, folderHistory: [] })
+
+    render(<FilesWorkspacePane theme="light" compact />)
+
+    act(() => {
+      useFilesStore.getState().enterFolder({ treeNodeId: subNode, containerUri: subUri })
+    })
+
+    await waitFor(() => {
+      expect(window.history.state?.__linxFilesNav).toEqual({
+        selectedFileId: subUri,
+        selectedTreeNodeId: subNode,
+        depth: 2,
+      })
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', {
+        state: { __linxFilesNav: { selectedFileId: null, selectedTreeNodeId: rootNode, depth: 0 } },
+      }))
+    })
+
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedTreeNodeId).toBe(rootNode)
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+    })
+  })
 })

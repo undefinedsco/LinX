@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { FilesDetail, FilesEntry } from '../../domain/resource/resource-model'
 import {
@@ -45,12 +45,14 @@ function row(child: FilesEntry): FolderChildCollectionRow {
 
 function renderView({
   children,
+  actionMenu = { items: [] },
   collectionChrome = { ariaLabel: 'Folder list view', sortHeaders: [] },
   onOpen = vi.fn(),
   onSelect = vi.fn(),
   onKeyboardSelect = vi.fn(),
 }: {
   children: FilesEntry[]
+  actionMenu?: { items: Array<{ kind: 'open' | 'copy-uri' | 'rename' | 'copy' | 'move' | 'delete'; label: string }> }
   collectionChrome?: FolderChildCollectionChrome
   onOpen?: ReturnType<typeof vi.fn>
   onSelect?: ReturnType<typeof vi.fn>
@@ -62,7 +64,7 @@ function renderView({
       rows={children.map(row)}
       selectedUris={new Set()}
       sort={{ key: 'name', direction: 'asc' }}
-      actionMenu={{ items: [] }}
+      actionMenu={actionMenu}
       collectionChrome={collectionChrome}
       onSortKey={vi.fn()}
       onSelect={onSelect}
@@ -80,6 +82,29 @@ function renderView({
 }
 
 describe('FolderDetailTreeView', () => {
+  const originalMatchMedia = window.matchMedia
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    })
+  })
+
+  function mockCompactMatchMedia(matches: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: matches && (query.includes('max-width: 699px') || query.includes('pointer: coarse')),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    })
+  }
+
   it('renders folder rows without disclosure controls', () => {
     renderView({ children: [entry('docs', 'container')] })
 
@@ -138,5 +163,33 @@ describe('FolderDetailTreeView', () => {
     expect(cells[0]).not.toHaveClass('hidden')
     expect(cells[1]).toHaveClass('hidden', 'sm:block')
     expect(cells[2]).toHaveClass('hidden', 'sm:block')
+  })
+
+  it('opens folders and files on single tap and shows a 44x44 more button on compact/touch viewports', () => {
+    mockCompactMatchMedia(true)
+    const docs = entry('docs', 'container')
+    const guide = entry('guide.md')
+    const { onOpen } = renderView({
+      children: [docs, guide],
+      actionMenu: {
+        items: [
+          { kind: 'open', label: '打开' },
+          { kind: 'rename', label: '重命名' },
+        ],
+      },
+      collectionChrome: projectFolderChildCollectionChrome('list'),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^docs$/ }))
+    expect(onOpen).toHaveBeenCalledWith(docs, 'click', { singleTapOpen: true })
+
+    fireEvent.click(screen.getByRole('button', { name: /^guide$/ }))
+    expect(onOpen).toHaveBeenCalledWith(guide, 'click', { singleTapOpen: true })
+
+    const docsMore = screen.getByRole('button', { name: '更多 docs 操作' })
+    expect(docsMore).toHaveClass('min-h-11', 'min-w-11')
+    onOpen.mockClear()
+    fireEvent.click(docsMore)
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })

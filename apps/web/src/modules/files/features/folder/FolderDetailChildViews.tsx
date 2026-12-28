@@ -1,5 +1,5 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { FileText, FolderOpen } from 'lucide-react'
+import { FileText, FolderOpen, MoreHorizontal } from 'lucide-react'
 
 import {
   ContextMenu,
@@ -8,6 +8,13 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
 import type { FolderChildOpenTrigger } from '../../domain/folder/folder-child-open'
@@ -24,6 +31,7 @@ import { useFilesAgentNames } from '../../data/queries/agent-name-queries'
 import { projectEntryDisplayName } from '../../domain/list/explorer-virtual-entries'
 import type { FilesEntry } from '../../domain/resource/resource-model'
 import { AiDraftDot } from '../../ui/AiDraftDot'
+import { useIsCompactOrTouch } from '../../ui/useIsCompactOrTouch'
 
 export type FolderChildCollectionViewMode = FolderDetailCollectionViewMode
 
@@ -106,7 +114,7 @@ export function FolderChildCollectionView({
   onSelect: (child: FilesEntry, event: ReactMouseEvent<HTMLButtonElement>) => void
   onKeyboardSelect: (child: FilesEntry) => void
   onContextMenuSelect: (child: FilesEntry) => void
-  onOpen: (child: FilesEntry, trigger: FolderChildOpenTrigger) => void
+  onOpen: (child: FilesEntry, trigger: FolderChildOpenTrigger, options?: { singleTapOpen?: boolean }) => void
   onCopyUri: (child: FilesEntry) => void
   onRename: (child: FilesEntry) => void
   onCopy: (child: FilesEntry) => void
@@ -114,6 +122,8 @@ export function FolderChildCollectionView({
   onDelete: (child: FilesEntry) => void
 }) {
   const agentNames = useFilesAgentNames()
+  const isCompactOrTouch = useIsCompactOrTouch()
+  const showTouchActionButton = isCompactOrTouch && actionMenu.items.length > 0
   const handleChildKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, child: FilesEntry) => {
     const navigationPlan = projectFolderChildKeyboardNavigationPlan({
       currentChildUri: child.uri,
@@ -174,53 +184,122 @@ export function FolderChildCollectionView({
       aria-label={collectionChrome.ariaLabel}
     >
       {viewMode === 'list' ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border/25 bg-muted/20 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]">
+        <div
+          className={cn(
+            'grid gap-3 border-b border-border/25 bg-muted/20 px-3 py-1.5 text-[10px] font-medium uppercase text-muted-foreground',
+            showTouchActionButton
+              ? 'grid-cols-[minmax(0,1fr)_auto_44px] sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px_44px]'
+              : 'grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.4fr)_112px_112px_72px]',
+          )}
+        >
           {collectionChrome.sortHeaders.map((header) => (
             <FolderSortHeaderButton key={header.key} sort={sort} header={header} onSortKey={onSortKey} />
           ))}
+          {showTouchActionButton ? <span aria-hidden="true" /> : null}
         </div>
       ) : null}
       {rows.map((row) => {
         const child = row.entry
+        const displayName = projectEntryDisplayName(child, agentNames)
         const ChildIcon = folderChildIconByKind[row.iconKind]
+
+        const rowButton = (
+          <button
+            data-folder-child-row="true"
+            className={cn(
+              folderChildButtonClassName({
+                selected: selectedUris.has(child.uri),
+                viewMode,
+              }),
+              showTouchActionButton && viewMode === 'list' && 'min-w-0 flex-1 border-b-0 pr-0',
+              showTouchActionButton && viewMode === 'icons' && 'w-full',
+            )}
+            onClick={(event) => {
+              onSelect(child, event)
+              const isMultiSelectGesture = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+              if (isMultiSelectGesture) return
+              if (isCompactOrTouch) {
+                onOpen(child, 'click', { singleTapOpen: true })
+                return
+              }
+              if (child.kind !== 'container') onOpen(child, 'click')
+            }}
+            onContextMenu={() => onContextMenuSelect(child)}
+            onDoubleClick={() => onOpen(child, 'double-click')}
+            onKeyDown={(event) => handleChildKeyDown(event, child)}
+          >
+            {viewMode === 'icons' ? (
+              <>
+                <ChildIcon className="h-5 w-5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate text-foreground/80" title={child.name}>{displayName}</span>
+                {unconfirmedUris?.has(child.uri) ? <AiDraftDot /> : null}
+              </>
+            ) : (
+              <>
+                <span className="flex min-w-0 items-center gap-2">
+                  <ChildIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate text-foreground/80" title={child.name}>{displayName}</span>
+                  {unconfirmedUris?.has(child.uri) ? <AiDraftDot showText /> : null}
+                </span>
+                <span className="truncate text-right text-muted-foreground sm:text-left">{row.typeLabel}</span>
+                <span className="hidden truncate text-muted-foreground sm:block">{row.modifiedLabel}</span>
+                <span className="hidden text-right text-muted-foreground sm:block">{row.sizeLabel}</span>
+              </>
+            )}
+          </button>
+        )
+
+        const actionDropdown = showTouchActionButton ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`更多 ${displayName} 操作`}
+                title="更多操作"
+                className={cn(
+                  'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+                  viewMode === 'icons' && 'absolute right-0.5 top-0.5',
+                )}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+              {actionMenu.items.map((item) => (
+                <Fragment key={item.kind}>
+                  {item.separatorBefore ? <DropdownMenuSeparator /> : null}
+                  <DropdownMenuItem
+                    className={item.destructive ? 'text-destructive focus:text-destructive' : undefined}
+                    onSelect={() => handleAction(item.kind, child)}
+                  >
+                    {item.label}
+                  </DropdownMenuItem>
+                </Fragment>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null
 
         return (
         <ContextMenu key={child.uri}>
           <ContextMenuTrigger asChild>
-            <button
-              data-folder-child-row="true"
-              className={folderChildButtonClassName({
-                selected: selectedUris.has(child.uri),
-                viewMode,
-              })}
-              onClick={(event) => {
-                onSelect(child, event)
-                const isMultiSelectGesture = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
-                if (child.kind !== 'container' && !isMultiSelectGesture) onOpen(child, 'click')
-              }}
-              onContextMenu={() => onContextMenuSelect(child)}
-              onDoubleClick={() => onOpen(child, 'double-click')}
-              onKeyDown={(event) => handleChildKeyDown(event, child)}
-            >
-              {viewMode === 'icons' ? (
-                <>
-                  <ChildIcon className="h-5 w-5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate text-foreground/80" title={child.name}>{projectEntryDisplayName(child, agentNames)}</span>
-                  {unconfirmedUris?.has(child.uri) ? <AiDraftDot /> : null}
-                </>
-              ) : (
-                <>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ChildIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-foreground/80" title={child.name}>{projectEntryDisplayName(child, agentNames)}</span>
-                    {unconfirmedUris?.has(child.uri) ? <AiDraftDot showText /> : null}
-                  </span>
-                  <span className="truncate text-right text-muted-foreground sm:text-left">{row.typeLabel}</span>
-                  <span className="hidden truncate text-muted-foreground sm:block">{row.modifiedLabel}</span>
-                  <span className="hidden text-right text-muted-foreground sm:block">{row.sizeLabel}</span>
-                </>
-              )}
-            </button>
+            {showTouchActionButton ? (
+              <div
+                className={cn(
+                  viewMode === 'icons'
+                    ? 'relative'
+                    : cn(
+                        'flex items-center border-b border-border/20 last:border-0 hover:bg-layout-list-hover',
+                        selectedUris.has(child.uri) && 'bg-primary/10',
+                      ),
+                )}
+              >
+                {rowButton}
+                {actionDropdown}
+              </div>
+            ) : rowButton}
           </ContextMenuTrigger>
           <ContextMenuContent className="w-40">
             {actionMenu.items.map((item) => (

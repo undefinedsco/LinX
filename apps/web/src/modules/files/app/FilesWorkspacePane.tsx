@@ -21,6 +21,7 @@ import { useFilesStore } from './store'
 import { structuredSubjectRouteFromBrowser, structuredSubjectRouteFromSearchObject } from './route-state'
 import { useFilesRouteBridge } from './FilesRouteContext'
 import { FilesPrivateCloudBenchmark } from './FilesPrivateCloudBenchmark'
+import { navigateFilesBack, useFilesHistorySync } from './useFilesHistorySync'
 
 const FileDetailPane = lazy(() =>
   import('../features/detail/FileDetailPane').then((mod) => ({ default: mod.FileDetailPane })),
@@ -102,6 +103,7 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
   const returnToStructuredSubject = useFilesStore((state) => state.returnToStructuredSubject)
   const filesRouteBridge = useFilesRouteBridge()
   const compactDetailActive = Boolean(selectedFileId)
+  useFilesHistorySync({ compact })
   useEffect(() => {
     useShellStore.getState().setCompactDetailActive(compact && compactDetailActive)
     return () => {
@@ -200,8 +202,8 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 gap-1 rounded-md px-2 text-xs"
-            onClick={() => selectFile(null)}
+            className="h-8 gap-1 rounded-md px-2 text-xs max-md:min-h-11 max-md:min-w-11"
+            onClick={() => navigateFilesBack({ compact, selectFile })}
             aria-label="返回文件列表"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -213,7 +215,7 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 max-md:min-h-11 max-md:min-w-11"
             onClick={openCompactTree}
             aria-label="浏览文件夹"
             title="浏览文件夹"

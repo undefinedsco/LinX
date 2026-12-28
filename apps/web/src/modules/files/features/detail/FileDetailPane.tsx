@@ -144,7 +144,7 @@ export function FileDetailPane({ compact = false }: { compact?: boolean } = {}) 
     return (
       <FilesEmptyState
         title={detailErrorState?.title ?? '选择一个文件查看详情'}
-        description={detailErrorState?.description ?? '从左侧资源树选择一个文件。'}
+        description={detailErrorState?.description ?? (compact ? '点开任意文件查看内容' : '在左边选一个文件查看')}
         action={detailErrorState ? (
           <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={retryDetail}>
             重新读取
