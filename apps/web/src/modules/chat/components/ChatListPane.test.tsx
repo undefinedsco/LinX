@@ -127,16 +127,22 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
     const toggle = screen.getByRole('button', { name: '隐藏 Worker' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle).toHaveAttribute('data-icon', 'eye')
+    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle).toHaveAttribute('data-icon', 'eye-off')
+    expect(toggle).toHaveAttribute('title', '显示 Worker')
     expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle).toHaveAttribute('data-icon', 'eye')
+    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
   })
 
