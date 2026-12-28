@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useInboxStore } from '../../app/store'
 import { useInboxItems, useInboxSummary, useResolveInboxApproval } from '../../data/collections'
@@ -40,6 +41,17 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
   const { takeOver } = useAutoJudgeActions()
   const [now, setNow] = useState(() => new Date())
   const online = useBrowserOnline()
+  const matrixAccess = usePodInterfaceAccess()
+  const [showMatrixAuth, setShowMatrixAuth] = useState(false)
+  const [matrixAuthorized, setMatrixAuthorized] = useState(() => Boolean(matrixAccess?.get()))
+
+  useEffect(() => {
+    const authorized = Boolean(matrixAccess?.get())
+    setMatrixAuthorized(authorized)
+    if (!matrixAccess || authorized) {
+      setShowMatrixAuth(false)
+    }
+  }, [matrixAccess])
 
   useInboxAutoJudgeSweep()
   useEffect(() => {
@@ -127,6 +139,21 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
   }, [navigate])
 
+  const onEnableGroupInvites = useCallback(() => {
+    setShowMatrixAuth(true)
+  }, [])
+
+  const onDismissMatrixAuth = useCallback(() => {
+    setShowMatrixAuth(false)
+  }, [])
+
+  const onMatrixAuthorized = useCallback(() => {
+    setMatrixAuthorized(true)
+    setShowMatrixAuth(false)
+  }, [])
+
+  const canEnableGroupInvites = Boolean(matrixAccess) && !matrixAuthorized && !showMatrixAuth
+
   return {
     filter,
     setFilter,
@@ -141,6 +168,10 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     onRejectWaiting: (id: string) => decideWaiting(id, 'rejected'),
     onTakeOverWaiting: takeOverWaiting,
     onOpenGroupChat: openGroupChat,
+    hideMatrixAuthBanner: !showMatrixAuth,
+    onEnableGroupInvites: canEnableGroupInvites ? onEnableGroupInvites : undefined,
+    onDismissMatrixAuth,
+    onMatrixAuthorized,
     selectedIndex,
     onItemKeyDown,
     registerItemRef,

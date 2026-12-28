@@ -40,9 +40,18 @@ export interface MatrixInvitationListProps {
   onOpenChat?: (chatId: string) => void
   /** Hide the optional authorization banner when the person has not authorized group chat yet. */
   hideWhenUnauthorized?: boolean
+  /** Optional callback when the person dismisses the revealed authorization banner. */
+  onDismiss?: () => void
+  /** Optional callback once group chat authorization succeeds. */
+  onAuthorized?: () => void
 }
 
-export function MatrixInvitationList({ onOpenChat, hideWhenUnauthorized = false }: MatrixInvitationListProps = {}) {
+export function MatrixInvitationList({
+  onOpenChat,
+  hideWhenUnauthorized = false,
+  onDismiss,
+  onAuthorized,
+}: MatrixInvitationListProps = {}) {
   const matrixAccess = usePodInterfaceAccess()
   const { db } = useSolidDatabase()
   const [invitations, setInvitations] = useState<MatrixRoomInvitation[]>([])
@@ -82,6 +91,7 @@ export function MatrixInvitationList({ onOpenChat, hideWhenUnauthorized = false 
     try {
       await matrixAccess.authorize()
       setNativeGrant(false)
+      onAuthorized?.()
       await load()
     } catch (cause) {
       if (cause instanceof MatrixInterfaceAuthorizeUnavailableError) {
@@ -101,6 +111,7 @@ export function MatrixInvitationList({ onOpenChat, hideWhenUnauthorized = false 
     try {
       await matrixAccess.importAuthorization(credential)
       setNativeGrant(false)
+      onAuthorized?.()
       await load()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '访问凭据没有生效。')
@@ -152,8 +163,12 @@ export function MatrixInvitationList({ onOpenChat, hideWhenUnauthorized = false 
     )
   }
   if (!authorized) {
-    if (hideWhenUnauthorized || bannerDismissed) return null
+    if (hideWhenUnauthorized || (!onDismiss && bannerDismissed)) return null
     const dismissBanner = () => {
+      if (onDismiss) {
+        onDismiss()
+        return
+      }
       setBannerDismissed(true)
       try {
         window.localStorage.setItem(DISMISS_MATRIX_INVITE_BANNER_KEY, 'true')

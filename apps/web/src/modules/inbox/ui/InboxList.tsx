@@ -30,6 +30,8 @@ export interface InboxListProps {
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
   /** No network (W7b): requests can be read but not decided. */
   offline?: boolean
+  /** Optional callback to reveal group chat invitation authorization from the overflow menu. */
+  onEnableGroupInvites?: () => void
   /** Compact mobile utility trigger rendered at the right of the header. */
   compactNavigation?: ReactNode
   /** Optional banner slot rendered at the top of the inbox list (e.g. group chat invitations). */
@@ -104,6 +106,7 @@ export function InboxList({
   onItemKeyDown,
   registerItemRef,
   offline = false,
+  onEnableGroupInvites,
   compactNavigation,
   topSlot,
 }: InboxListProps) {
@@ -151,6 +154,11 @@ export function InboxList({
                 <DropdownMenuItem onSelect={() => setFilter('audit')}>
                   活动记录
                 </DropdownMenuItem>
+                {onEnableGroupInvites ? (
+                  <DropdownMenuItem onSelect={onEnableGroupInvites}>
+                    开启群聊邀请
+                  </DropdownMenuItem>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
             {compactNavigation}

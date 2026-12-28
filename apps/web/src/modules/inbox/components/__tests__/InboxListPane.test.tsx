@@ -5,9 +5,14 @@ const mockNavigate = vi.fn()
 const mockUseInboxStore = vi.fn()
 const mockUseInboxItems = vi.fn()
 const mockUseInboxSummary = vi.fn()
+const mockUsePodInterfaceAccess = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
+}))
+
+vi.mock('@/lib/matrix/usePodInterfaceAccess', () => ({
+  usePodInterfaceAccess: () => mockUsePodInterfaceAccess(),
 }))
 
 const mockMatrixInvitationListProps = vi.fn()
@@ -62,6 +67,10 @@ describe('InboxListPane', () => {
       total: 2,
       pending: 1,
       audit: 2,
+    })
+
+    mockUsePodInterfaceAccess.mockReturnValue({
+      get: () => null,
     })
   })
 
@@ -194,8 +203,43 @@ describe('InboxListPane', () => {
     expect(setFilter).toHaveBeenCalledWith('done')
 
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
+    expect(screen.getByRole('menuitem', { name: '开启群聊邀请' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: '活动记录' }))
     expect(setFilter).toHaveBeenCalledWith('audit')
+  })
+
+  it('reveals group chat authorization when 开启群聊邀请 is selected from the overflow menu', () => {
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) =>
+      selector({ filter: 'pending', setFilter: vi.fn(), selectedItemId: null, selectItem: vi.fn() }))
+    mockUseInboxItems.mockReturnValue({ data: [], isLoading: false })
+
+    render(<InboxListPane />)
+
+    expect(mockMatrixInvitationListProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hideWhenUnauthorized: true }),
+    )
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
+    fireEvent.click(screen.getByRole('menuitem', { name: '开启群聊邀请' }))
+
+    expect(mockMatrixInvitationListProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hideWhenUnauthorized: false }),
+    )
+  })
+
+  it('hides 开启群聊邀请 in the overflow menu once authorized', () => {
+    mockUsePodInterfaceAccess.mockReturnValue({
+      get: () => ({ apiKey: 'sk-bob' }),
+    })
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) =>
+      selector({ filter: 'pending', setFilter: vi.fn(), selectedItemId: null, selectItem: vi.fn() }))
+    mockUseInboxItems.mockReturnValue({ data: [], isLoading: false })
+
+    render(<InboxListPane />)
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
+    expect(screen.getByRole('menuitem', { name: '活动记录' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '开启群聊邀请' })).not.toBeInTheDocument()
   })
 
   it('opens the activity log as its own view with a way back', () => {
