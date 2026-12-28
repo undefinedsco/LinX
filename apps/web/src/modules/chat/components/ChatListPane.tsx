@@ -23,12 +23,22 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '../store'
-import { chatOps, useChatInit, useChatMutations } from '../collections'
-import { deleteChatCopy } from '../domain/chat-list-model'
+import {
+  LINX_DEFAULT_SECRETARY,
+  chatOps,
+  isLinxDefaultSecretaryChat,
+  useChatInit,
+  useChatList,
+  useChatMutations,
+  useThreadList,
+} from '../collections'
+import { avatarTextFor, deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
+import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
 import { AddChatDialog } from './AddChatDialog'
+import { HostSessionListView } from './HostSessionListView'
 
 type ListFilter = 'all' | 'unread'
 
@@ -41,7 +51,9 @@ export function ChatListPane(_props: ChatListPaneProps) {
   const setSearch = useChatStore((state) => state.setSearch)
   const searchRequest = useChatStore((state) => state.searchRequest)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
+  const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
+  const selectThread = useChatStore((state) => state.selectThread)
   const openAddDialog = useChatStore((state) => state.openAddDialog)
   const [filter, setFilter] = useState<ListFilter>('all')
   const [hideWorkers, setHideWorkers] = useState(false)
@@ -79,6 +91,30 @@ export function ChatListPane(_props: ChatListPaneProps) {
   const isOnline = useBrowserOnline()
   const mutations = useChatMutations()
   const { entries, isLoading, isError, isForbidden, refetch } = useChatListEntries()
+  const { data: chats = [] } = useChatList()
+  const threadsQuery = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
+
+  const activeEntry = useMemo(
+    () => (selectedChatId ? entries.find((entry) => entry.id === selectedChatId) ?? null : null),
+    [entries, selectedChatId],
+  )
+  const activeChat = useMemo(
+    () => (selectedChatId ? chats.find((chat) => chat.id === selectedChatId) ?? null : null),
+    [chats, selectedChatId],
+  )
+  const isActiveSecretary = Boolean(
+    selectedChatId === LINX_DEFAULT_SECRETARY.chatId
+    || activeEntry?.isProtected
+    || isLinxDefaultSecretaryChat(activeChat),
+  )
+  const isActiveMultiSessionWorker = Boolean(
+    selectedChatId
+    && !isActiveSecretary
+    && (
+      activeEntry?.isMultiSessionWorker
+      || resolveIsMultiSessionWorkerChat(activeChat, threadsQuery.data, { isSecretary: isActiveSecretary })
+    ),
+  )
 
   const visible = useMemo(
     () => entries.filter((entry) => {
@@ -88,7 +124,10 @@ export function ChatListPane(_props: ChatListPaneProps) {
     }),
     [entries, filter, hideWorkers],
   )
-  const selectedIndex = visible.findIndex((entry) => entry.id === selectedChatId)
+  const pinnedEntries = useMemo(() => visible.filter((entry) => entry.isProtected), [visible])
+  const scrollableEntries = useMemo(() => visible.filter((entry) => !entry.isProtected), [visible])
+  const orderedVisible = useMemo(() => [...pinnedEntries, ...scrollableEntries], [pinnedEntries, scrollableEntries])
+  const selectedIndex = orderedVisible.findIndex((entry) => entry.id === selectedChatId)
 
   const openChatEntry = useCallback((entry: { id: string; isMultiSessionWorker?: boolean }) => {
     if (entry.isMultiSessionWorker) selectChat(entry.id, { resetThread: true })
@@ -97,15 +136,15 @@ export function ChatListPane(_props: ChatListPaneProps) {
 
   const onItemKeyDown = useCallback((index: number, event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
-    if (event.key === 'ArrowDown') next = Math.min(index + 1, visible.length - 1)
+    if (event.key === 'ArrowDown') next = Math.min(index + 1, orderedVisible.length - 1)
     else if (event.key === 'ArrowUp') next = Math.max(index - 1, 0)
     else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = visible.length - 1
+    else if (event.key === 'End') next = orderedVisible.length - 1
     else return
     event.preventDefault()
-    openChatEntry(visible[next])
+    openChatEntry(orderedVisible[next])
     optionRefs.current[next]?.focus()
-  }, [openChatEntry, visible])
+  }, [openChatEntry, orderedVisible])
 
   const updateFlag = useCallback(async (chatId: string, values: { starred?: boolean; muted?: boolean; unreadCount?: number }) => {
     try {
@@ -151,6 +190,45 @@ export function ChatListPane(_props: ChatListPaneProps) {
     : { title: '删除这个会话？', description: '聊天记录会被删除，不能恢复。' }
 
   const searching = debouncedSearch.trim().length > 0
+
+  if (isActiveMultiSessionWorker && selectedChatId) {
+    const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
+    const level2AvatarKind = activeEntry?.kind ?? 'assistant'
+    const level2AvatarText = activeEntry?.avatarText ?? avatarTextFor(level2AvatarKind, level2Title)
+    return (
+      <HostSessionListView
+        chatTitle={level2Title}
+        avatarKind={level2AvatarKind}
+        avatarText={level2AvatarText}
+        avatarUrl={activeEntry?.avatarUrl ?? null}
+        threads={threadsQuery.data ?? []}
+        selectedThreadId={selectedThreadId}
+        isLoading={Boolean(threadsQuery.isLoading)}
+        onBack={() => selectChat(null)}
+        onSelectThread={selectThread}
+      />
+    )
+  }
+
+  const renderRow = (entry: ChatListEntry, index: number) => {
+    const tabbable = selectedChatId === entry.id || (selectedIndex < 0 && index === 0)
+    return (
+      <ChatListRow
+        key={entry.id}
+        entry={entry}
+        isActive={selectedChatId === entry.id}
+        tabIndex={tabbable ? 0 : -1}
+        itemRef={(node) => { optionRefs.current[index] = node }}
+        onRovingKeyDown={(event) => onItemKeyDown(index, event)}
+        onOpen={() => openChatEntry(entry)}
+        onToggleStar={() => { void updateFlag(entry.id, { starred: !entry.starred }) }}
+        onMarkUnread={() => { void updateFlag(entry.id, { unreadCount: 1 }) }}
+        onToggleMute={() => { void updateFlag(entry.id, { muted: !entry.muted }) }}
+        onDelete={() => requestRemove(entry.id)}
+        onLeave={() => requestRemove(entry.id)}
+      />
+    )
+  }
 
   return (
     <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item">
@@ -243,45 +321,35 @@ export function ChatListPane(_props: ChatListPaneProps) {
 
       {searching ? (
         <GlobalSearchResults query={debouncedSearch} />
+      ) : isLoading && entries.length === 0 ? (
+        <div className="flex animate-fade-in items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          正在加载...
+        </div>
+      ) : orderedVisible.length === 0 ? (
+        <div className="animate-fade-in px-4 py-12 text-center text-sm text-muted-foreground">
+          {filter === 'unread'
+            ? '没有未读会话'
+            : hideWorkers && entries.length > 0
+              ? '没有可显示的非 Worker 会话'
+              : '还没有会话'}
+        </div>
       ) : (
-        <ScrollArea className="flex-1">
-          {isLoading && entries.length === 0 ? (
-            <div className="flex animate-fade-in items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              正在加载...
+        <div role="listbox" aria-label="聊天" aria-orientation="vertical" className="flex min-h-0 flex-1 flex-col">
+          {pinnedEntries.length > 0 ? (
+            <div
+              data-testid="chat-list-pinned"
+              className="shrink-0 divide-y divide-border/30 border-b border-border/70 bg-layout-list-item"
+            >
+              {pinnedEntries.map((entry, index) => renderRow(entry, index))}
             </div>
-          ) : visible.length === 0 ? (
-            <div className="animate-fade-in px-4 py-12 text-center text-sm text-muted-foreground">
-              {filter === 'unread'
-                ? '没有未读会话'
-                : hideWorkers && entries.length > 0
-                  ? '没有可显示的非 Worker 会话'
-                  : '还没有会话'}
+          ) : null}
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="animate-fade-in divide-y divide-border/30">
+              {scrollableEntries.map((entry, offset) => renderRow(entry, pinnedEntries.length + offset))}
             </div>
-          ) : (
-            <div role="listbox" aria-label="聊天" aria-orientation="vertical" className="animate-fade-in divide-y divide-border/30">
-              {visible.map((entry, index) => {
-                const tabbable = selectedChatId === entry.id || (selectedIndex < 0 && index === 0)
-                return (
-                  <ChatListRow
-                    key={entry.id}
-                    entry={entry}
-                    isActive={selectedChatId === entry.id}
-                    tabIndex={tabbable ? 0 : -1}
-                    itemRef={(node) => { optionRefs.current[index] = node }}
-                    onRovingKeyDown={(event) => onItemKeyDown(index, event)}
-                    onOpen={() => openChatEntry(entry)}
-                    onToggleStar={() => { void updateFlag(entry.id, { starred: !entry.starred }) }}
-                    onMarkUnread={() => { void updateFlag(entry.id, { unreadCount: 1 }) }}
-                    onToggleMute={() => { void updateFlag(entry.id, { muted: !entry.muted }) }}
-                    onDelete={() => requestRemove(entry.id)}
-                    onLeave={() => requestRemove(entry.id)}
-                  />
-                )
-              })}
-            </div>
-          )}
-        </ScrollArea>
+          </ScrollArea>
+        </div>
       )}
 
       <AddChatDialog />

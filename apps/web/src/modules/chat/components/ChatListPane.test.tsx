@@ -12,7 +12,15 @@ const mutations = {
   updateChat: { mutateAsync: vi.fn(), isPending: false },
   deleteChat: { mutateAsync: vi.fn(), isPending: false },
 }
+const mockUseChatList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
+const mockUseThreadList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
 vi.mock('../collections', () => ({
+  LINX_DEFAULT_SECRETARY: { chatId: '__secretary__/index.ttl#this', title: 'LinX 助手' },
+  isLinxDefaultSecretaryChat: (chat: { id?: string; title?: string } | null | undefined) => (
+    chat?.id === '__secretary__/index.ttl#this' || chat?.title === 'AI Secretary'
+  ),
+  useChatList: () => mockUseChatList(),
+  useThreadList: () => mockUseThreadList(),
   useChatMutations: () => mutations,
   useChatInit: () => ({ db: null, isReady: true }),
   chatOps: { getThreads: () => [{}, {}] },
@@ -51,6 +59,7 @@ function entry(overrides: Partial<ChatListEntrySource> & { id: string; title: st
 }
 
 const selectChat = vi.fn()
+const selectThread = vi.fn()
 const openAddDialog = vi.fn()
 function storeState(overrides = {}) {
   return {
@@ -58,7 +67,9 @@ function storeState(overrides = {}) {
     setSearch: vi.fn(),
     searchRequest: 0,
     selectedChatId: null,
+    selectedThreadId: null,
     selectChat,
+    selectThread,
     openAddDialog,
     ...overrides,
   }
@@ -69,6 +80,8 @@ describe('ChatListPane', () => {
     vi.clearAllMocks()
     online.value = true
     Object.assign(listState, { entries: [], isLoading: false, isError: false, isForbidden: false })
+    mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
+    mockUseThreadList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
     mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector(storeState()))
   })
 
@@ -230,5 +243,86 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
     fireEvent.click(screen.getByRole('option', { name: 'Worker Surface' }))
     expect(selectChat).toHaveBeenCalledWith('hch_worker', { resetThread: true })
+  })
+
+  it('keeps LinX 助手 sticky outside ScrollArea with pinned styling, Pin icon, and default logo avatar', () => {
+    const pinnedEntry = entry({ id: '__secretary__/index.ttl#this', title: 'LinX 助手', kind: 'assistant', isProtected: true })
+    expect(pinnedEntry.avatarUrl).toBe('/linx-logo.svg')
+
+    listState.entries = [
+      pinnedEntry,
+      entry({ id: 'b', title: '周禾', preview: '收到' }),
+      entry({ id: 'c', title: '陈野', preview: '好的' }),
+    ]
+    const { container } = render(<ChatListPane theme="light" />)
+
+    const pinnedSection = screen.getByTestId('chat-list-pinned')
+    const scrollViewport = container.querySelector('[data-scroll-area-viewport="true"]')
+    expect(scrollViewport).not.toBeNull()
+    expect(pinnedSection.contains(scrollViewport)).toBe(false)
+    expect(scrollViewport?.contains(pinnedSection)).toBe(false)
+
+    const pinnedRow = screen.getByRole('option', { name: 'LinX 助手' })
+    expect(pinnedSection.contains(pinnedRow)).toBe(true)
+    expect(pinnedRow).toHaveAttribute('data-pinned', 'true')
+    expect(pinnedRow.className).toContain('bg-muted/45')
+    expect(screen.getByLabelText('已置顶')).toBeInTheDocument()
+
+    // Roving keyboard navigation crosses seamlessly from pinned into scrollable rows.
+    fireEvent.keyDown(pinnedRow, { key: 'ArrowDown' })
+    expect(selectChat).toHaveBeenLastCalledWith('b')
+  })
+
+  it('drills ChatListPane into a WeChat-style Level 2 list for a multi-session worker chat', () => {
+    listState.entries = [
+      entry({ id: 'hch_worker', title: 'Worker Surface', kind: 'assistant', isMultiSessionWorker: true }),
+    ]
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        {
+          id: 'hs_1',
+          title: '排查查询延迟',
+          metadata: { protocols: { hostHarness: { status: 'active', cwd: '/repo/xpod', gitBranch: 'staging', updatedAt: '2026-12-28T06:00:00.000Z' } } },
+        },
+        {
+          id: 'hs_2',
+          title: '整理文档',
+          metadata: { protocols: { hostHarness: { status: 'completed', cwd: '/repo/docs', updatedAt: '2026-12-27T06:00:00.000Z' } } },
+        },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector(storeState({
+      selectedChatId: 'hch_worker',
+      selectedThreadId: null,
+    })))
+
+    render(<ChatListPane theme="light" />)
+
+    expect(screen.getByTestId('host-session-list-view')).toBeInTheDocument()
+    expect(screen.getByTestId('host-session-list-header')).toHaveClass('h-12')
+    expect(screen.getByText('Worker Surface')).toBeInTheDocument()
+    expect(screen.getByLabelText('共 2 个会话')).toHaveTextContent('2')
+
+    const rows = screen.getAllByTestId('host-session-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveClass('h-16')
+    fireEvent.click(rows[0])
+    expect(selectThread).toHaveBeenCalledWith('hs_1')
+
+    fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
+    expect(selectChat).toHaveBeenCalledWith(null)
   })
 })

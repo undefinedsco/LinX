@@ -1041,7 +1041,7 @@ describe('ChatContentPane', () => {
     expect(mockUseRuntimeSessionEvents.mock.calls.at(-1)?.[1]).toBe(initialHandler)
   })
 
-  it('shows the secondary session list for a multi-session worker chat without auto-selecting or querying messages', () => {
+  it('shows a clean empty state on desktop for a multi-session worker chat without a second list column or message queries', () => {
     storeState.selectedChatId = 'hch_worker'
     storeState.selectedThreadId = null
     mockUseChatList.mockReturnValue({
@@ -1066,18 +1066,48 @@ describe('ChatContentPane', () => {
 
     render(<ChatContentPane theme="light" />)
 
-    expect(screen.getByTestId('host-session-list-view')).toBeInTheDocument()
+    expect(screen.getByText('选择一个会话')).toBeInTheDocument()
+    expect(screen.queryByTestId('host-session-list-view')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('compact-chat-list')).not.toBeInTheDocument()
     expect(screen.queryByTestId('conversation-surface-stub')).not.toBeInTheDocument()
     expect(storeState.selectThread).not.toHaveBeenCalled()
     expect(mockMutations.createThread.mutate).not.toHaveBeenCalled()
     expect(mockUseMessageList).toHaveBeenCalledWith(null, null)
     expect(mockUseChatMessageRows).toHaveBeenCalledWith(null)
-
-    fireEvent.click(screen.getAllByTestId('host-session-row')[0])
-    expect(storeState.selectThread).toHaveBeenCalledWith('hs_1')
   })
 
-  it('renders a compact back header and disables thread merging when a worker session is selected', () => {
+  it('delegates Level 2 session browsing to ChatListPane on compact viewports with zero message queries', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = null
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { status: 'active', cwd: '/repo/one' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" compact />)
+
+    expect(screen.getByTestId('compact-chat-list')).toBeInTheDocument()
+    expect(screen.queryByText('选择一个会话')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('conversation-surface-stub')).not.toBeInTheDocument()
+    expect(mockUseMessageList).toHaveBeenCalledWith(null, null)
+    expect(mockUseChatMessageRows).toHaveBeenCalledWith(null)
+  })
+
+  it('disables thread merging without stacking a duplicate header bar when a worker session is selected', () => {
     storeState.selectedChatId = 'hch_worker'
     storeState.selectedThreadId = 'hs_1'
     mockUseChatList.mockReturnValue({
@@ -1102,11 +1132,8 @@ describe('ChatContentPane', () => {
 
     render(<ChatContentPane theme="light" />)
 
-    expect(screen.getByTestId('host-session-header-bar')).toHaveTextContent('Session One')
+    expect(screen.queryByTestId('host-session-header-bar')).not.toBeInTheDocument()
     expect(screen.getByTestId('conversation-surface-stub')).toHaveAttribute('data-merge-chat-threads', 'false')
-
-    fireEvent.click(screen.getByRole('button', { name: '会话列表 (2)' }))
-    expect(storeState.selectThread).toHaveBeenCalledWith(null)
   })
 
 })

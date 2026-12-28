@@ -50,6 +50,11 @@ export interface ChatListEntry {
 
 export { LINX_ASSISTANT_DISPLAY_NAME, displayAssistantName } from '@/lib/assistant-name'
 
+const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
+  ? import.meta.env.BASE_URL
+  : '/'
+export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = `${viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`}linx-logo.svg`
+
 export function avatarTextFor(kind: ChatIdentityKind, title: string): string {
   if (kind === 'assistant') return 'AI'
   return Array.from(title.trim())[0]?.toLocaleUpperCase() ?? '?'
@@ -76,7 +81,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     id: source.id,
     title: source.title,
     kind: source.kind,
-    avatarUrl: source.avatarUrl ?? null,
+    avatarUrl: source.avatarUrl?.trim() || (source.isProtected ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : null),
     avatarText: avatarTextFor(source.kind, source.title),
     time: formatListTime(source.lastActiveAt, now),
     preview,

@@ -197,6 +197,10 @@ vi.mock('@/lib/data/use-entity', () => ({
   useEntity: (...args: unknown[]) => mockUseEntity(...args),
 }))
 
+vi.mock('../data/shared-room-runtime', () => ({
+  isSharedRoomChatRow: (chat: { metadata?: { sharedRoom?: unknown } | null } | null | undefined) => Boolean(chat?.metadata?.sharedRoom),
+}))
+
 vi.mock('@undefineds.co/models', () => ({
   extractAIConfigProviderId: (value: string) => value || null,
   extractAIConfigResourceId: (value: string) => value || null,
@@ -320,6 +324,41 @@ describe('ChatHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
 
     expect(mockSelectChat).toHaveBeenCalledWith(null)
+    expect(mockSelectThread).not.toHaveBeenCalled()
+  })
+
+  it('returns to Level 2 session list (selectThread(null)) from a multi-session worker session', () => {
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_1',
+        title: '排查查询延迟',
+        metadata: { protocols: { hostHarness: { cwd: '/repo/xpod', gitBranch: 'staging' } } },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'hch_worker',
+      selectedThreadId: 'hs_1',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    render(<ChatHeader />)
+
+    expect(screen.getByText('排查查询延迟')).toBeInTheDocument()
+    expect(screen.getByText('xpod · staging')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '返回会话列表' }))
+    expect(mockSelectThread).toHaveBeenCalledWith(null)
+    expect(mockSelectChat).not.toHaveBeenCalled()
   })
 
   it('shows the back-to-list button on the default LinX assistant chat for WeChat-style two-level mobile navigation', () => {
