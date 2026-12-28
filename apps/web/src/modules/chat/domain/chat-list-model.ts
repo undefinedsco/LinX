@@ -92,7 +92,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     starred: source.starred,
     isProtected: source.isProtected,
     hideableAsWorker: Boolean(source.hideableAsWorker),
-    ...(source.isMultiSessionWorker ? { isMultiSessionWorker: true } : {}),
+    ...(typeof source.isMultiSessionWorker === 'boolean' ? { isMultiSessionWorker: source.isMultiSessionWorker } : {}),
     canDelete: !source.isProtected && source.kind !== 'group',
     canLeave: source.kind === 'group',
     sortTime: listTimeValue(source.lastActiveAt),

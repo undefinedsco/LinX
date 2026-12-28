@@ -172,4 +172,49 @@ describe('chat metadata hydration', () => {
     // Only normalizeUpdatedAtSingletons fetches each row once; hydrateChatRows skips all 5.
     expect(getSolidDatasetSpy).toHaveBeenCalledTimes(5)
   })
+
+  it('parses hideableAsWorker typed as xsd:boolean literal from #this/metadata-1', async () => {
+    const resourceUrl = `${POD_URL}.data/chat/c-bool/index.ttl`
+    const chatIri = `${resourceUrl}#this`
+    const metadataIri = `${chatIri}/metadata-1`
+    const turtle = `
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix wf: <http://www.w3.org/2005/01/wf/flow#> .
+@prefix schema: <http://schema.org/> .
+
+<${chatIri}>
+  schema:text "布尔测试" ;
+  wf:participant <${WEB_ID}>, <${OTHER_ID}> ;
+  <${UDFS.metadata}> <${metadataIri}> .
+
+<${metadataIri}>
+  <${UDFS.term('hideableAsWorker')}> "true"^^xsd:boolean .
+`
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === resourceUrl) {
+        return new Response(turtle, {
+          status: 200,
+          headers: { 'Content-Type': 'text/turtle' },
+        })
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const db = createHydrationDb([
+      {
+        id: 'c-bool/index.ttl#this',
+        '@id': chatIri,
+        title: 'Bool Worker',
+      },
+    ], fetchMock as typeof fetch)
+
+    await initializeChatCollections(db as any)
+    getSolidDatasetSpy.mockClear()
+    const rows = await chatCollection.fetch({ refetch: true })
+    const hydrated = rows.find((row) => row.id === 'c-bool/index.ttl#this')
+
+    expect(hydrated?.metadata).toEqual({ hideableAsWorker: true })
+    expect(getSolidDatasetSpy).toHaveBeenCalledTimes(2)
+  })
 })

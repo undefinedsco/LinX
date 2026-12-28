@@ -257,6 +257,21 @@ describe('ChatListPane', () => {
     expect(selectChat).toHaveBeenCalledWith('legacy_assistant', { resetThread: true })
   })
 
+  it('keeps lastThreadByChat when opening a live unprotected 1:1 assistant projected with isMultiSessionWorker: false', () => {
+    const regularAssistant = entry({
+      id: 'regular_assistant',
+      title: 'Regular Assistant',
+      kind: 'assistant',
+      isProtected: false,
+      isMultiSessionWorker: false,
+    })
+    expect(regularAssistant.isMultiSessionWorker).toBe(false)
+    listState.entries = [regularAssistant]
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('option', { name: 'Regular Assistant' }))
+    expect(selectChat).toHaveBeenCalledWith('regular_assistant')
+  })
+
   it('resets selected thread when live chat or thread metadata identifies a multi-session worker', () => {
     const cachedAsNonWorker = {
       ...entry({ id: 'live_worker', title: 'Live Worker', kind: 'assistant', isProtected: false }),
