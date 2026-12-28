@@ -52,6 +52,8 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   const selectThread = useChatStore((state) => state.selectThread)
   const selectedItemId = useInboxStore((state) => state.selectedItemId)
   const selectItem = useInboxStore((state) => state.selectItem)
+  const filter = useInboxStore((state) => state.filter)
+  const setFilter = useInboxStore((state) => state.setFilter)
   const { data: items = [], isLoading } = useInboxItems()
   const resolveApproval = useResolveInboxApproval()
   const resolveInputRequest = useResolveInboxInputRequest()
@@ -283,7 +285,7 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   }
 
   const auditTime = selectedItem?.audit ? formatTime(String(selectedItem.audit.createdAt ?? '')) : null
-  const compactDetailActive = compact && !isLoading && Boolean(selectedItem)
+  const compactDetailActive = compact && (filter === 'autonomy' || (!isLoading && Boolean(selectedItem)))
 
   useEffect(() => {
     useShellStore.getState().setCompactDetailActive(compactDetailActive)
@@ -333,6 +335,8 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
     handleMarkReviewed,
     handleRevokeGrant,
     handleOpenConversation,
+    filter,
+    setFilter,
     selectItem,
     formatAuditActorRole,
   }

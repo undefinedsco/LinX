@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Folder, FolderPlus, Inbox, Loader2, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,6 +17,7 @@ export interface OverviewListPaneProps {
   tasks?: ReadonlyArray<OverviewTaskLike>
   onSelectProject?: (uri: string) => void
   onSelectUncategorized?: () => void
+  compactNavigation?: ReactNode
   className?: string
 }
 
@@ -24,6 +25,7 @@ export function OverviewListPane({
   tasks = [],
   onSelectProject,
   onSelectUncategorized,
+  compactNavigation,
   className,
 }: OverviewListPaneProps) {
   const selectedProjectUri = useOverviewStore((state) => state.selectedProjectUri)
@@ -131,21 +133,24 @@ export function OverviewListPane({
         data-testid="overview-list-header"
         className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-layout-list-header px-3"
       >
-        <span className="truncate text-sm font-medium text-foreground">总览</span>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          aria-label="新建项目"
-          title="新建项目"
-          onClick={() => {
-            setCreating((current) => !current)
-            setCreateError(null)
-          }}
-          className="h-8 w-8 shrink-0 rounded-sm bg-muted/50 hover:bg-muted/80"
-        >
-          {creating ? <X strokeWidth={1.5} className="h-4 w-4" /> : <Plus strokeWidth={1.5} className="h-4 w-4" />}
-        </Button>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">总览</span>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label="新建项目"
+            title="新建项目"
+            onClick={() => {
+              setCreating((current) => !current)
+              setCreateError(null)
+            }}
+            className="h-8 w-8 shrink-0 rounded-sm bg-muted/50 hover:bg-muted/80 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
+          >
+            {creating ? <X strokeWidth={1.5} className="h-4 w-4" /> : <Plus strokeWidth={1.5} className="h-4 w-4" />}
+          </Button>
+          {compactNavigation}
+        </div>
       </div>
 
       {creating ? (

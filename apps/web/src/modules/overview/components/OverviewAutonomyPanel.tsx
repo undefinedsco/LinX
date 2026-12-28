@@ -58,7 +58,7 @@ export function OverviewAutonomyPanel({ workspaceUri, className }: OverviewAuton
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 gap-1 px-2 text-xs"
+                        className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
                         disabled={actions.markReviewed.isPending}
                         onClick={() => actions.markReviewed.mutate(item.approval)}
                       >
@@ -71,7 +71,7 @@ export function OverviewAutonomyPanel({ workspaceUri, className }: OverviewAuton
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+                        className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive [@media(pointer:coarse)]:min-h-10"
                         disabled={actions.revokeGrant.isPending}
                         onClick={() => actions.revokeGrant.mutate(item.grant!)}
                       >
@@ -115,7 +115,7 @@ export function OverviewAutonomyPanel({ workspaceUri, className }: OverviewAuton
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 shrink-0 px-2.5 text-xs"
+                    className="h-7 shrink-0 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
                     disabled={actions.revokeGrant.isPending}
                     onClick={() => actions.revokeGrant.mutate(grant)}
                   >

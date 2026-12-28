@@ -254,4 +254,29 @@ describe('FilesWorkspacePane', () => {
     expect(screen.queryByText('当前范围来自聊天关联文件；目录仍按 Pod 原始位置打开。')).not.toBeInTheDocument()
   })
 
+  it('offers a shortcut back to project overview when viewing a /projects/<name>/ directory', () => {
+    const onOpenProjectOverview = vi.fn()
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/projects/home/quotes/',
+      selectedFileId: 'https://pod.example/projects/home/quotes/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={onOpenProjectOverview} />)
+
+    expect(screen.getByTestId('files-project-overview-banner')).toHaveTextContent('项目文件夹：home')
+    fireEvent.click(screen.getByRole('button', { name: '查看此项目的进度与跟进 →' }))
+    expect(onOpenProjectOverview).toHaveBeenCalledWith('https://pod.example/projects/home/')
+  })
+
+  it('hides the project overview shortcut outside /projects/<name>/ directories', () => {
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/documents/',
+      selectedFileId: 'https://pod.example/documents/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
+  })
+
 })

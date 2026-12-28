@@ -1,11 +1,11 @@
-import { FolderOpen, Inbox, MessageCircle } from 'lucide-react'
+import { FolderOpen, LayoutGrid, MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { preloadMicroApp, type MicroAppId } from './micro-app-registry'
 
 const TABS: Array<{ id: MicroAppId; label: string; icon: typeof MessageCircle }> = [
   { id: 'chat', label: '对话', icon: MessageCircle },
   { id: 'files', label: '文件', icon: FolderOpen },
-  { id: 'inbox', label: '收件箱', icon: Inbox },
+  { id: 'overview', label: '总览', icon: LayoutGrid },
 ]
 
 export function compactTabFor(id: MicroAppId): MicroAppId | null {
@@ -19,8 +19,8 @@ export interface CompactTabBarProps {
 }
 
 /**
- * Narrow windows (< 700): unified 3-tab mobile PWA bar — 对话 / 文件 / 收件箱.
- * Secondary and demoted items live in the top-right ⋯ utility menu.
+ * Narrow windows (< 700): unified 3-tab mobile PWA bar — 对话 / 文件 / 总览.
+ * Secondary and demoted items live in the top-right bell & ⋯ utility menu.
  */
 export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: CompactTabBarProps) {
   const activeTab = compactTabFor(activeId)
@@ -33,7 +33,7 @@ export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: C
       {TABS.map((tab) => {
         const active = activeTab === tab.id
         const Icon = tab.icon
-        const badgeCount = tab.id === 'inbox' ? inboxPendingCount : 0
+        const badgeCount = tab.id === 'overview' ? inboxPendingCount : 0
         const accessibleName = badgeCount > 0 ? `${tab.label}，${badgeCount} 项待处理` : tab.label
         return (
           <button

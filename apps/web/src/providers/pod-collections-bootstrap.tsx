@@ -23,6 +23,7 @@ import {
 import { favoriteOps, initializeFavoriteCollections } from '@/modules/favorites/collections'
 import { filesOps, initializeFilesCollections } from '@/modules/files/collections'
 import { inboxOps, initializeInboxCollections } from '@/modules/inbox/collections'
+import { initializeOverviewCollections } from '@/modules/overview'
 import { initializeSymphonyControlCollections, symphonyControlOps } from '@/modules/symphony/collections'
 
 interface PodCollectionsBootstrapProps {
@@ -60,6 +61,7 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
     initializeFavoriteCollections(db)
     initializeFilesCollections(db)
     initializeInboxCollections(db)
+    startCollectionBinding('overview', () => initializeOverviewCollections(db))
     initializeSymphonyControlCollections(db)
 
     if (!db) {

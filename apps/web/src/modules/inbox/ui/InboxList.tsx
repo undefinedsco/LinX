@@ -43,6 +43,7 @@ const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
   done: { title: '还没有处理过的事', hint: '已处理的会保留 30 天' },
   audit: { title: '还没有活动记录' },
   review: { title: 'LinX 还没有替你批过什么', hint: '它按你的授权自动通过的事会出现在这里' },
+  autonomy: { title: 'AI 已代决与放权规则', hint: '在右侧查看和收回已允许自动处理的规则' },
   all: { title: '收件箱是空的' },
 }
 
@@ -111,7 +112,8 @@ export function InboxList({
   topSlot,
 }: InboxListProps) {
   const isReview = filter === 'review'
-  const isActivityLog = filter === 'audit' || isReview
+  const isAutonomy = filter === 'autonomy'
+  const isActivityLog = filter === 'audit' || isReview || isAutonomy
   const backLabel = '返回收件箱'
   const empty = EMPTY_COPY[filter]
 
@@ -128,7 +130,9 @@ export function InboxList({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{isReview ? 'LinX 自动通过的' : '活动记录'}</h2>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+              {isAutonomy ? 'AI 已代决与放权规则' : isReview ? 'LinX 自动通过的' : '活动记录'}
+            </h2>
             {compactNavigation}
           </>
         ) : (
@@ -154,6 +158,9 @@ export function InboxList({
                 <DropdownMenuItem onSelect={() => setFilter('audit')}>
                   活动记录
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setFilter('autonomy')}>
+                  AI 已代决与放权规则
+                </DropdownMenuItem>
                 {onEnableGroupInvites ? (
                   <DropdownMenuItem onSelect={onEnableGroupInvites}>
                     开启群聊邀请
@@ -173,6 +180,12 @@ export function InboxList({
       ) : null}
       {!isActivityLog ? topSlot : null}
       <ScrollArea className="flex-1">
+        {isAutonomy ? (
+          <div className="px-4 py-6 text-xs text-muted-foreground">
+            <p className="text-sm font-medium text-foreground">AI 已代决与放权规则</p>
+            <p className="mt-1">这里汇总所有项目的自动代决记录与你当前允许自动处理的规则，可随时认可或收回。</p>
+          </div>
+        ) : (
         <div role="listbox" aria-label={isReview ? 'LinX 自动通过的' : isActivityLog ? '活动记录' : '收件箱'} aria-orientation="vertical" className="py-1">
           {isLoading && (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">正在读取…</p>
@@ -262,7 +275,18 @@ export function InboxList({
               <ChevronRight className="h-4 w-4 text-muted-foreground" />
             </button>
           ) : null}
+          {!isActivityLog ? (
+            <button
+              type="button"
+              onClick={() => setFilter('autonomy')}
+              className="mx-3 mt-2 flex h-10 w-[calc(100%-1.5rem)] items-center justify-between rounded-lg bg-card px-3 text-sm text-foreground hover:bg-layout-list-hover"
+            >
+              AI 已代决与放权规则
+              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+            </button>
+          ) : null}
         </div>
+        )}
       </ScrollArea>
     </div>
   )

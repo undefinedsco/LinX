@@ -108,7 +108,7 @@ describe('project-track-schema', () => {
         metadata: null,
       },
       { nextSessionRef: 'HTTPS://POD.EXAMPLE:443/chat/reviewer-1' },
-    )).toThrow('owner !== reviewer')
+    )).toThrow('当前跟进对话与独立把关对话不能是同一个')
 
     expect(() => assignProjectTrackReviewerSession(
       {
@@ -118,7 +118,7 @@ describe('project-track-schema', () => {
         metadata: null,
       },
       { reviewerSessionRef: 'https://pod.example:443/chat/owner-1' },
-    )).toThrow('owner !== reviewer')
+    )).toThrow('独立把关对话不能与当前跟进对话相同')
   })
 
   it('assigns a distinct reviewer session and archives the replaced reviewer', () => {

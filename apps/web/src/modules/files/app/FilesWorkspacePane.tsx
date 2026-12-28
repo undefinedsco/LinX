@@ -11,7 +11,9 @@ import {
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useShellStore } from '@/modules/layout/shell-store'
+import { extractProjectFolderName, isProjectsFolderWorkspaceUri } from '@/modules/overview/domain/overview-model'
 import { isGrantsViewUri } from '../domain/list/explorer-virtual-entries'
+import { parseTreeNodeId } from '../domain/resource/tree-model'
 import { FilesListPane } from '../features/list/FilesListPane'
 import { useFilesStore } from './store'
 import { structuredSubjectRouteFromBrowser, structuredSubjectRouteFromSearchObject } from './route-state'
@@ -61,8 +63,35 @@ function compactFilesHeaderLabel(
   return readableUriSegment(selectedTreeNodeId) ?? '文件'
 }
 
-function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
-  const { compact = false, compactNavigation, theme } = props
+function resolveOpenProjectFolderLink(
+  selectedFileId: string | null,
+  selectedTreeNodeId: string | null,
+): { uri: string; name: string } | null {
+  const parsedNode = parseTreeNodeId(selectedTreeNodeId)
+  const candidate = selectedFileId
+    ?? (parsedNode?.kind === 'container' || parsedNode?.kind === 'workspace' ? parsedNode.uri ?? null : null)
+  if (!candidate || !candidate.endsWith('/')) return null
+  if (!isProjectsFolderWorkspaceUri(candidate)) return null
+  const name = extractProjectFolderName(candidate)
+  if (!name) return null
+  try {
+    const parsed = new URL(candidate)
+    const match = parsed.pathname.match(/^(.*\/projects\/[^/]+)/iu)
+    if (match?.[1]) {
+      return { uri: `${parsed.origin}${match[1]}/`, name }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export interface FilesWorkspacePaneProps extends MicroAppPaneProps {
+  onOpenProjectOverview?: (workspaceUri: string) => void
+}
+
+function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
+  const { compact = false, compactNavigation, theme, onOpenProjectOverview } = props
   const entryScope = useFilesStore((state) => state.entryScope)
   const selectedFileId = useFilesStore((state) => state.selectedFileId)
   const selectFile = useFilesStore((state) => state.selectFile)
@@ -79,6 +108,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   const [compactTreeOpen, setCompactTreeOpen] = useState(false)
   const treeNodeAtOpenRef = useRef<string | null>(null)
   const selectedTreeNodeId = useFilesStore((state) => state.selectedTreeNodeId)
+  const projectFolderLink = resolveOpenProjectFolderLink(selectedFileId, selectedTreeNodeId)
 
   const openCompactTree = () => {
     treeNodeAtOpenRef.current = selectedTreeNodeId
@@ -124,6 +154,23 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
       {entryScope === 'chat-files' ? (
         <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border/30 bg-muted/20 px-3 text-xs">
           <span className="font-medium text-foreground">聊天文件</span>
+        </div>
+      ) : null}
+      {projectFolderLink && onOpenProjectOverview ? (
+        <div
+          data-testid="files-project-overview-banner"
+          className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/40 bg-muted/20 px-3 text-xs"
+        >
+          <span className="min-w-0 truncate text-muted-foreground">
+            项目文件夹：{projectFolderLink.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenProjectOverview(projectFolderLink.uri)}
+            className="inline-flex shrink-0 items-center rounded px-2 py-1 font-medium text-primary hover:bg-primary/10 [@media(pointer:coarse)]:min-h-10"
+          >
+            查看此项目的进度与跟进 →
+          </button>
         </div>
       ) : null}
       <Suspense fallback={<PaneFallback />}>
@@ -208,7 +255,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   )
 }
 
-export function FilesWorkspacePane(props: MicroAppPaneProps) {
+export function FilesWorkspacePane(props: FilesWorkspacePaneProps) {
   return (
     <>
       <FilesWorkspacePaneContent {...props} />

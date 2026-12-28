@@ -164,7 +164,7 @@ export function rotateProjectTrackOwnerSession(
   const nextCanonical = canonicalizeSessionRef(nextRef)
   const reviewerCanonical = canonicalizeSessionRef(track.reviewerSessionRef)
   if (reviewerCanonical && reviewerCanonical === nextCanonical) {
-    throw new Error('当前跟进对话与独立把关对话不能是同一个（owner !== reviewer）')
+    throw new Error('当前跟进对话与独立把关对话不能是同一个')
   }
 
   const now = input.now ?? new Date()
@@ -222,7 +222,7 @@ export function assignProjectTrackReviewerSession(
   const nextCanonical = canonicalizeSessionRef(nextRef)
   const ownerCanonical = canonicalizeSessionRef(track.ownerSessionRef)
   if (ownerCanonical && ownerCanonical === nextCanonical) {
-    throw new Error('独立把关对话不能与当前跟进对话相同（owner !== reviewer）')
+    throw new Error('独立把关对话不能与当前跟进对话相同')
   }
 
   const now = input.now ?? new Date()

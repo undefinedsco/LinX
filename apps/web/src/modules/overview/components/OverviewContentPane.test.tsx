@@ -158,7 +158,7 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
 
   it('supports AI decision review/revoke, owner conversation rotation, and owner !== reviewer guard', async () => {
     mockRotateOwnerSession.mockResolvedValue({})
-    mockAssignReviewerSession.mockRejectedValue(new Error('独立把关对话不能与当前跟进对话相同（owner !== reviewer）'))
+    mockAssignReviewerSession.mockRejectedValue(new Error('独立把关对话不能与当前跟进对话相同'))
 
     const onOpenChat = vi.fn()
     render(<OverviewContentPane onOpenChat={onOpenChat} />)
@@ -183,7 +183,7 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
 
     fireEvent.change(screen.getByLabelText('独立把关对话'), { target: { value: 'https://pod.example/chat/owner-1' } })
     fireEvent.click(screen.getByRole('button', { name: '指派' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('owner !== reviewer')
+    expect(await screen.findByRole('alert')).toHaveTextContent('独立把关对话不能与当前跟进对话相同')
   })
 
   it('drills back on compact mobile viewports', () => {
@@ -202,5 +202,67 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '收回' }))
     expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)
+  })
+
+  it('filters pending tracks strictly to pending_decision or directly linked approvals', () => {
+    const unrelatedTrack = {
+      ...TRACK,
+      id: 'track-active.ttl',
+      title: '无关进行中事项',
+      status: 'active',
+      ownerSessionRef: 'https://pod.example/chat/other-owner',
+      reviewerSessionRef: 'https://pod.example/chat/other-reviewer',
+    }
+    const pendingTrack = {
+      ...TRACK,
+      id: 'track-pending.ttl',
+      title: '需要拍板的事项',
+      status: 'pending_decision',
+    }
+    const linkedTrack = {
+      ...TRACK,
+      id: 'track-linked.ttl',
+      title: '关联待拍板事项',
+      status: 'active',
+      ownerSessionRef: 'https://pod.example/chat/linked-owner',
+    }
+    useOverviewStore.setState({ selectedTrackId: null, roadmapFilter: 'pending', compactLevel: 'project' })
+    mockUseProjectTracks.mockReturnValue({ data: [unrelatedTrack, pendingTrack, linkedTrack], isLoading: false })
+    mockUseOverviewAutonomy.mockReturnValue({
+      pendingDecisions: [
+        { id: 'p-1', toolName: '确认定金金额', status: 'pending', target: PROJECT_URI, session: 'https://pod.example/chat/linked-owner' },
+      ],
+      aiDecisions: [],
+      grants: [],
+      grantUseCounts: new Map(),
+      isLoading: false,
+      actions: {
+        markReviewed: { mutate: mockMarkReviewed, isPending: false },
+        revokeGrant: { mutate: mockRevokeGrant, isPending: false },
+        takeOver: { mutate: vi.fn(), isPending: false },
+        resolveApproval: { mutate: mockResolveApproval, isPending: false },
+      },
+    })
+
+    render(<OverviewContentPane />)
+    const rows = screen.getAllByTestId('overview-track-row')
+    expect(rows).toHaveLength(2)
+    expect(rows.map((row) => row.textContent)).toEqual(expect.arrayContaining([
+      expect.stringContaining('需要拍板的事项'),
+      expect.stringContaining('关联待拍板事项'),
+    ]))
+    expect(screen.queryByText('无关进行中事项')).toBeNull()
+  })
+
+  it('shows an inline error when creating a progress track fails', async () => {
+    mockCreateTrack.mockRejectedValueOnce(new Error('暂时无法保存进度项'))
+    useOverviewStore.setState({ selectedTrackId: null, compactLevel: 'project' })
+
+    render(<OverviewContentPane />)
+    fireEvent.click(screen.getByRole('button', { name: '记一项' }))
+    fireEvent.change(screen.getByLabelText('事项标题'), { target: { value: '确认橱柜尺寸' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法保存进度项')
   })
 })
