@@ -99,7 +99,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const slash = useSlashMenu(plainText)
   const canQueue = plainText && !slash.isOpen
   return (
-    <ComposerPrimitive.Root className="bg-background px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-1 [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] sm:px-4 sm:pb-3">
+    <ComposerPrimitive.Root className="border-t border-border/70 bg-background px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-1.5 [[data-native-platform='android']_&]:pb-[max(env(safe-area-inset-bottom),20px)] sm:px-4 sm:pb-3">
       <div className="mx-auto max-w-3xl">
         {identity?.podBaseUrl && identity.threadId && (
           <DeferredSend
@@ -135,7 +135,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             </CommandList>
           </Command>
         ) : null}
-        {/* Like WeChat's desktop input area: no divider or box, tools above the text, 发送 at the bottom right. */}
+        {/* WeChat-style input area: top divider, subtle input box, tools above the text, 发送 at the bottom right. */}
         <div>
           <div className="flex items-center gap-1">
             <ComposerPrimitive.AddAttachment
@@ -207,7 +207,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
             aria-label="消息"
             placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : '消息'}
             disabled={disabled}
-            className="block min-h-10 w-full resize-none bg-transparent px-1.5 py-1 text-base outline-none placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-16 sm:text-sm"
+            className="my-1 block min-h-10 w-full resize-none rounded-lg border border-border/70 bg-muted/40 px-2.5 py-2 text-base outline-none placeholder:text-muted-foreground transition-colors focus-visible:border-ring/60 focus-visible:bg-background focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-16 sm:text-sm"
           />
           <div className="flex items-center justify-between gap-2">
             {identity?.modelLabel ? (
