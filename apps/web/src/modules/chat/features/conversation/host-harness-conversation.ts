@@ -35,12 +35,16 @@ export interface HostHarnessConversationOptions {
  * Checks whether a chat row explicitly declares itself as a hideable worker
  * surface via structured metadata. Never infers from IDs or filenames.
  */
+function isTrueFlag(value: unknown): boolean {
+  return value === true || value === 'true'
+}
+
 export function isHideableWorkerChat(chat: HostHarnessMetadataCandidate | null | undefined): boolean {
   const meta = parseMetadataRecord(chat?.metadata)
   if (!meta) return false
-  if (meta.hideableAsWorker === true || meta.surfaceRole === 'worker') return true
+  if (isTrueFlag(meta.hideableAsWorker) || meta.surfaceRole === 'worker') return true
   const hostHarness = readHostHarnessRecord(meta)
-  return hostHarness?.hideableAsWorker === true || hostHarness?.surfaceRole === 'worker'
+  return isTrueFlag(hostHarness?.hideableAsWorker) || hostHarness?.surfaceRole === 'worker'
 }
 
 /**

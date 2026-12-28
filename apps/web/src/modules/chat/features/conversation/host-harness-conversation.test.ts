@@ -60,17 +60,23 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe('host-harness metadata helpers', () => {
   it('detects hideable workers from object, JSON string, and nested protocol metadata only', () => {
     expect(isHideableWorkerChat({ metadata: { hideableAsWorker: true } })).toBe(true)
+    expect(isHideableWorkerChat({ metadata: { hideableAsWorker: 'true' } })).toBe(true)
     expect(isHideableWorkerChat({ metadata: { surfaceRole: 'worker' } })).toBe(true)
     expect(isHideableWorkerChat({ metadata: JSON.stringify({ hideableAsWorker: true }) })).toBe(true)
+    expect(isHideableWorkerChat({ metadata: JSON.stringify({ hideableAsWorker: 'true' }) })).toBe(true)
     expect(isHideableWorkerChat({ metadata: JSON.stringify({ surfaceRole: 'worker' }) })).toBe(true)
     expect(isHideableWorkerChat({
       metadata: { protocols: { hostHarness: { hideableAsWorker: true } } },
+    })).toBe(true)
+    expect(isHideableWorkerChat({
+      metadata: { protocols: { hostHarness: { hideableAsWorker: 'true' } } },
     })).toBe(true)
     expect(isHideableWorkerChat({
       metadata: { protocols: JSON.stringify({ hostHarness: JSON.stringify({ surfaceRole: 'worker' }) }) },
     })).toBe(true)
 
     expect(isHideableWorkerChat({ metadata: { surfaceRole: 'primary', hideableAsWorker: false } })).toBe(false)
+    expect(isHideableWorkerChat({ metadata: { surfaceRole: 'primary', hideableAsWorker: 'false' } })).toBe(false)
     expect(isHideableWorkerChat({ metadata: 'not-json' })).toBe(false)
     expect(isHideableWorkerChat({ metadata: null })).toBe(false)
     expect(isHideableWorkerChat(undefined)).toBe(false)

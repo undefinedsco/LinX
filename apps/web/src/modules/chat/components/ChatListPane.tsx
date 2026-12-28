@@ -31,8 +31,10 @@ import {
   useChatInit,
   useChatList,
   useChatMutations,
+  useThreadIndex,
   useThreadList,
 } from '../collections'
+import { resolveThreadChatId } from '@/lib/data/resource-identity'
 import { avatarTextFor, deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { useChatListEntries } from '../features/list/useChatListEntries'
@@ -93,6 +95,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   const mutations = useChatMutations()
   const { entries, isLoading, isError, isForbidden, refetch } = useChatListEntries()
   const { data: chats = [] } = useChatList()
+  const { data: allThreads = [] } = useThreadIndex()
   const threadsQuery = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
 
   const activeEntry = useMemo(
@@ -130,10 +133,20 @@ export function ChatListPane(props: ChatListPaneProps) {
   const orderedVisible = useMemo(() => [...pinnedEntries, ...scrollableEntries], [pinnedEntries, scrollableEntries])
   const selectedIndex = orderedVisible.findIndex((entry) => entry.id === selectedChatId)
 
-  const openChatEntry = useCallback((entry: { id: string; isMultiSessionWorker?: boolean }) => {
-    if (entry.isMultiSessionWorker) selectChat(entry.id, { resetThread: true })
+  const openChatEntry = useCallback((entry: {
+    id: string
+    kind?: ChatListEntry['kind']
+    isProtected?: boolean
+    isMultiSessionWorker?: boolean
+  }) => {
+    const liveChat = chats.find((chat) => chat.id === entry.id) ?? null
+    const chatThreads = allThreads.filter((thread) => resolveThreadChatId(thread as never) === entry.id)
+    const shouldResetThread = entry.isMultiSessionWorker === true
+      || resolveIsMultiSessionWorkerChat(liveChat, chatThreads, { isSecretary: entry.isProtected })
+      || (entry.isMultiSessionWorker === undefined && !entry.isProtected && entry.kind === 'assistant')
+    if (shouldResetThread) selectChat(entry.id, { resetThread: true })
     else selectChat(entry.id)
-  }, [selectChat])
+  }, [allThreads, chats, selectChat])
 
   const onItemKeyDown = useCallback((index: number, event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
