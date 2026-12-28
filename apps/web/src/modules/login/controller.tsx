@@ -28,6 +28,7 @@ import {
   isInvalidClientError,
   isInvalidClientErrorCode,
   markLoginClientSchemaCurrent,
+  rememberSolidClientRegistration,
   resolveAndConsumePostLoginTarget,
   resolvePostLoginMicroAppId,
   SIGN_OUT_EVENT,
@@ -1369,6 +1370,7 @@ export function useLoginController() {
     wasSessionLoggedInWhileAuthenticatedRef.current = false
     loginFinalizeGenerationRef.current += 1
 
+    rememberSolidClientRegistration()
     const clearedAccountSession = clearSolidSessionForAccount({
       issuerUrl: detail?.issuerUrl ?? storedAccount?.issuerUrl,
       webId: detail?.webId ?? session.info.webId ?? storedAccount?.webId,

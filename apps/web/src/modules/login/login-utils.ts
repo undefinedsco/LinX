@@ -804,7 +804,11 @@ export function isInvalidClientErrorCode(errorCode: string | null | undefined): 
 export function clearStoredSolidRefreshState(): void {
   if (typeof indexedDB === 'undefined') return
   try {
-    indexedDB.deleteDatabase('linx-solid-refresh')
+    const request = indexedDB.deleteDatabase('linx-solid-refresh')
+    if (request) {
+      request.onerror = () => undefined
+      request.onblocked = () => undefined
+    }
   } catch {
     // Ignore IndexedDB unavailability / security restrictions.
   }

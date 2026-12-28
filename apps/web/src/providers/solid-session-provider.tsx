@@ -220,7 +220,7 @@ function SessionEventBridge({
       session.events.off(EVENTS.SESSION_EXPIRED, handleSessionExpired)
       session.events.off(EVENTS.ERROR, handleError)
     }
-  }, [bumpVersion, onError, session.events, session.info, setSessionRequestInProgress])
+  }, [bumpVersion, onError, session, setSessionRequestInProgress])
 
   const value = useMemo(() => {
     void version
