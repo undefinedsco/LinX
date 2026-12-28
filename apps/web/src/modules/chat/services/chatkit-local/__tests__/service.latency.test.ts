@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LocalChatKitService } from '../service'
+import { LocalChatKitStore } from '../store'
 
 function createSseResponse(text: string): Response {
   const encoder = new TextEncoder()
@@ -225,6 +226,170 @@ describe('LocalChatKitService pre-flight latency optimization', () => {
     // while store thread metadata stores the short chat key (`__secretary__`).
     const loaded = await service.loadChatConversation('chat/__secretary__/index.ttl#this', t2.id, {})
     expect(loaded.items.map((entry) => entry.item.id)).toEqual(['u1', 'u2'])
+  })
+
+  it('loads a 25-thread chat with one coalesced batch query across loadChatConversation and loadChatAttachments', async () => {
+    const root = 'https://id.undefineds.cn/alice/'
+    const chatId = 'hch_many_threads'
+    const threadRecords = Array.from({ length: 25 }, (_, i) => ({
+      id: `chat/${chatId}/index.ttl#t-${i + 1}`,
+      title: `Session ${i + 1}`,
+      status: 'active',
+      metadata: i === 0 ? { active_branch_by_parent: { root: 'b1' } } : undefined,
+      createdAt: new Date(1_700_000_000_000 + i * 1000),
+      updatedAt: new Date(1_700_000_000_000 + i * 1000),
+    }))
+    const pdf = { id: 'att-pdf-1', type: 'file', name: 'spec.pdf', mime_type: 'application/pdf' }
+    const rows = [
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#a1`,
+        thread: `${root}.data/${threadRecords[0]!.id}`,
+        role: 'user',
+        content: 'old draft',
+        richContent: JSON.stringify({
+          id: 'a1',
+          thread_id: threadRecords[0]!.id,
+          type: 'user_message',
+          parent_item_id: 'root',
+          content: [{ type: 'input_text', text: 'old draft' }],
+          attachments: [pdf],
+          created_at: 100,
+        }),
+        metadata: { chatkitItemId: 'a1' },
+        status: 'completed',
+        createdAt: new Date(100_000),
+      },
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#b1`,
+        thread: `${root}.data/${threadRecords[0]!.id}`,
+        role: 'user',
+        content: 'active draft',
+        richContent: JSON.stringify({
+          id: 'b1',
+          thread_id: threadRecords[0]!.id,
+          type: 'user_message',
+          parent_item_id: 'root',
+          content: [{ type: 'input_text', text: 'active draft' }],
+          attachments: [],
+          created_at: 200,
+        }),
+        metadata: { chatkitItemId: 'b1' },
+        status: 'completed',
+        createdAt: new Date(200_000),
+      },
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#c1`,
+        thread: `${root}.data/${threadRecords[24]!.id}`,
+        role: 'assistant',
+        content: 'latest reply',
+        richContent: null,
+        metadata: { chatkitItemId: 'c1' },
+        status: 'completed',
+        createdAt: new Date(300_000),
+      },
+    ]
+
+    const messageExecute = vi.fn(async () => {
+      await Promise.resolve()
+      return rows
+    })
+    const findById = vi.fn(async () => {
+      throw new Error('should not issue per-thread findById when threads are seeded')
+    })
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      resolveRowIri: (_resource: unknown, row: { id: string }) => `${root}.data/${row.id}`,
+      findById,
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute: messageExecute,
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(
+      db as any,
+      `${root}profile/card#me`,
+      vi.fn() as any,
+    )
+    store.seedKnownThreads(chatId, threadRecords)
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: `${root}profile/card#me`,
+      authFetch: vi.fn() as any,
+    })
+
+    const [conversation, attachments] = await Promise.all([
+      service.loadChatConversation(chatId, threadRecords[24]!.id, {}),
+      service.loadChatAttachments(chatId, threadRecords[24]!.id, {}),
+    ])
+
+    expect(messageExecute).toHaveBeenCalledTimes(1)
+    expect(findById).not.toHaveBeenCalled()
+    expect(conversation.items.map((entry) => entry.item.id)).toEqual(['b1', 'c1'])
+    expect(conversation.alternates.map((entry) => [entry.item.id, entry.threadId])).toEqual([
+      ['a1', threadRecords[0]!.id],
+    ])
+    expect(attachments.map((att) => att.id)).toEqual(['att-pdf-1'])
+  })
+
+  it('bounds concurrency to 4 on fallback stores without prefetchChatThreadItems', async () => {
+    const threads = Array.from({ length: 25 }, (_, i) => ({
+      id: `chat/c_fb/index.ttl#t-${i + 1}`,
+      status: { type: 'active' as const },
+      created_at: i + 1,
+      updated_at: i + 1,
+      metadata: { chat_id: 'c_fb' },
+    }))
+    let activeLoads = 0
+    let maxConcurrency = 0
+    const store = {
+      loadThread: vi.fn(async (id: string) => threads.find((t) => t.id === id)!),
+      saveThread: vi.fn(async () => undefined),
+      loadThreads: vi.fn(async () => ({ data: threads, has_more: false })),
+      deleteThread: vi.fn(async () => undefined),
+      loadThreadItems: vi.fn(async () => {
+        activeLoads += 1
+        maxConcurrency = Math.max(maxConcurrency, activeLoads)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        activeLoads -= 1
+        return { data: [], has_more: false }
+      }),
+      addThreadItem: vi.fn(async () => undefined),
+      saveItem: vi.fn(async () => undefined),
+      loadItem: vi.fn(async () => { throw new Error('unused') }),
+      deleteThreadItem: vi.fn(async () => undefined),
+      generateThreadId: () => 'thread-gen',
+      generateItemId: () => 'item-gen',
+      saveAttachment: vi.fn(async () => undefined),
+      loadAttachment: vi.fn(async () => { throw new Error('unused') }),
+      deleteAttachment: vi.fn(async () => undefined),
+    }
+    const db = {
+      findById: vi.fn(async () => null),
+      findByIri: vi.fn(async () => null),
+      select: () => ({ from: () => ({ execute: async () => [] }) }),
+      getDialect: () => ({ getPodUrl: () => 'https://id.undefineds.cn/alice/' }),
+    }
+    const service = new LocalChatKitService({
+      store: store as any,
+      db: db as any,
+      webId: 'https://id.undefineds.cn/alice/profile/card#me',
+      authFetch: vi.fn() as any,
+    })
+
+    await service.loadChatConversation('c_fb', threads[24]!.id, {})
+    expect(maxConcurrency).toBeGreaterThan(0)
+    expect(maxConcurrency).toBeLessThanOrEqual(4)
+
+    maxConcurrency = 0
+    await service.loadChatAttachments('c_fb', threads[24]!.id, {})
+    expect(maxConcurrency).toBeGreaterThan(0)
+    expect(maxConcurrency).toBeLessThanOrEqual(4)
   })
 
   it('reuses warmed pre-flight caches across turns and starts LLM before assistant placeholder write finishes', async () => {

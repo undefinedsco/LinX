@@ -25,6 +25,7 @@ export interface LocalChatKitRuntimeCache {
   completeThreadItemCaches: Set<string>
   locallyMutatedThreadIds: Set<string>
   completeThreadItemLoadPromises: Map<string, Promise<void>>
+  chatThreadItemsPrefetchPromises: Map<string, Promise<void>>
   messageRowIdByItemId: Map<string, string>
   threadItemsLoadedAt: Map<string, number>
   aiServiceAccessBlocked: boolean
@@ -54,6 +55,7 @@ function createRuntimeCache(): LocalChatKitRuntimeCache {
     completeThreadItemCaches: new Set(),
     locallyMutatedThreadIds: new Set(),
     completeThreadItemLoadPromises: new Map(),
+    chatThreadItemsPrefetchPromises: new Map(),
     messageRowIdByItemId: new Map(),
     threadItemsLoadedAt: new Map(),
     aiServiceAccessBlocked: false,
