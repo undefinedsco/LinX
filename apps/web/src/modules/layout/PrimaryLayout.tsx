@@ -69,23 +69,6 @@ function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
 }
 
-function CompactMobileTaskStrip({
-  onOpenInbox,
-  onOpenTasks,
-}: {
-  onOpenInbox: () => void
-  onOpenTasks: () => void
-}) {
-  const inboxSummary = useInboxSummary()
-  return (
-    <MobileTaskStatusStrip
-      pendingInboxCount={inboxSummary.pending}
-      onOpenInbox={onOpenInbox}
-      onOpenTasks={onOpenTasks}
-    />
-  )
-}
-
 function CompactTabBarWithInbox({
   activeId,
   onNavigate,
@@ -571,10 +554,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isWideViewport={isWideViewport}
             compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
-              <CompactMobileTaskStrip
-                onOpenInbox={() => handleNavigate('inbox')}
-                onOpenTasks={() => handleNavigate('tasks')}
-              />
+              <MobileTaskStatusStrip onOpenTasks={() => handleNavigate('tasks')} />
             ) : null}
           />
         </div>
