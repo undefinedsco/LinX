@@ -13,13 +13,18 @@ export function useContactProfileSyncController(contact: ContactRow | null) {
     error: syncError,
     refresh: handleManualSync,
   } = useEntity(aboutResource, aboutRef, {
-    onUpdate: (data) => {
-      if (!contact?.id || !data) return
+    onUpdate: (data, fetchedIri) => {
+      if (!contact?.id || !aboutRef || !data) return
+      if (fetchedIri && fetchedIri !== aboutRef) return
+
+      const sourceRecord = data as { avatar?: string; avatarUrl?: string }
+      const nextName = data.name || contact.name
+      const nextAvatar = sourceRecord.avatar || sourceRecord.avatarUrl || contact.avatarUrl
+      if (nextName === contact.name && nextAvatar === contact.avatarUrl) return
+
       contactOps.updateContact(contact.id, {
-        name: data.name || contact.name,
-        avatarUrl: (data as { avatar?: string; avatarUrl?: string }).avatar
-          || (data as { avatarUrl?: string }).avatarUrl
-          || contact.avatarUrl,
+        name: nextName,
+        avatarUrl: nextAvatar,
         lastSyncedAt: new Date(),
       }).catch(() => undefined)
     },
