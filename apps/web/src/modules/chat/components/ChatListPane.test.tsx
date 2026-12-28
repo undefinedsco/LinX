@@ -127,16 +127,22 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
     const toggle = screen.getByRole('button', { name: '隐藏 Worker' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle).toHaveAttribute('data-icon', 'eye')
+    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle).toHaveAttribute('data-icon', 'eye-off')
+    expect(toggle).toHaveAttribute('title', '显示 Worker')
     expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle).toHaveAttribute('data-icon', 'eye')
+    expect(toggle).toHaveAttribute('title', '隐藏 Worker')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
   })
 
@@ -217,5 +223,12 @@ describe('ChatListPane', () => {
     fireEvent.contextMenu(screen.getByRole('option', { name: '周禾' }))
     fireEvent.click(await screen.findByText('标星'))
     await waitFor(() => expect(mutations.updateChat.mutateAsync).toHaveBeenCalledWith({ id: 'b', starred: true }))
+  })
+
+  it('resets selected thread when opening a multi-session worker chat', () => {
+    listState.entries = [entry({ id: 'hch_worker', title: 'Worker Surface', kind: 'assistant', isMultiSessionWorker: true })]
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('option', { name: 'Worker Surface' }))
+    expect(selectChat).toHaveBeenCalledWith('hch_worker', { resetThread: true })
   })
 })

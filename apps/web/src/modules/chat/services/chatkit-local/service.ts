@@ -78,6 +78,25 @@ const LINX_PLATFORM_PROVIDER_ID = 'undefineds'
 const DEFAULT_LINX_PLATFORM_MODEL_ID = 'linx-lite'
 const PREFLIGHT_CACHE_TTL_MS = 60_000
 const PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS = 4_000
+const CHAT_HISTORY_LOAD_CONCURRENCY = 4
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex++
+      results[currentIndex] = await fn(items[currentIndex]!)
+    }
+  }))
+  return results
+}
 
 function readChatIdFromThread(thread: ThreadMetadata): string | null {
   if (typeof thread.metadata?.chat_id !== 'string') {
@@ -103,6 +122,7 @@ type LocalChatKitStorePort = ChatKitStore<StoreContext> & {
   resolveItemUri?: (itemId: string) => string | null
   resolveThreadUri?: (threadId: string) => Promise<string>
   getSeededThreadIdsForChat?: (chatId: string) => string[] | null
+  prefetchChatThreadItems?: (chatId: string, threadIds: readonly string[], context?: StoreContext) => Promise<void>
 }
 
 type ModelToolCallMessage = {
@@ -1098,7 +1118,11 @@ export class LocalChatKitService {
     alternates: Array<{ item: ThreadItem; uri: string; threadId: string }>
   }> {
     const ids = await this.chatThreadIds(chatId, currentThreadId, context)
-    const loaded = await Promise.all(ids.map(async (id) => ({ id, conversation: await this.loadConversation(id, context) })))
+    await this.store.prefetchChatThreadItems?.(chatId, ids, context)
+    const loaded = await mapWithConcurrency(ids, CHAT_HISTORY_LOAD_CONCURRENCY, async (id) => ({
+      id,
+      conversation: await this.loadConversation(id, context),
+    }))
     const current = loaded.find((entry) => entry.id === currentThreadId)!.conversation
     const items = mergeThreadTimelines(loaded.map(({ id, conversation }) => (
       conversation.items.map((entry) => ({ ...entry, threadId: id, createdAt: entry.item.created_at ?? 0 }))
@@ -1110,7 +1134,10 @@ export class LocalChatKitService {
   /** Every file attached to, or generated in, any thread of the chat (the chat is one timeline). */
   async loadChatAttachments(chatId: string, currentThreadId: string, context: StoreContext = {}): Promise<Attachment[]> {
     const ids = await this.chatThreadIds(chatId, currentThreadId, context)
-    const perThread = await Promise.all(ids.map((id) => this.loadAllThreadItems(id, context)))
+    await this.store.prefetchChatThreadItems?.(chatId, ids, context)
+    const perThread = await mapWithConcurrency(ids, CHAT_HISTORY_LOAD_CONCURRENCY, (id) => (
+      this.loadAllThreadItems(id, context)
+    ))
     const attachments = new Map<string, Attachment>()
     for (const item of perThread.flat()) {
       const own = 'attachments' in item ? (item as { attachments?: Attachment[] }).attachments ?? [] : []

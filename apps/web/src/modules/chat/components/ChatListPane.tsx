@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
+import { Eye, EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { ContactPickerDialog } from '@/modules/contacts/features/picker/ContactPickerDialog'
 import { useBrowserOnline } from '@/lib/use-browser-online'
@@ -90,6 +90,11 @@ export function ChatListPane(_props: ChatListPaneProps) {
   )
   const selectedIndex = visible.findIndex((entry) => entry.id === selectedChatId)
 
+  const openChatEntry = useCallback((entry: { id: string; isMultiSessionWorker?: boolean }) => {
+    if (entry.isMultiSessionWorker) selectChat(entry.id, { resetThread: true })
+    else selectChat(entry.id)
+  }, [selectChat])
+
   const onItemKeyDown = useCallback((index: number, event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
     if (event.key === 'ArrowDown') next = Math.min(index + 1, visible.length - 1)
@@ -98,9 +103,9 @@ export function ChatListPane(_props: ChatListPaneProps) {
     else if (event.key === 'End') next = visible.length - 1
     else return
     event.preventDefault()
-    selectChat(visible[next].id)
+    openChatEntry(visible[next])
     optionRefs.current[next]?.focus()
-  }, [selectChat, visible])
+  }, [openChatEntry, visible])
 
   const updateFlag = useCallback(async (chatId: string, values: { starred?: boolean; muted?: boolean; unreadCount?: number }) => {
     try {
@@ -190,13 +195,14 @@ export function ChatListPane(_props: ChatListPaneProps) {
         <Button
           size="icon"
           variant="ghost"
-          title="隐藏 Worker"
+          title={hideWorkers ? '显示 Worker' : '隐藏 Worker'}
           aria-label="隐藏 Worker"
           aria-pressed={hideWorkers}
+          data-icon={hideWorkers ? 'eye-off' : 'eye'}
           onClick={() => setHideWorkers((current) => !current)}
           className={cn('h-8 w-8 shrink-0 rounded-sm', hideWorkers ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80')}
         >
-          <EyeOff strokeWidth={1.5} className="h-4 w-4" />
+          {hideWorkers ? <EyeOff strokeWidth={1.5} className="h-4 w-4" /> : <Eye strokeWidth={1.5} className="h-4 w-4" />}
         </Button>
 
         <DropdownMenu>
@@ -264,7 +270,7 @@ export function ChatListPane(_props: ChatListPaneProps) {
                     tabIndex={tabbable ? 0 : -1}
                     itemRef={(node) => { optionRefs.current[index] = node }}
                     onRovingKeyDown={(event) => onItemKeyDown(index, event)}
-                    onOpen={() => selectChat(entry.id)}
+                    onOpen={() => openChatEntry(entry)}
                     onToggleStar={() => { void updateFlag(entry.id, { starred: !entry.starred }) }}
                     onMarkUnread={() => { void updateFlag(entry.id, { unreadCount: 1 }) }}
                     onToggleMute={() => { void updateFlag(entry.id, { muted: !entry.muted }) }}

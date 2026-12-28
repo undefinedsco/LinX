@@ -2,6 +2,7 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
+import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 
 export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
@@ -30,27 +31,6 @@ export interface HostHarnessConversationOptions {
   waitMs?: number
 }
 
-function parseMetadataRecord(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>
-  }
-  if (typeof value !== 'string') return null
-  try {
-    const parsed: unknown = JSON.parse(value)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null
-  } catch {
-    return null
-  }
-}
-
-function readHostHarnessProtocol(metadata: unknown): Record<string, unknown> | null {
-  const meta = parseMetadataRecord(metadata)
-  const protocols = parseMetadataRecord(meta?.protocols)
-  return parseMetadataRecord(protocols?.hostHarness)
-}
-
 /**
  * Checks whether a chat row explicitly declares itself as a hideable worker
  * surface via structured metadata. Never infers from IDs or filenames.
@@ -59,7 +39,7 @@ export function isHideableWorkerChat(chat: HostHarnessMetadataCandidate | null |
   const meta = parseMetadataRecord(chat?.metadata)
   if (!meta) return false
   if (meta.hideableAsWorker === true || meta.surfaceRole === 'worker') return true
-  const hostHarness = readHostHarnessProtocol(meta)
+  const hostHarness = readHostHarnessRecord(meta)
   return hostHarness?.hideableAsWorker === true || hostHarness?.surfaceRole === 'worker'
 }
 
@@ -71,10 +51,10 @@ export function isHostHarnessThread(
   thread: HostHarnessMetadataCandidate | null | undefined,
   chat?: HostHarnessMetadataCandidate | null,
 ): boolean {
-  const threadProtocol = readHostHarnessProtocol(thread?.metadata)
+  const threadProtocol = readHostHarnessRecord(thread?.metadata)
   if (threadProtocol?.source === 'host-harness') return true
   const chatMeta = parseMetadataRecord(chat?.metadata)
-  const chatProtocol = readHostHarnessProtocol(chatMeta)
+  const chatProtocol = readHostHarnessRecord(chatMeta)
   if (chatProtocol?.source === 'host-harness') return true
   return chatMeta?.source === 'host-harness'
 }
