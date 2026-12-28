@@ -13,6 +13,7 @@ const initializeFilesCollectionsMock = vi.fn()
 const subscribeFilesToPodMock = vi.fn()
 const initializeInboxCollectionsMock = vi.fn()
 const subscribeInboxToPodMock = vi.fn()
+const initializeOverviewCollectionsMock = vi.fn()
 const initializeSymphonyControlCollectionsMock = vi.fn()
 const subscribeSymphonyControlToPodMock = vi.fn()
 const ensureLinxWelcomeMock = vi.fn()
@@ -102,6 +103,10 @@ vi.mock('@/modules/inbox/collections', () => ({
   inboxOps: {
     subscribeToPod: (...args: unknown[]) => subscribeInboxToPodMock(...args),
   },
+}))
+
+vi.mock('@/modules/overview', () => ({
+  initializeOverviewCollections: (...args: unknown[]) => initializeOverviewCollectionsMock(...args),
 }))
 
 vi.mock('@/modules/symphony/collections', () => ({
@@ -218,6 +223,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(initializeFavoriteCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeFilesCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeInboxCollectionsMock).toHaveBeenCalledWith(null)
+    expect(initializeOverviewCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(null)
     expect(ensureLinxWelcomeMock).not.toHaveBeenCalled()
     expect(subscribeToPodMock).not.toHaveBeenCalled()
@@ -270,6 +276,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(initializeFavoriteCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeFilesCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeInboxCollectionsMock).toHaveBeenCalledWith(db)
+    expect(initializeOverviewCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(db)
     expect(subscribeToPodMock).toHaveBeenCalledTimes(1)
     expect(subscribeFavoritesToPodMock).toHaveBeenCalledTimes(1)

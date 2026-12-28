@@ -256,4 +256,20 @@ describe('InboxListPane', () => {
     fireEvent.click(screen.getByRole('button', { name: '返回收件箱' }))
     expect(setFilter).toHaveBeenCalledWith('pending')
   })
+
+  it('switches to AI 已代决与放权规则 from the list footer or overflow menu', () => {
+    const setFilter = vi.fn()
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) =>
+      selector({ filter: 'pending', setFilter, selectedItemId: null, selectItem: vi.fn() }))
+    mockUseInboxItems.mockReturnValue({ data: [], isLoading: false })
+
+    render(<InboxListPane />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 已代决与放权规则' }))
+    expect(setFilter).toHaveBeenCalledWith('autonomy')
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'AI 已代决与放权规则' }))
+    expect(setFilter).toHaveBeenCalledTimes(2)
+  })
 })

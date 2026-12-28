@@ -24,6 +24,10 @@ vi.mock('@/modules/chat/collections', () => ({
   chatOps: { createUserMessage: (...args: unknown[]) => mockCreateUserMessage(...args) },
 }))
 
+vi.mock('@/modules/overview/components/OverviewAutonomyPanel', () => ({
+  OverviewAutonomyPanel: () => <div data-testid="overview-autonomy-panel-stub">Autonomy panel</div>,
+}))
+
 vi.mock('@/providers/solid-session-context', () => ({
   useSession: () => ({ session: { info: { webId: 'https://alice.example/profile/card#me' } } }),
 }))
@@ -411,5 +415,22 @@ describe('InboxContentPane', () => {
       expect(screen.queryByText('你已批准')).not.toBeInTheDocument()
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
+  })
+
+  it('renders OverviewAutonomyPanel when inbox filter is autonomy', async () => {
+    const setFilter = vi.fn()
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedItemId: null,
+      filter: 'autonomy',
+      setFilter,
+      selectItem: vi.fn(),
+    }))
+    mockUseInboxItems.mockReturnValue({ data: [], isLoading: false })
+
+    render(<InboxContentPane compact />)
+
+    expect(await screen.findByTestId('overview-autonomy-panel-stub')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '返回收件箱' }))
+    expect(setFilter).toHaveBeenCalledWith('pending')
   })
 })

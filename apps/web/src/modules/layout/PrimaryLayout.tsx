@@ -43,6 +43,7 @@ import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
 import { useChatStore } from '@/modules/chat/store'
+import { useOverviewStore } from '@/modules/overview/app/store'
 
 const ServiceManagementDialog = lazy(() =>
   import('@/modules/settings/features/service/ServiceManagementDialog').then((mod) => ({
@@ -60,10 +61,10 @@ export function getMainPanelDefaultSize(isCompactViewport: boolean): '100%' | '8
 }
 
 /**
- * S0 rail: 聊天 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
+ * S0 rail: 聊天 / 总览 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
  * 我的 AI is out of this round; working methods open in a dialog instead.
  */
-const primaryNavIds: MicroAppId[] = ['chat', 'contacts', 'files', 'favorites']
+const primaryNavIds: MicroAppId[] = ['chat', 'overview', 'contacts', 'files', 'favorites']
 
 function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
@@ -352,10 +353,12 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
+  const overviewCompactLevel = useOverviewStore((state) => state.compactLevel)
   const settingsCompactLevel = useSettingsStore((state) => state.compactLevel)
   const compactDetailActive = useShellStore((state) => state.compactDetailActive)
   const isInCompactSecondaryDetail = isCompactViewport && (
     (microAppId === 'chat' && Boolean(selectedChatId)) ||
+    (microAppId === 'overview' && overviewCompactLevel !== 'projects') ||
     (microAppId === 'settings' && settingsCompactLevel === 'section') ||
     compactDetailActive
   )
@@ -385,6 +388,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     if (id === microAppId && !isCompactViewport && microAppRegistry[id].ListPane) return
     if (isCompactViewport && id === 'chat') {
       useChatStore.getState().selectChat(null)
+    }
+    if (isCompactViewport && id === 'overview') {
+      useOverviewStore.getState().selectProject(null)
     }
     if (isCompactViewport) {
       useShellStore.getState().setCompactDetailActive(false)
@@ -439,17 +445,24 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     action()
   }
 
-  const compactMoreMenu = (
-    <CompactMoreMenu
-      onNavigate={handleNavigate}
-      onOpenDeviceApprove={() => {
-        void navigate({ to: '/device' as never })
-      }}
-      onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
-      onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
-      onOpenSettings={() => openSettings('general')}
-      onSignOut={handleSignOut}
-    />
+  const compactHeadActions = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <InboxRailButton
+        active={microAppId === 'inbox'}
+        onOpen={() => handleNavigate('inbox')}
+        className="h-8 w-8"
+      />
+      <CompactMoreMenu
+        onNavigate={handleNavigate}
+        onOpenDeviceApprove={() => {
+          void navigate({ to: '/device' as never })
+        }}
+        onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
+        onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
+        onOpenSettings={() => openSettings('general')}
+        onSignOut={handleSignOut}
+      />
+    </div>
   )
 
   return (
@@ -552,7 +565,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isCompactViewport={isCompactViewport}
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
-            compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
+            compactHeadActions={isCompactViewport ? compactHeadActions : undefined}
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
               <MobileTaskStatusStrip onOpenTasks={() => handleNavigate('tasks')} />
             ) : null}

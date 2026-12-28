@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
   Brain,
@@ -65,6 +65,7 @@ import { OverviewListPane } from './OverviewListPane'
 
 export interface OverviewContentPaneProps {
   compact?: boolean
+  compactNavigation?: ReactNode
   tasks?: ReadonlyArray<OverviewTaskLike>
   onOpenInFiles?: (workspaceUri: string) => void
   onOpenChat?: (sessionRef: string) => void
@@ -78,6 +79,23 @@ const SUB_TABS: Array<{ id: OverviewProjectSubTab; label: string }> = [
 
 function approvalTitle(approval: ApprovalRow): string {
   return approval.toolName || approval.action || '需要你确认'
+}
+
+function isApprovalLinkedToTrack(approval: ApprovalRow, track: ProjectTrackRow): boolean {
+  const trackId = track.id?.trim()
+  const ownerRef = track.ownerSessionRef?.trim()
+  const reviewerRef = track.reviewerSessionRef?.trim()
+  if (trackId) {
+    if (typeof approval.target === 'string' && approval.target.includes(trackId)) return true
+    if (typeof approval.context === 'string' && approval.context.includes(trackId)) return true
+  }
+  if (ownerRef && (approval.session === ownerRef || (typeof approval.context === 'string' && approval.context.includes(ownerRef)))) {
+    return true
+  }
+  if (reviewerRef && (approval.session === reviewerRef || (typeof approval.context === 'string' && approval.context.includes(reviewerRef)))) {
+    return true
+  }
+  return false
 }
 
 function ownerHealthCopy(track: Pick<ProjectTrackRow, 'ownerSessionRef' | 'ownerSessionHealth'>): string {
@@ -131,7 +149,7 @@ function ProjectFilesTab({
             type="button"
             size="sm"
             variant="outline"
-            className="h-8 gap-1.5 text-xs"
+            className="h-8 gap-1.5 text-xs [@media(pointer:coarse)]:min-h-10"
             onClick={() => onOpenInFiles(workspaceUri)}
           >
             <span>在「文件」中打开</span>
@@ -287,7 +305,7 @@ function ProjectContextTab({ workspaceUri }: { workspaceUri: string }) {
                   }))
                   setMemoryDraft('')
                 }}
-                className="h-8 w-8 shrink-0"
+                className="h-8 w-8 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
               >
                 <Plus className="h-3.5 w-3.5" />
               </Button>
@@ -305,7 +323,7 @@ function ProjectContextTab({ workspaceUri }: { workspaceUri: string }) {
                       ...current,
                       memories: current.memories.filter((entry) => entry.id !== memory.id),
                     }))}
-                    className="h-6 w-6 shrink-0"
+                    className="h-6 w-6 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
                   >
                     <Trash2 className="h-3 w-3" />
                   </Button>
@@ -320,7 +338,7 @@ function ProjectContextTab({ workspaceUri }: { workspaceUri: string }) {
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 
           <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={saving} onClick={() => void save()} className="h-8 gap-1.5 text-xs">
+            <Button type="button" size="sm" disabled={saving} onClick={() => void save()} className="h-8 gap-1.5 text-xs [@media(pointer:coarse)]:min-h-10">
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               保存
             </Button>
@@ -338,6 +356,7 @@ function TrackDetailPanel({
   onOpenChat,
   onClose,
   showBackButton,
+  compactNavigation,
 }: {
   track: ProjectTrackRow
   pendingDecisions: ApprovalRow[]
@@ -345,6 +364,7 @@ function TrackDetailPanel({
   onOpenChat?: (sessionRef: string) => void
   onClose: () => void
   showBackButton: boolean
+  compactNavigation?: ReactNode
 }) {
   const { updateTrack, rotateOwnerSession, assignReviewerSession, deleteTrack } = useProjectTrackMutations()
   const { actions } = useOverviewAutonomy(track.workspace)
@@ -424,7 +444,7 @@ function TrackDetailPanel({
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           {showBackButton ? (
-            <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={onClose} className="h-8 w-8 shrink-0">
+            <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={onClose} className="h-8 w-8 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10">
               <ChevronLeft className="h-4 w-4" />
             </Button>
           ) : null}
@@ -455,10 +475,11 @@ function TrackDetailPanel({
               deleteTrack.mutate(track.id)
               onClose()
             }}
-            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+            className="h-7 w-7 text-muted-foreground hover:text-destructive [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
+          {compactNavigation}
         </div>
       </div>
 
@@ -507,7 +528,7 @@ function TrackDetailPanel({
                       <Button
                         type="button"
                         size="sm"
-                        className="h-7 px-2.5 text-xs"
+                        className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
                         disabled={actions.resolveApproval.isPending}
                         onClick={() => actions.resolveApproval.mutate({
                           approval,
@@ -521,7 +542,7 @@ function TrackDetailPanel({
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 px-2.5 text-xs"
+                        className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
                         disabled={actions.resolveApproval.isPending}
                         onClick={() => actions.resolveApproval.mutate({
                           approval,
@@ -560,7 +581,7 @@ function TrackDetailPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 gap-1 px-2 text-xs"
+                          className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
                           disabled={actions.markReviewed.isPending}
                           onClick={() => actions.markReviewed.mutate(item.approval)}
                         >
@@ -575,7 +596,7 @@ function TrackDetailPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+                          className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive [@media(pointer:coarse)]:min-h-10"
                           disabled={actions.revokeGrant.isPending}
                           onClick={() => actions.revokeGrant.mutate(item.grant!)}
                         >
@@ -612,7 +633,7 @@ function TrackDetailPanel({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 gap-1 px-2 text-xs"
+                    className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
                     onClick={() => onOpenChat(track.ownerSessionRef!)}
                   >
                     <MessageCircle className="h-3 w-3" aria-hidden="true" />
@@ -623,7 +644,7 @@ function TrackDetailPanel({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 gap-1 px-2 text-xs"
+                  className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
                   onClick={() => {
                     setRotateOpen((open) => !open)
                     setSessionError(null)
@@ -663,7 +684,7 @@ function TrackDetailPanel({
                   size="sm"
                   disabled={!nextOwnerRef.trim() || rotateOwnerSession.isPending}
                   onClick={() => void handleRotate()}
-                  className="h-7 text-xs"
+                  className="h-7 text-xs [@media(pointer:coarse)]:min-h-10"
                 >
                   确认换新对话
                 </Button>
@@ -696,7 +717,7 @@ function TrackDetailPanel({
                   variant="outline"
                   disabled={!reviewerDraftRef.trim() || assignReviewerSession.isPending}
                   onClick={() => void handleAssignReviewer()}
-                  className="h-8 shrink-0 text-xs"
+                  className="h-8 shrink-0 text-xs [@media(pointer:coarse)]:min-h-10"
                 >
                   指派
                 </Button>
@@ -760,7 +781,7 @@ function TrackDetailPanel({
                 aria-label="加一条小待办"
                 className="h-8 text-xs"
               />
-              <Button type="button" size="sm" variant="outline" onClick={handleAddChecklist} className="h-8 text-xs">
+              <Button type="button" size="sm" variant="outline" onClick={handleAddChecklist} className="h-8 text-xs [@media(pointer:coarse)]:min-h-10">
                 添加
               </Button>
             </div>
@@ -773,6 +794,7 @@ function TrackDetailPanel({
 
 export function OverviewContentPane({
   compact = false,
+  compactNavigation,
   tasks = [],
   onOpenInFiles,
   onOpenChat,
@@ -797,6 +819,7 @@ export function OverviewContentPane({
   const [newTrackDesc, setNewTrackDesc] = useState('')
   const [newTrackTags, setNewTrackTags] = useState('')
   const [showNewTrackForm, setShowNewTrackForm] = useState(false)
+  const [createTrackError, setCreateTrackError] = useState<string | null>(null)
 
   const summary = useMemo(() => projectTrackStatusSummary(tracks), [tracks])
   const projectTags = useMemo(() => collectProjectTags(tracks), [tracks])
@@ -810,7 +833,8 @@ export function OverviewContentPane({
       if (roadmapFilter === 'all') return true
       if (roadmapFilter === 'blocked') return track.status === 'blocked'
       if (roadmapFilter === 'pending') {
-        return track.status === 'pending_decision' || autonomy.pendingDecisions.length > 0
+        return track.status === 'pending_decision'
+          || autonomy.pendingDecisions.some((approval) => isApprovalLinkedToTrack(approval, track))
       }
       if (roadmapFilter.startsWith('tag:')) {
         const wanted = roadmapFilter.slice(4)
@@ -818,34 +842,39 @@ export function OverviewContentPane({
       }
       return track.trackStage === roadmapFilter
     })
-  }, [autonomy.pendingDecisions.length, roadmapFilter, tracks])
+  }, [autonomy.pendingDecisions, roadmapFilter, tracks])
 
   const projectName = extractProjectFolderName(selectedProjectUri) ?? '项目'
 
   const handleCreateTrack = async () => {
     if (!selectedProjectUri || !newTrackTitle.trim()) return
+    setCreateTrackError(null)
     const parsedTags = newTrackTags
       .split(/[,，]/u)
       .map((tag) => tag.trim())
       .filter(Boolean)
-    const created = await createTrack.mutateAsync({
-      workspace: selectedProjectUri,
-      title: newTrackTitle.trim(),
-      description: newTrackDesc.trim() || undefined,
-      trackStage: newTrackStage,
-      tags: parsedTags.length > 0 ? parsedTags : undefined,
-    })
-    setNewTrackTitle('')
-    setNewTrackDesc('')
-    setNewTrackTags('')
-    setNewTrackStage('planned')
-    setShowNewTrackForm(false)
-    selectTrack(created.id ?? null)
+    try {
+      const created = await createTrack.mutateAsync({
+        workspace: selectedProjectUri,
+        title: newTrackTitle.trim(),
+        description: newTrackDesc.trim() || undefined,
+        trackStage: newTrackStage,
+        tags: parsedTags.length > 0 ? parsedTags : undefined,
+      })
+      setNewTrackTitle('')
+      setNewTrackDesc('')
+      setNewTrackTags('')
+      setNewTrackStage('planned')
+      setShowNewTrackForm(false)
+      selectTrack(created.id ?? null)
+    } catch (error) {
+      setCreateTrackError(error instanceof Error ? error.message : '没能添加这项进度')
+    }
   }
 
   // Mobile 3-level drill-down.
   if (compact && compactLevel === 'projects') {
-    return <OverviewListPane tasks={tasks} />
+    return <OverviewListPane tasks={tasks} compactNavigation={compactNavigation} />
   }
 
   if (compactLevel === 'uncategorized' && !selectedProjectUri) {
@@ -853,13 +882,16 @@ export function OverviewContentPane({
     const uncategorizedTasks = tasks.filter((task) => !isProjectsFolderWorkspaceUri(task.workspace))
     return (
       <div data-testid="overview-uncategorized-pane" className="flex h-full min-h-0 flex-1 flex-col bg-background">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-          {compact ? (
-            <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={goBackCompact} className="h-8 w-8">
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-          ) : null}
-          <h2 className="text-sm font-semibold text-foreground">未归类（临时对话与待确认）</h2>
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {compact ? (
+              <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={goBackCompact} className="h-8 w-8 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10">
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+            ) : null}
+            <h2 className="truncate text-sm font-semibold text-foreground">未归类（临时对话与待确认）</h2>
+          </div>
+          {compact ? compactNavigation : null}
         </div>
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-5 p-4">
@@ -924,6 +956,7 @@ export function OverviewContentPane({
         onOpenChat={onOpenChat}
         onClose={goBackCompact}
         showBackButton
+        compactNavigation={compactNavigation}
       />
     )
   }
@@ -934,14 +967,44 @@ export function OverviewContentPane({
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
           <div className="flex min-w-0 items-center gap-1.5">
             {compact ? (
-              <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={goBackCompact} className="h-8 w-8 shrink-0">
+              <Button type="button" size="icon" variant="ghost" aria-label="返回" onClick={goBackCompact} className="h-8 w-8 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10">
                 <ChevronLeft className="h-4 w-4" />
               </Button>
             ) : null}
             <h2 className="truncate text-sm font-semibold text-foreground">{projectName}</h2>
           </div>
 
-          <div role="tablist" aria-label="项目视图" className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
+            {!compact ? (
+              <div role="tablist" aria-label="项目视图" className="flex shrink-0 items-center gap-1">
+                {SUB_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={projectSubTab === tab.id}
+                    onClick={() => setProjectSubTab(tab.id)}
+                    className={cn(
+                      'rounded-sm px-2.5 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
+                      projectSubTab === tab.id
+                        ? 'bg-primary/10 font-medium text-primary'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {compact ? compactNavigation : null}
+          </div>
+        </div>
+        {compact ? (
+          <div
+            role="tablist"
+            aria-label="项目视图"
+            className="flex shrink-0 items-center gap-1 border-b border-border bg-background px-3 py-1.5"
+          >
             {SUB_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -950,7 +1013,7 @@ export function OverviewContentPane({
                 aria-selected={projectSubTab === tab.id}
                 onClick={() => setProjectSubTab(tab.id)}
                 className={cn(
-                  'rounded-sm px-2.5 py-1 text-xs transition-colors',
+                  'rounded-sm px-2.5 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
                   projectSubTab === tab.id
                     ? 'bg-primary/10 font-medium text-primary'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -960,7 +1023,7 @@ export function OverviewContentPane({
               </button>
             ))}
           </div>
-        </div>
+        ) : null}
 
         <ScrollArea className="min-h-0 flex-1">
           {projectSubTab === 'files' ? (
@@ -1000,7 +1063,7 @@ export function OverviewContentPane({
                       type="button"
                       onClick={() => setRoadmapFilter(filter.id)}
                       className={cn(
-                        'rounded-sm px-2 py-1 text-xs transition-colors',
+                        'rounded-sm px-2 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
                         roadmapFilter === filter.id
                           ? 'bg-primary text-primary-foreground'
                           : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -1014,8 +1077,11 @@ export function OverviewContentPane({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 gap-1 px-2 text-xs"
-                  onClick={() => setShowNewTrackForm((open) => !open)}
+                  className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
+                  onClick={() => {
+                    setShowNewTrackForm((open) => !open)
+                    setCreateTrackError(null)
+                  }}
                 >
                   <Plus className="h-3 w-3" aria-hidden="true" />
                   记一项
@@ -1036,7 +1102,7 @@ export function OverviewContentPane({
                           <Button
                             type="button"
                             size="sm"
-                            className="h-6 px-2 text-[11px]"
+                            className="h-6 px-2 text-[11px] [@media(pointer:coarse)]:min-h-10"
                             onClick={() => autonomy.actions.resolveApproval.mutate({ approval, decision: 'approved' })}
                           >
                             同意
@@ -1045,7 +1111,7 @@ export function OverviewContentPane({
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-6 px-2 text-[11px]"
+                            className="h-6 px-2 text-[11px] [@media(pointer:coarse)]:min-h-10"
                             onClick={() => autonomy.actions.resolveApproval.mutate({ approval, decision: 'rejected' })}
                           >
                             不同意
@@ -1103,8 +1169,20 @@ export function OverviewContentPane({
                     placeholder="补充说明（可选）"
                     className="min-h-16 text-xs"
                   />
+                  {createTrackError ? (
+                    <p role="alert" className="text-xs text-destructive">{createTrackError}</p>
+                  ) : null}
                   <div className="flex justify-end gap-2">
-                    <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setShowNewTrackForm(false)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs [@media(pointer:coarse)]:min-h-10"
+                      onClick={() => {
+                        setShowNewTrackForm(false)
+                        setCreateTrackError(null)
+                      }}
+                    >
                       取消
                     </Button>
                     <Button
@@ -1112,7 +1190,7 @@ export function OverviewContentPane({
                       size="sm"
                       disabled={!newTrackTitle.trim() || createTrack.isPending}
                       onClick={() => void handleCreateTrack()}
-                      className="h-7 text-xs"
+                      className="h-7 text-xs [@media(pointer:coarse)]:min-h-10"
                     >
                       添加
                     </Button>

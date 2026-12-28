@@ -2,7 +2,7 @@
  * `pending` and `done` are the two views people switch between; `audit` is the
  * activity log reached from the bottom of the list. `all` is for data callers.
  */
-export type InboxFilter = 'all' | 'pending' | 'done' | 'audit' | 'review'
+export type InboxFilter = 'all' | 'pending' | 'done' | 'audit' | 'review' | 'autonomy'
 
 export interface ActionableInboxItemLike {
   kind: 'approval' | 'input_request' | 'audit'

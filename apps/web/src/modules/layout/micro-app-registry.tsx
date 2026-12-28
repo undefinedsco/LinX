@@ -1,6 +1,8 @@
-import { lazy, type ComponentType, type PropsWithChildren, type ReactNode } from 'react'
+import { lazy, useCallback, type ComponentType, type PropsWithChildren, type ReactNode } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 import {
+  LayoutGrid,
   MessageSquare,
   Bell,
   Users,
@@ -15,6 +17,7 @@ import {
 
 export const microAppIds = [
   'chat',
+  'overview',
   'inbox',
   'contacts',
   'files',
@@ -105,6 +108,38 @@ const ChatListPane = lazyPane(() =>
 const ChatContentPane = lazyPane(() =>
   import('@/modules/chat/components/ChatContentPane').then((mod) => ({ default: mod.ChatContentPane })),
 )
+const OverviewListPane = lazyPane(() =>
+  import('@/modules/overview/components/OverviewListPane').then((mod) => ({ default: mod.OverviewListPane })),
+)
+const OverviewContentPane = lazyPane(() =>
+  import('@/modules/overview/components/OverviewContentPane').then((mod) => ({
+    default: function OverviewContentPaneRoute(props: MicroAppPaneProps) {
+      const navigate = useNavigate()
+      const handleOpenInFiles = useCallback((workspaceUri: string) => {
+        void import('@/modules/files/app/store').then(({ useFilesStore }) => {
+          const normalized = workspaceUri.endsWith('/') ? workspaceUri : `${workspaceUri}/`
+          const store = useFilesStore.getState()
+          store.openAllFilesScope()
+          store.selectTreeNode(`container:${normalized}`, normalized)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'files' } })
+        })
+      }, [navigate])
+      const handleOpenChat = useCallback((sessionRef: string) => {
+        void import('@/modules/chat/store').then(({ useChatStore }) => {
+          useChatStore.getState().selectChat(sessionRef)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+        })
+      }, [navigate])
+      return (
+        <mod.OverviewContentPane
+          {...props}
+          onOpenInFiles={handleOpenInFiles}
+          onOpenChat={handleOpenChat}
+        />
+      )
+    },
+  })),
+)
 const InboxListPane = lazyPane(() =>
   import('@/modules/inbox/components/InboxListPane').then((mod) => ({ default: mod.InboxListPane })),
 )
@@ -132,7 +167,23 @@ const FilesListPane = lazyPane(() =>
   import('@/modules/files/features/tree/FilesTreePane').then((mod) => ({ default: mod.FilesTreePane })),
 )
 const FilesWorkspacePane = lazyPane(() =>
-  loadFilesWorkspacePane().then((mod) => ({ default: mod.FilesWorkspacePane })),
+  loadFilesWorkspacePane().then((mod) => ({
+    default: function FilesWorkspacePaneRoute(props: MicroAppPaneProps) {
+      const navigate = useNavigate()
+      const handleOpenProjectOverview = useCallback((workspaceUri: string) => {
+        void import('@/modules/overview/app/store').then(({ useOverviewStore }) => {
+          useOverviewStore.getState().selectProject(workspaceUri)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'overview' } })
+        })
+      }, [navigate])
+      return (
+        <mod.FilesWorkspacePane
+          {...props}
+          onOpenProjectOverview={handleOpenProjectOverview}
+        />
+      )
+    },
+  })),
 )
 const ModelServicesListPane = lazyPane(() =>
   import('@/modules/model-services/features/list/ModelServicesListPane').then((mod) => ({ default: mod.ModelServicesListPane })),
@@ -179,6 +230,17 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     ListPane: ChatListPane,
     ContentPane: ChatContentPane,
     LayoutConfigBridge: ChatLayoutConfigBridge,
+  },
+  overview: {
+    id: 'overview',
+    label: '总览',
+    icon: LayoutGrid,
+    header: {
+      moduleTitle: '总览',
+    },
+    ListPane: OverviewListPane,
+    ContentPane: OverviewContentPane,
+    hideContentHeaderOnCompact: true,
   },
   inbox: {
     id: 'inbox',

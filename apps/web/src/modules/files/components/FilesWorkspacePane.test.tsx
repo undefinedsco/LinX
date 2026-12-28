@@ -8,8 +8,18 @@ const mockMutateAsync = vi.fn()
 const mockUseCreateSourceIngest = vi.fn()
 const mockUseSelectedFilesLocation = vi.fn()
 
+const mockUseSolidDatabase = vi.fn(() => ({ db: null }))
+
 vi.mock('@/providers/solid-session-provider', () => ({
   useSession: () => ({ session: { info: { isLoggedIn: false } } }),
+}))
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => mockUseSolidDatabase(),
+}))
+
+vi.mock('@/lib/data/current-pod-base', () => ({
+  resolveCurrentPodBaseUrl: (db: { podBaseUrl?: string } | null) => db?.podBaseUrl ?? null,
 }))
 
 vi.mock('../features/list/FilesListPane', () => ({
@@ -252,6 +262,43 @@ describe('FilesWorkspacePane', () => {
 
     expect(screen.getByText('聊天文件')).toBeInTheDocument()
     expect(screen.queryByText('当前范围来自聊天关联文件；目录仍按 Pod 原始位置打开。')).not.toBeInTheDocument()
+  })
+
+  it('offers a shortcut back to project overview when viewing a /projects/<name>/ directory', () => {
+    const onOpenProjectOverview = vi.fn()
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/projects/home/quotes/',
+      selectedFileId: 'https://pod.example/projects/home/quotes/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={onOpenProjectOverview} />)
+
+    expect(screen.getByTestId('files-project-overview-banner')).toHaveTextContent('项目文件夹：home')
+    fireEvent.click(screen.getByRole('button', { name: '查看此项目的进度与跟进 →' }))
+    expect(onOpenProjectOverview).toHaveBeenCalledWith('https://pod.example/projects/home/')
+  })
+
+  it('hides the project overview shortcut outside /projects/<name>/ directories', () => {
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/documents/',
+      selectedFileId: 'https://pod.example/documents/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
+  })
+
+  it('ignores nested /backup/projects/<name>/ directories outside the current Pod root projects folder', () => {
+    mockUseSolidDatabase.mockReturnValueOnce({ db: { podBaseUrl: 'https://pod.example/' } as any })
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/backup/projects/home/',
+      selectedFileId: 'https://pod.example/backup/projects/home/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
   })
 
 })

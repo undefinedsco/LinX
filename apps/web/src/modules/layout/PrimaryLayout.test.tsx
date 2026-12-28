@@ -37,6 +37,8 @@ const mockSessionState = vi.hoisted(() => ({
 // are stubbed here; layout config bridges stay real (the width contracts come from them).
 vi.mock('@/modules/chat/components/ChatListPane', () => ({ ChatListPane: () => <div data-testid="ChatListPane-stub" /> }))
 vi.mock('@/modules/chat/components/ChatContentPane', () => ({ ChatContentPane: () => <div data-testid="ChatContentPane-stub" /> }))
+vi.mock('@/modules/overview/components/OverviewListPane', () => ({ OverviewListPane: () => <div data-testid="OverviewListPane-stub" /> }))
+vi.mock('@/modules/overview/components/OverviewContentPane', () => ({ OverviewContentPane: () => <div data-testid="OverviewContentPane-stub" /> }))
 vi.mock('@/modules/inbox/components/InboxListPane', () => ({ InboxListPane: () => <div data-testid="InboxListPane-stub" /> }))
 vi.mock('@/modules/inbox/components/InboxContentPane', () => ({ InboxContentPane: () => <div data-testid="InboxContentPane-stub" /> }))
 vi.mock('@/modules/contacts/features/list/ContactListPane', () => ({ ContactListPane: () => <div data-testid="ContactListPane-stub" /> }))
@@ -167,6 +169,7 @@ describe('PrimaryLayout', () => {
     render(<PrimaryLayout microAppId="chat" />)
 
     expect(screen.getByLabelText('聊天')).toBeTruthy()
+    expect(screen.getByLabelText('总览')).toBeTruthy()
     expect(screen.getByLabelText('联系人')).toBeTruthy()
     expect(screen.getByLabelText('文件')).toBeTruthy()
     expect(screen.getByLabelText('收藏')).toBeTruthy()
@@ -311,13 +314,13 @@ describe('PrimaryLayout', () => {
       render(<PrimaryLayout microAppId="files" />)
       expect(screen.queryByTestId('micro-app-list-panel')).toBeNull()
       expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
-      // Phone width: the side rail becomes the 3-tab mobile bottom bar (对话 / 文件 / 收件箱).
+      // Phone width: the side rail becomes the 3-tab mobile bottom bar (对话 / 文件 / 总览).
       expect(screen.queryByTestId('primary-profile-avatar-slot')).toBeNull()
       const tabBar = screen.getByRole('navigation', { name: '主导航' })
       expect(within(tabBar).getByRole('button', { name: '文件' })).toHaveAttribute('aria-current', 'page')
       expect(within(tabBar).getByRole('button', { name: '对话' })).toBeTruthy()
-      fireEvent.click(within(tabBar).getByRole('button', { name: '收件箱，2 项待处理' }))
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
+      fireEvent.click(within(tabBar).getByRole('button', { name: '总览，2 项待处理' }))
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'overview' } })
     } finally {
       Object.defineProperty(window, 'matchMedia', {
         writable: true,
@@ -426,7 +429,10 @@ describe('PrimaryLayout', () => {
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
       render(<PrimaryLayout microAppId="chat" />)
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
-      // Pending approvals (mocked as 2) appear solely on the Inbox tab red badge, not in the top strip.
+      // Mobile top header renders the bell inbox trigger next to the overflow menu.
+      fireEvent.click(screen.getByRole('button', { name: '收件箱' }))
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
+      // Pending approvals (mocked as 2) appear solely on the 总览 tab red badge, not in the top strip.
       expect(screen.queryByTestId('mobile-task-status-strip')).toBeNull()
       const badge = screen.getByTestId('compact-inbox-badge')
       expect(badge).toHaveTextContent('2')
@@ -444,6 +450,43 @@ describe('PrimaryLayout', () => {
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
+    }
+  })
+
+  it('hides the bottom 3-tab bar inside overview drill-down views and restores it on projects list', async () => {
+    const { useOverviewStore } = await import('@/modules/overview/app/store')
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      useOverviewStore.setState({ selectedProjectUri: null, selectedTrackId: null, compactLevel: 'projects' })
+      render(<PrimaryLayout microAppId="overview" />)
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+
+      act(() => {
+        useOverviewStore.setState({ selectedProjectUri: 'https://pod.example/projects/home/', compactLevel: 'project' })
+      })
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+
+      act(() => {
+        useOverviewStore.setState({ selectedProjectUri: null, compactLevel: 'projects' })
+      })
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+      useOverviewStore.setState({ selectedProjectUri: null, selectedTrackId: null, compactLevel: 'projects' })
     }
   })
 
