@@ -1,29 +1,29 @@
-import type { ProjectFeatureRow, ProjectFeatureStage, ProjectFeatureStatus } from '../data/project-feature-schema'
+import type { ProjectTrackRow, ProjectTrackStage, ProjectTrackStatus } from '../data/project-track-schema'
 
-export interface RoadmapStageSpec {
-  id: ProjectFeatureStage
+export interface TrackStageSpec {
+  id: ProjectTrackStage
   label: string
-  shortLabel: string
   order: number
 }
 
-export const ROADMAP_STAGES: readonly RoadmapStageSpec[] = [
-  { id: 'design', label: '设计', shortLabel: '设计', order: 0 },
-  { id: 'dev', label: '开发', shortLabel: '开发', order: 1 },
-  { id: 'verify', label: '验收', shortLabel: '验收', order: 2 },
-  { id: 'staging', label: 'staging', shortLabel: 'staging', order: 3 },
-  { id: 'live', label: '上线', shortLabel: '上线', order: 4 },
+export const TRACK_STAGES: readonly TrackStageSpec[] = [
+  { id: 'planned', label: '计划', order: 0 },
+  { id: 'in_progress', label: '进行中', order: 1 },
+  { id: 'review', label: '待确认', order: 2 },
+  { id: 'done', label: '已完成', order: 3 },
 ] as const
 
-export const ROADMAP_STAGE_MAP = new Map<string, RoadmapStageSpec>(
-  ROADMAP_STAGES.map((stage) => [stage.id, stage]),
+export const TRACK_STAGE_MAP = new Map<string, TrackStageSpec>(
+  TRACK_STAGES.map((stage) => [stage.id, stage]),
 )
 
-export function getRoadmapStageSpec(stage: string | null | undefined): RoadmapStageSpec {
-  if (stage && ROADMAP_STAGE_MAP.has(stage)) {
-    return ROADMAP_STAGE_MAP.get(stage)!
-  }
-  return ROADMAP_STAGES[0]
+export function getTrackStageSpec(
+  stage: string | null | undefined,
+  customLabels?: Partial<Record<ProjectTrackStage, string>>,
+): TrackStageSpec {
+  const base = (stage && TRACK_STAGE_MAP.get(stage)) || TRACK_STAGES[0]
+  const custom = customLabels?.[base.id]?.trim()
+  return custom ? { ...base, label: custom } : base
 }
 
 export function normalizeContainerUri(value: string | null | undefined): string {
@@ -39,20 +39,19 @@ export function normalizeContainerUri(value: string | null | undefined): string 
 export function sanitizeProjectSlug(input: string): string {
   const trimmed = input.trim().toLowerCase()
   if (!trimmed) return ''
-  const normalized = trimmed
+  return trimmed
     .replace(/[\\/?#%]+/gu, '-')
     .replace(/\s+/gu, '-')
     .replace(/[^a-z0-9\u4e00-\u9fff._-]+/gu, '-')
     .replace(/-+/gu, '-')
     .replace(/^[.-]+|[.-]+$/gu, '')
-  return normalized
 }
 
 export function buildProjectFolderUri(podBaseUrl: string, slug: string): string {
   const base = normalizeContainerUri(podBaseUrl)
   const cleanSlug = sanitizeProjectSlug(slug)
   if (!base || !cleanSlug) {
-    throw new Error('项目文件夹地址需要有效的 Pod 根地址和项目标识')
+    throw new Error('项目文件夹地址需要有效的空间地址和项目名称')
   }
   return `${base}projects/${encodeURIComponent(cleanSlug)}/`
 }
@@ -92,8 +91,7 @@ export function isProjectsFolderWorkspaceUri(
 ): boolean {
   const raw = typeof workspaceUri === 'string' ? workspaceUri.trim() : ''
   if (!raw) return false
-  const folderName = extractProjectFolderName(raw)
-  if (!folderName) return false
+  if (!extractProjectFolderName(raw)) return false
 
   if (!podBaseUrl) return true
   const base = normalizeContainerUri(podBaseUrl)
@@ -102,62 +100,68 @@ export function isProjectsFolderWorkspaceUri(
     const baseUrl = new URL(base)
     const targetUrl = new URL(raw)
     if (baseUrl.origin !== targetUrl.origin) return false
-    const expectedPrefix = `${baseUrl.pathname}projects/`
-    return targetUrl.pathname.startsWith(expectedPrefix)
+    return targetUrl.pathname.startsWith(`${baseUrl.pathname}projects/`)
   } catch {
     return false
   }
 }
 
-export interface ProjectFeatureStatusSummary {
+export interface ProjectTrackStatusSummary {
   total: number
-  design: number
-  dev: number
-  verify: number
-  staging: number
-  live: number
-  blocked: number
+  planned: number
+  inProgress: number
+  review: number
   done: number
+  blocked: number
+  pendingDecision: number
 }
 
-export function projectFeatureStatusSummary(
-  features: ReadonlyArray<Pick<ProjectFeatureRow, 'roadmapStage' | 'status'>>,
-): ProjectFeatureStatusSummary {
-  const summary: ProjectFeatureStatusSummary = {
-    total: features.length,
-    design: 0,
-    dev: 0,
-    verify: 0,
-    staging: 0,
-    live: 0,
-    blocked: 0,
+export function projectTrackStatusSummary(
+  tracks: ReadonlyArray<Pick<ProjectTrackRow, 'trackStage' | 'status'>>,
+): ProjectTrackStatusSummary {
+  const summary: ProjectTrackStatusSummary = {
+    total: tracks.length,
+    planned: 0,
+    inProgress: 0,
+    review: 0,
     done: 0,
+    blocked: 0,
+    pendingDecision: 0,
   }
-  for (const feature of features) {
-    if (feature.status === 'blocked') summary.blocked += 1
-    if (feature.status === 'done' || feature.roadmapStage === 'live') summary.done += 1
-    switch (feature.roadmapStage) {
-      case 'design':
-        summary.design += 1
+  for (const track of tracks) {
+    if (track.status === 'blocked') summary.blocked += 1
+    if (track.status === 'pending_decision') summary.pendingDecision += 1
+    switch (track.trackStage) {
+      case 'planned':
+        summary.planned += 1
         break
-      case 'dev':
-        summary.dev += 1
+      case 'in_progress':
+        summary.inProgress += 1
         break
-      case 'verify':
-        summary.verify += 1
+      case 'review':
+        summary.review += 1
         break
-      case 'staging':
-        summary.staging += 1
-        break
-      case 'live':
-        summary.live += 1
+      case 'done':
+        summary.done += 1
         break
       default:
-        summary.design += 1
+        summary.planned += 1
         break
     }
   }
   return summary
+}
+
+export function collectProjectTags(tracks: ReadonlyArray<Pick<ProjectTrackRow, 'tags'>>): string[] {
+  const set = new Set<string>()
+  for (const track of tracks) {
+    if (!Array.isArray(track.tags)) continue
+    for (const raw of track.tags) {
+      const tag = typeof raw === 'string' ? raw.trim() : ''
+      if (tag) set.add(tag)
+    }
+  }
+  return [...set].sort((a, b) => a.localeCompare(b))
 }
 
 export interface OverviewThreadLike {
@@ -191,7 +195,7 @@ export interface ProjectFolderInput {
 }
 
 export interface ProjectFolderBucket<
-  TFeature extends Pick<ProjectFeatureRow, 'id' | 'workspace' | 'roadmapStage' | 'status'> = ProjectFeatureRow,
+  TTrack extends Pick<ProjectTrackRow, 'id' | 'workspace' | 'trackStage' | 'status'> = ProjectTrackRow,
   TThread extends OverviewThreadLike = OverviewThreadLike,
   TTask extends OverviewTaskLike = OverviewTaskLike,
   TApproval extends OverviewApprovalLike = OverviewApprovalLike,
@@ -199,12 +203,12 @@ export interface ProjectFolderBucket<
   uri: string
   name: string
   pathLabel: string
-  features: TFeature[]
+  tracks: TTrack[]
   threads: TThread[]
   tasks: TTask[]
   pendingApprovals: TApproval[]
   autoDecisions: TApproval[]
-  summary: ProjectFeatureStatusSummary
+  summary: ProjectTrackStatusSummary
   lastActiveAt: number
 }
 
@@ -220,12 +224,12 @@ export interface UncategorizedWorkBucket<
 }
 
 export interface GroupedProjectWork<
-  TFeature extends Pick<ProjectFeatureRow, 'id' | 'workspace' | 'roadmapStage' | 'status'> = ProjectFeatureRow,
+  TTrack extends Pick<ProjectTrackRow, 'id' | 'workspace' | 'trackStage' | 'status'> = ProjectTrackRow,
   TThread extends OverviewThreadLike = OverviewThreadLike,
   TTask extends OverviewTaskLike = OverviewTaskLike,
   TApproval extends OverviewApprovalLike = OverviewApprovalLike,
 > {
-  projects: Array<ProjectFolderBucket<TFeature, TThread, TTask, TApproval>>
+  projects: Array<ProjectFolderBucket<TTrack, TThread, TTask, TApproval>>
   uncategorized: UncategorizedWorkBucket<TThread, TTask, TApproval>
 }
 
@@ -274,29 +278,29 @@ function canonicalProjectUriFor(
 }
 
 /**
- * Aggregates Pod `/projects/<name>/` folders, roadmap features, threads,
+ * Aggregates Pod `/projects/<name>/` folders, progress tracks, conversations,
  * background tasks, pending approvals, and AI auto-decisions into one row per
- * project folder plus an `uncategorized` bucket for temporary sessions and
+ * project folder plus an `uncategorized` bucket for temporary conversations and
  * global approvals.
  */
 export function groupWorkByProjectFolder<
-  TFeature extends Pick<ProjectFeatureRow, 'id' | 'workspace' | 'roadmapStage' | 'status' | 'updatedAt'> = ProjectFeatureRow,
+  TTrack extends Pick<ProjectTrackRow, 'id' | 'workspace' | 'trackStage' | 'status' | 'updatedAt'> = ProjectTrackRow,
   TThread extends OverviewThreadLike = OverviewThreadLike,
   TTask extends OverviewTaskLike = OverviewTaskLike,
   TApproval extends OverviewApprovalLike = OverviewApprovalLike,
 >(input: {
   folders: ReadonlyArray<ProjectFolderInput>
-  features: ReadonlyArray<TFeature>
+  tracks: ReadonlyArray<TTrack>
   threads: ReadonlyArray<TThread>
   tasks: ReadonlyArray<TTask>
   pendingApprovals: ReadonlyArray<TApproval>
   autoDecisions: ReadonlyArray<TApproval>
   podBaseUrl?: string | null
-}): GroupedProjectWork<TFeature, TThread, TTask, TApproval> {
+}): GroupedProjectWork<TTrack, TThread, TTask, TApproval> {
   const byKey = new Map<string, {
     uri: string
     name: string
-    features: TFeature[]
+    tracks: TTrack[]
     threads: TThread[]
     tasks: TTask[]
     pendingApprovals: TApproval[]
@@ -316,7 +320,7 @@ export function groupWorkByProjectFolder<
     const created = {
       uri: canonicalUri,
       name,
-      features: [] as TFeature[],
+      tracks: [] as TTrack[],
       threads: [] as TThread[],
       tasks: [] as TTask[],
       pendingApprovals: [] as TApproval[],
@@ -332,12 +336,12 @@ export function groupWorkByProjectFolder<
     ensureBucket(folder.uri, folder.name)
   }
 
-  for (const feature of input.features) {
-    const canonical = canonicalProjectUriFor(feature.workspace, input.podBaseUrl)
+  for (const track of input.tracks) {
+    const canonical = canonicalProjectUriFor(track.workspace, input.podBaseUrl)
     if (!canonical) continue
     const bucket = ensureBucket(canonical)
-    bucket.features.push(feature)
-    bucket.lastActiveAt = Math.max(bucket.lastActiveAt, toTimestampMs(feature.updatedAt))
+    bucket.tracks.push(track)
+    bucket.lastActiveAt = Math.max(bucket.lastActiveAt, toTimestampMs(track.updatedAt))
   }
 
   const uncategorized: UncategorizedWorkBucket<TThread, TTask, TApproval> = {
@@ -391,17 +395,17 @@ export function groupWorkByProjectFolder<
     bucket.lastActiveAt = Math.max(bucket.lastActiveAt, toTimestampMs(decision.createdAt))
   }
 
-  const projects: Array<ProjectFolderBucket<TFeature, TThread, TTask, TApproval>> = [...byKey.values()]
+  const projects: Array<ProjectFolderBucket<TTrack, TThread, TTask, TApproval>> = [...byKey.values()]
     .map((bucket) => ({
       uri: bucket.uri,
       name: bucket.name,
       pathLabel: `/projects/${bucket.name}/`,
-      features: bucket.features,
+      tracks: bucket.tracks,
       threads: bucket.threads,
       tasks: bucket.tasks,
       pendingApprovals: bucket.pendingApprovals,
       autoDecisions: bucket.autoDecisions,
-      summary: projectFeatureStatusSummary(bucket.features),
+      summary: projectTrackStatusSummary(bucket.tracks),
       lastActiveAt: bucket.lastActiveAt,
     }))
     .sort((left, right) => (
@@ -413,10 +417,16 @@ export function groupWorkByProjectFolder<
   return { projects, uncategorized }
 }
 
-export function isProjectFeatureStatus(value: string): value is ProjectFeatureStatus {
-  return value === 'active' || value === 'blocked' || value === 'done' || value === 'archived'
+export function isProjectTrackStatus(value: string): value is ProjectTrackStatus {
+  return (
+    value === 'pending_decision'
+    || value === 'active'
+    || value === 'blocked'
+    || value === 'done'
+    || value === 'archived'
+  )
 }
 
-export function isProjectFeatureStage(value: string): value is ProjectFeatureStage {
-  return ROADMAP_STAGE_MAP.has(value)
+export function isProjectTrackStage(value: string): value is ProjectTrackStage {
+  return TRACK_STAGE_MAP.has(value)
 }

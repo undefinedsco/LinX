@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { FolderGit2, FolderPlus, Inbox, Loader2, Plus, X } from 'lucide-react'
+import { Folder, FolderPlus, Inbox, Loader2, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -9,7 +9,7 @@ import { useOverviewStore } from '../app/store'
 import {
   useOverviewAutonomy,
   usePodProjectFolders,
-  useProjectFeatures,
+  useProjectTracks,
 } from '../data/overview-collections'
 import { groupWorkByProjectFolder, type OverviewTaskLike, type OverviewThreadLike } from '../domain/overview-model'
 
@@ -31,15 +31,15 @@ export function OverviewListPane({
   const selectProject = useOverviewStore((state) => state.selectProject)
   const selectUncategorized = useOverviewStore((state) => state.selectUncategorized)
 
-  const { data: features = [], isLoading: featuresLoading } = useProjectFeatures()
+  const { data: tracks = [], isLoading: tracksLoading } = useProjectTracks()
   const { data: rawThreads = [] } = useThreadIndex()
   const autonomy = useOverviewAutonomy()
 
   const extraWorkspaceUris = useMemo(() => [
-    ...features.map((feature) => feature.workspace),
+    ...tracks.map((track) => track.workspace),
     ...rawThreads.map((thread) => thread.workspace),
     ...tasks.map((task) => task.workspace),
-  ], [features, rawThreads, tasks])
+  ], [rawThreads, tasks, tracks])
 
   const {
     podBaseUrl,
@@ -87,14 +87,14 @@ export function OverviewListPane({
   const grouped = useMemo(
     () => groupWorkByProjectFolder({
       folders,
-      features,
+      tracks,
       threads,
       tasks,
       pendingApprovals,
       autoDecisions,
       podBaseUrl,
     }),
-    [autoDecisions, features, folders, pendingApprovals, podBaseUrl, tasks, threads],
+    [autoDecisions, folders, pendingApprovals, podBaseUrl, tasks, threads, tracks],
   )
 
   const [creating, setCreating] = useState(false)
@@ -112,12 +112,12 @@ export function OverviewListPane({
       selectProject(created.uri)
       onSelectProject?.(created.uri)
     } catch (error) {
-      setCreateError(error instanceof Error ? error.message : '创建项目文件夹失败')
+      setCreateError(error instanceof Error ? error.message : '没能新建项目文件夹')
     }
   }
 
   const isUncategorizedActive = compactLevel === 'uncategorized' && !selectedProjectUri
-  const isLoading = foldersLoading || featuresLoading
+  const isLoading = foldersLoading || tracksLoading
   const uncategorizedCount = grouped.uncategorized.threads.length
     + grouped.uncategorized.tasks.length
     + grouped.uncategorized.pendingApprovals.length
@@ -136,8 +136,8 @@ export function OverviewListPane({
           type="button"
           size="icon"
           variant="ghost"
-          aria-label="新建项目文件夹"
-          title="新建项目文件夹"
+          aria-label="新建项目"
+          title="新建项目"
           onClick={() => {
             setCreating((current) => !current)
             setCreateError(null)
@@ -162,8 +162,8 @@ export function OverviewListPane({
                   setCreating(false)
                 }
               }}
-              placeholder="输入项目名（将在 /projects/ 创建）"
-              aria-label="项目文件夹名称"
+              placeholder="输入项目名（自动建文件夹）"
+              aria-label="项目名称"
               className="h-8 text-xs"
             />
             <Button
@@ -191,7 +191,7 @@ export function OverviewListPane({
           <div role="listbox" aria-label="项目列表" className="divide-y divide-border/30">
             {grouped.projects.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                暂无 /projects/ 项目文件夹，点击右上角 + 创建
+                还没有项目，点右上角 + 建一个吧
               </div>
             ) : (
               grouped.projects.map((project) => {
@@ -216,7 +216,7 @@ export function OverviewListPane({
                     )}
                   >
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
-                      <FolderGit2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                      <Folder className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -225,7 +225,7 @@ export function OverviewListPane({
                         </span>
                         {project.pendingApprovals.length > 0 ? (
                           <span
-                            aria-label={`${project.pendingApprovals.length} 项待拍板`}
+                            aria-label={`${project.pendingApprovals.length} 项等你拍板`}
                             className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium text-destructive-foreground"
                           >
                             {project.pendingApprovals.length > 99 ? '99+' : project.pendingApprovals.length}
@@ -236,7 +236,7 @@ export function OverviewListPane({
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
                           {project.pathLabel}
                         </span>
-                        <span className="shrink-0 tabular-nums">{project.features.length} 个特性</span>
+                        <span className="shrink-0 tabular-nums">{project.tracks.length} 项</span>
                         {project.autoDecisions.length > 0 ? (
                           <span className="shrink-0 rounded-sm bg-muted/70 px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground">
                             AI 代决 {project.autoDecisions.length}
@@ -286,7 +286,7 @@ export function OverviewListPane({
                   ) : null}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="min-w-0 flex-1 truncate">临时会话 &amp; 全局审批</span>
+                  <span className="min-w-0 flex-1 truncate">临时对话与待确认</span>
                   <span className="shrink-0 tabular-nums">{uncategorizedCount}</span>
                 </div>
               </div>

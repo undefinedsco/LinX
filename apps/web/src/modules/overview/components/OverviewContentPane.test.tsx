@@ -2,18 +2,18 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOverviewStore } from '../app/store'
 
-const mockRotateDevSession = vi.fn()
-const mockAssignVerifierSession = vi.fn()
-const mockUpdateFeature = vi.fn()
-const mockCreateFeature = vi.fn()
-const mockDeleteFeature = vi.fn()
+const mockRotateOwnerSession = vi.fn()
+const mockAssignReviewerSession = vi.fn()
+const mockUpdateTrack = vi.fn()
+const mockCreateTrack = vi.fn()
+const mockDeleteTrack = vi.fn()
 const mockMarkReviewed = vi.fn()
 const mockRevokeGrant = vi.fn()
 const mockResolveApproval = vi.fn()
 const mockListPodFolderContents = vi.fn()
 const mockReadProjectContext = vi.fn()
 const mockWriteProjectContext = vi.fn()
-const mockUseProjectFeatures = vi.fn()
+const mockUseProjectTracks = vi.fn()
 const mockUseOverviewAutonomy = vi.fn()
 
 vi.mock('@/providers/solid-session-context', () => ({
@@ -25,7 +25,7 @@ vi.mock('@/providers/solid-database-provider', () => ({
 }))
 
 vi.mock('@/modules/chat', () => ({
-  useThreadIndex: () => ({ data: [{ id: 'temp-1', title: '临时会话', workspace: null }] }),
+  useThreadIndex: () => ({ data: [{ id: 'temp-1', title: '临时对话', workspace: null }] }),
 }))
 
 vi.mock('@/modules/chat/services/project-context', () => ({
@@ -36,14 +36,14 @@ vi.mock('@/modules/chat/services/project-context', () => ({
 
 vi.mock('../data/overview-collections', () => ({
   listPodFolderContents: (...args: unknown[]) => mockListPodFolderContents(...args),
-  useProjectFeatures: () => mockUseProjectFeatures(),
+  useProjectTracks: () => mockUseProjectTracks(),
   useOverviewAutonomy: () => mockUseOverviewAutonomy(),
-  useProjectFeatureMutations: () => ({
-    createFeature: { mutateAsync: mockCreateFeature, isPending: false },
-    updateFeature: { mutate: mockUpdateFeature, isPending: false },
-    rotateDevSession: { mutateAsync: mockRotateDevSession, isPending: false },
-    assignVerifierSession: { mutateAsync: mockAssignVerifierSession, isPending: false },
-    deleteFeature: { mutate: mockDeleteFeature, isPending: false },
+  useProjectTrackMutations: () => ({
+    createTrack: { mutateAsync: mockCreateTrack, isPending: false },
+    updateTrack: { mutate: mockUpdateTrack, isPending: false },
+    rotateOwnerSession: { mutateAsync: mockRotateOwnerSession, isPending: false },
+    assignReviewerSession: { mutateAsync: mockAssignReviewerSession, isPending: false },
+    deleteTrack: { mutate: mockDeleteTrack, isPending: false },
   }),
 }))
 
@@ -55,38 +55,39 @@ import { OverviewContentPane } from './OverviewContentPane'
 import { OverviewAutonomyPanel } from './OverviewAutonomyPanel'
 
 const POD = 'https://pod.example/alice/'
-const PROJECT_URI = `${POD}projects/alpha/`
+const PROJECT_URI = `${POD}projects/home/`
 
-const FEATURE = {
-  id: 'feat-1.ttl',
+const TRACK = {
+  id: 'track-1.ttl',
   workspace: PROJECT_URI,
-  title: 'Roadmap Engine',
-  description: 'Deliver end-to-end overview',
-  roadmapStage: 'dev',
+  title: '选客厅瓷砖',
+  description: '对比哑光与柔光砖，控制在预算内',
+  trackStage: 'in_progress',
   status: 'active',
-  devSessionRef: 'session-dev-1',
-  devSessionLabel: 'Dev Session #1',
-  devSessionHealth: 'healthy',
-  verifierSessionRef: 'session-ver-1',
-  verifierSessionLabel: 'Verifier #1',
-  handoffSummary: 'Schema ready',
-  metadata: { historySessions: [], checklist: [{ id: 'c1', text: 'Write tests', done: false }] },
+  tags: ['硬装', '预算'],
+  ownerSessionRef: 'https://pod.example/chat/owner-1',
+  ownerSessionLabel: '建材对比对话',
+  ownerSessionHealth: 'healthy',
+  reviewerSessionRef: 'https://pod.example/chat/reviewer-1',
+  reviewerSessionLabel: '独立核价对话',
+  handoffSummary: '已挑出两款候选',
+  metadata: { historySessions: [], checklist: [{ id: 'c1', text: '索要小样', done: false }] },
 }
 
 const GRANT = {
   id: 'grant-1',
-  title: '允许写入文档目录',
+  title: '允许整理资料夹',
   target: PROJECT_URI,
   action: 'write',
 }
 
 const AI_DECISION = {
   id: 'dec-1',
-  approval: { id: 'dec-1', toolName: 'write_doc', status: 'approved' },
+  approval: { id: 'dec-1', toolName: '归档报价单', status: 'approved' },
   state: { grantId: 'grant-1', confidence: 'high', decidedAt: '2026-12-28T10:00:00Z' },
   grant: GRANT,
-  title: 'write_doc',
-  reason: '命中文档授权规则',
+  title: '归档报价单',
+  reason: '符合你允许的规则',
   risk: 'low',
   grantId: 'grant-1',
   reviewed: false,
@@ -99,14 +100,14 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     vi.clearAllMocks()
     useOverviewStore.setState({
       selectedProjectUri: PROJECT_URI,
-      selectedFeatureId: 'feat-1.ttl',
+      selectedTrackId: 'track-1.ttl',
       projectSubTab: 'roadmap',
       roadmapFilter: 'all',
-      compactLevel: 'feature',
+      compactLevel: 'track',
     })
-    mockUseProjectFeatures.mockReturnValue({ data: [FEATURE], isLoading: false })
+    mockUseProjectTracks.mockReturnValue({ data: [TRACK], isLoading: false })
     mockUseOverviewAutonomy.mockReturnValue({
-      pendingDecisions: [{ id: 'p-1', toolName: 'deploy_staging', status: 'pending', target: PROJECT_URI }],
+      pendingDecisions: [{ id: 'p-1', toolName: '确认定金金额', status: 'pending', target: PROJECT_URI }],
       aiDecisions: [AI_DECISION],
       grants: [GRANT],
       grantUseCounts: new Map([['grant-1', 3]]),
@@ -119,40 +120,45 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
       },
     })
     mockListPodFolderContents.mockResolvedValue([
-      { url: `${PROJECT_URI}docs/`, name: 'docs', isContainer: true },
-      { url: `${PROJECT_URI}README.md`, name: 'README.md', isContainer: false },
+      { url: `${PROJECT_URI}quotes/`, name: 'quotes', isContainer: true },
+      { url: `${PROJECT_URI}budget.md`, name: 'budget.md', isContainer: false },
     ])
     mockReadProjectContext.mockResolvedValue({
       workspace: PROJECT_URI,
-      instructions: 'Keep changes minimal.',
+      instructions: '优先考虑环保材料。',
       memoryEnabled: true,
-      memories: [{ id: 'm1', text: 'Ship via staging', createdAt: '2026-12-28T00:00:00Z' }],
+      memories: [{ id: 'm1', text: '总预算 20 万以内', createdAt: '2026-12-28T00:00:00Z' }],
     })
     mockWriteProjectContext.mockImplementation(async ({ context }: { context: unknown }) => context)
   })
 
-  it('switches across Roadmap, 文件夹, and 说明与记忆 sub-tabs', async () => {
+  it('uses universal non-technical copy across 路线图, 文件夹, and 说明与记忆 sub-tabs', async () => {
     const onOpenInFiles = vi.fn()
     render(<OverviewContentPane onOpenInFiles={onOpenInFiles} />)
 
     expect(screen.getByTestId('overview-roadmap-tab')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '#硬装' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '#预算' })).toBeInTheDocument()
     expect(screen.getByTestId('overview-pending-strip')).toHaveTextContent('等你拍板（1）')
     expect(screen.getByTestId('overview-ai-decisions-strip')).toHaveTextContent('AI 已代决 (1) · 未打扰你')
+    expect(screen.getByText('熟悉上下文 · 可直接续聊')).toBeInTheDocument()
+    expect(screen.getByText('上次交接要点：已挑出两款候选')).toBeInTheDocument()
+    expect(screen.queryByText(/staging|发版|SuperAgent|热会话|Verifier/i)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: '文件夹' }))
-    expect(await screen.findByText('README.md')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '在「文件」Tab 中打开' }))
+    expect(await screen.findByText('budget.md')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '在「文件」中打开' }))
     expect(onOpenInFiles).toHaveBeenCalledWith(PROJECT_URI)
 
     fireEvent.click(screen.getByRole('tab', { name: '说明与记忆' }))
-    expect(await screen.findByDisplayValue('Keep changes minimal.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '保存上下文' }))
+    expect(await screen.findByDisplayValue('优先考虑环保材料。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(mockWriteProjectContext).toHaveBeenCalledTimes(1))
   })
 
-  it('supports AI decision review/revoke, dev session rotation, and enforces Dev !== Verifier', async () => {
-    mockRotateDevSession.mockResolvedValue({})
-    mockAssignVerifierSession.mockRejectedValue(new Error('独立验收会话不能与开发会话相同（Dev !== Verifier）'))
+  it('supports AI decision review/revoke, owner conversation rotation, and owner !== reviewer guard', async () => {
+    mockRotateOwnerSession.mockResolvedValue({})
+    mockAssignReviewerSession.mockRejectedValue(new Error('独立把关对话不能与当前跟进对话相同（owner !== reviewer）'))
 
     const onOpenChat = vi.fn()
     render(<OverviewContentPane onOpenChat={onOpenChat} />)
@@ -160,39 +166,39 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '认可' }))
     expect(mockMarkReviewed).toHaveBeenCalledWith(AI_DECISION.approval)
 
-    fireEvent.click(screen.getByRole('button', { name: '以后这类问我（收权）' }))
+    fireEvent.click(screen.getByRole('button', { name: '以后这类问我' }))
     expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)
 
-    fireEvent.click(screen.getByRole('button', { name: '直达续聊' }))
-    expect(onOpenChat).toHaveBeenCalledWith('session-dev-1')
+    fireEvent.click(screen.getByRole('button', { name: '继续聊' }))
+    expect(onOpenChat).toHaveBeenCalledWith('https://pod.example/chat/owner-1')
 
-    fireEvent.click(screen.getByRole('button', { name: '交接换新会话' }))
-    fireEvent.change(screen.getByLabelText('新 Dev 会话引用'), { target: { value: 'session-dev-2' } })
-    fireEvent.change(screen.getByLabelText('交接摘要'), { target: { value: '切换新会话' } })
-    fireEvent.click(screen.getByRole('button', { name: '确认交接' }))
-    await waitFor(() => expect(mockRotateDevSession).toHaveBeenCalledWith(expect.objectContaining({
-      nextSessionRef: 'session-dev-2',
-      handoffSummary: '切换新会话',
+    fireEvent.click(screen.getByRole('button', { name: '换新对话' }))
+    fireEvent.change(screen.getByLabelText('新跟进对话'), { target: { value: 'https://pod.example/chat/owner-2' } })
+    fireEvent.change(screen.getByLabelText('上次交接要点'), { target: { value: '已拿到小样' } })
+    fireEvent.click(screen.getByRole('button', { name: '确认换新对话' }))
+    await waitFor(() => expect(mockRotateOwnerSession).toHaveBeenCalledWith(expect.objectContaining({
+      nextSessionRef: 'https://pod.example/chat/owner-2',
+      handoffSummary: '已拿到小样',
     })))
 
-    fireEvent.change(screen.getByLabelText('独立验收会话引用'), { target: { value: 'session-dev-1' } })
+    fireEvent.change(screen.getByLabelText('独立把关对话'), { target: { value: 'https://pod.example/chat/owner-1' } })
     fireEvent.click(screen.getByRole('button', { name: '指派' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Dev !== Verifier')
+    expect(await screen.findByRole('alert')).toHaveTextContent('owner !== reviewer')
   })
 
   it('drills back on compact mobile viewports', () => {
     render(<OverviewContentPane compact />)
-    expect(screen.getByTestId('overview-feature-detail')).toBeInTheDocument()
+    expect(screen.getByTestId('overview-track-detail')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
     expect(useOverviewStore.getState().compactLevel).toBe('project')
   })
 
-  it('renders cross-project AI auto-decisions and Grant Wiki controls in OverviewAutonomyPanel', () => {
+  it('renders cross-project AI auto-decisions and authorization rules in OverviewAutonomyPanel', () => {
     render(<OverviewAutonomyPanel />)
-    expect(screen.getByTestId('autonomy-ai-decision-row')).toHaveTextContent('命中文档授权规则')
-    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许写入文档目录')
-    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('已使用 3 次')
+    expect(screen.getByTestId('autonomy-ai-decision-row')).toHaveTextContent('符合你允许的规则')
+    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
+    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('已用 3 次')
 
     fireEvent.click(screen.getByRole('button', { name: '收回' }))
     expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)

@@ -19,17 +19,17 @@ import { approvalCollection, grantCollection, useResolveInboxApproval } from '@/
 import { useAutoJudgeActions } from '@/modules/inbox/data/auto-judge'
 import { emptyProjectContext, writeProjectContext } from '@/modules/chat/services/project-context'
 import {
-  assignProjectFeatureVerifierSession,
-  projectFeatureResource,
-  rotateProjectFeatureDevSession,
-  type AssignVerifierSessionInput,
-  type ProjectFeatureInsert,
-  type ProjectFeatureRow,
-  type ProjectFeatureStage,
-  type ProjectFeatureStatus,
-  type ProjectFeatureUpdate,
-  type RotateDevSessionInput,
-} from './project-feature-schema'
+  assignProjectTrackReviewerSession,
+  projectTrackResource,
+  rotateProjectTrackOwnerSession,
+  type AssignReviewerSessionInput,
+  type ProjectTrackInsert,
+  type ProjectTrackRow,
+  type ProjectTrackStage,
+  type ProjectTrackStatus,
+  type ProjectTrackUpdate,
+  type RotateOwnerSessionInput,
+} from './project-track-schema'
 import {
   buildProjectFolderUri,
   extractProjectFolderName,
@@ -50,18 +50,18 @@ function getDb(): SolidDatabase | null {
   return dbGetter?.() ?? null
 }
 
-export const projectFeatureCollection = createPodCollection<
-  typeof projectFeatureResource,
-  ProjectFeatureRow,
-  ProjectFeatureInsert
+export const projectTrackCollection = createPodCollection<
+  typeof projectTrackResource,
+  ProjectTrackRow,
+  ProjectTrackInsert
 >({
-  resource: projectFeatureResource,
-  queryKey: ['overview', 'project-features'],
+  resource: projectTrackResource,
+  queryKey: ['overview', 'project-tracks'],
   queryClient,
   getDb,
   orderBy: { column: 'updatedAt', direction: 'desc' },
   getKey: (item) => {
-    if (!item.id) throw new Error('ProjectFeature record is missing id.')
+    if (!item.id) throw new Error('ProjectTrack record is missing id.')
     return item.id
   },
 })
@@ -73,8 +73,8 @@ export async function initializeOverviewCollections(db: SolidDatabase | null): P
   try {
     await rebindPodCollections([
       {
-        collection: projectFeatureCollection,
-        cancelInFlight: () => queryClient.cancelQueries({ queryKey: ['overview', 'project-features'], exact: true }),
+        collection: projectTrackCollection,
+        cancelInFlight: () => queryClient.cancelQueries({ queryKey: ['overview', 'project-tracks'], exact: true }),
       },
     ], Boolean(db))
   } catch (error) {
@@ -83,13 +83,13 @@ export async function initializeOverviewCollections(db: SolidDatabase | null): P
   }
 }
 
-export function useProjectFeatures(workspaceUri?: string | null) {
-  const query = useLiveQuery(projectFeatureCollection)
+export function useProjectTracks(workspaceUri?: string | null) {
+  const query = useLiveQuery(projectTrackCollection)
   const normalizedTarget = workspaceUri ? normalizeContainerUri(workspaceUri) : null
   const targetFolder = normalizedTarget ? extractProjectFolderName(normalizedTarget)?.toLocaleLowerCase() : null
 
   const data = useMemo(() => {
-    const rows = (query.data ?? []) as ProjectFeatureRow[]
+    const rows = (query.data ?? []) as ProjectTrackRow[]
     const active = rows.filter((row) => row.status !== 'archived')
     if (!normalizedTarget) return active
     return active.filter((row) => {
@@ -103,104 +103,104 @@ export function useProjectFeatures(workspaceUri?: string | null) {
   return { ...query, data }
 }
 
-export interface CreateProjectFeatureInput {
+export interface CreateProjectTrackInput {
   workspace: string
   title: string
   description?: string | null
-  roadmapStage?: ProjectFeatureStage
-  status?: ProjectFeatureStatus
-  repos?: string[]
-  devSessionRef?: string | null
-  devSessionLabel?: string | null
-  verifierSessionRef?: string | null
-  verifierSessionLabel?: string | null
+  trackStage?: ProjectTrackStage
+  status?: ProjectTrackStatus
+  tags?: string[]
+  ownerSessionRef?: string | null
+  ownerSessionLabel?: string | null
+  reviewerSessionRef?: string | null
+  reviewerSessionLabel?: string | null
   handoffSummary?: string | null
 }
 
-export function useProjectFeatureMutations() {
+export function useProjectTrackMutations() {
   const qc = useQueryClient()
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['overview', 'project-features'] })
+  const invalidate = () => qc.invalidateQueries({ queryKey: ['overview', 'project-tracks'] })
 
-  const createFeature = useMutation({
-    mutationFn: async (input: CreateProjectFeatureInput) => {
+  const createTrack = useMutation({
+    mutationFn: async (input: CreateProjectTrackInput) => {
       const db = getDb()
-      if (!db) throw new Error('Solid database is not ready')
+      if (!db) throw new Error('当前空间尚未准备好')
       const now = new Date()
-      const key = `feat-${crypto.randomUUID().slice(0, 12)}`
-      const row: ProjectFeatureInsert = {
+      const key = `track-${crypto.randomUUID().slice(0, 12)}`
+      const row: ProjectTrackInsert = {
         id: `${key}.ttl`,
         workspace: normalizeContainerUri(input.workspace),
         title: input.title.trim(),
         description: input.description?.trim() || undefined,
-        roadmapStage: input.roadmapStage ?? 'design',
+        trackStage: input.trackStage ?? 'planned',
         status: input.status ?? 'active',
-        repos: input.repos && input.repos.length > 0 ? input.repos : undefined,
-        devSessionRef: input.devSessionRef?.trim() || undefined,
-        devSessionLabel: input.devSessionLabel?.trim() || undefined,
-        verifierSessionRef: input.verifierSessionRef?.trim() || undefined,
-        verifierSessionLabel: input.verifierSessionLabel?.trim() || undefined,
+        tags: input.tags && input.tags.length > 0 ? input.tags : undefined,
+        ownerSessionRef: input.ownerSessionRef?.trim() || undefined,
+        ownerSessionLabel: input.ownerSessionLabel?.trim() || undefined,
+        reviewerSessionRef: input.reviewerSessionRef?.trim() || undefined,
+        reviewerSessionLabel: input.reviewerSessionLabel?.trim() || undefined,
         handoffSummary: input.handoffSummary?.trim() || undefined,
         createdAt: now,
         updatedAt: now,
       }
-      await db.insert(projectFeatureResource as any).values(row as any).execute()
+      await db.insert(projectTrackResource as any).values(row as any).execute()
       return row
     },
     onSuccess: invalidate,
   })
 
-  const updateFeature = useMutation({
-    mutationFn: async (input: { feature: ProjectFeatureRow; patch: Partial<ProjectFeatureUpdate> }) => {
+  const updateTrack = useMutation({
+    mutationFn: async (input: { track: ProjectTrackRow; patch: Partial<ProjectTrackUpdate> }) => {
       const db = getDb()
-      if (!db) throw new Error('Solid database is not ready')
+      if (!db) throw new Error('当前空间尚未准备好')
       const patch = {
         ...input.patch,
         updatedAt: input.patch.updatedAt ?? new Date(),
       }
-      await updateExactRecord(db, projectFeatureResource as any, input.feature.id, patch as any)
-      return { ...input.feature, ...patch }
+      await updateExactRecord(db, projectTrackResource as any, input.track.id, patch as any)
+      return { ...input.track, ...patch }
     },
     onSuccess: invalidate,
   })
 
-  const rotateDevSession = useMutation({
-    mutationFn: async (input: { feature: ProjectFeatureRow } & RotateDevSessionInput) => {
+  const rotateOwnerSession = useMutation({
+    mutationFn: async (input: { track: ProjectTrackRow } & RotateOwnerSessionInput) => {
       const db = getDb()
-      if (!db) throw new Error('Solid database is not ready')
-      const patch = rotateProjectFeatureDevSession(input.feature, input)
-      await updateExactRecord(db, projectFeatureResource as any, input.feature.id, patch as any)
-      return { ...input.feature, ...patch }
+      if (!db) throw new Error('当前空间尚未准备好')
+      const patch = rotateProjectTrackOwnerSession(input.track, input)
+      await updateExactRecord(db, projectTrackResource as any, input.track.id, patch as any)
+      return { ...input.track, ...patch }
     },
     onSuccess: invalidate,
   })
 
-  const assignVerifierSession = useMutation({
-    mutationFn: async (input: { feature: ProjectFeatureRow } & AssignVerifierSessionInput) => {
+  const assignReviewerSession = useMutation({
+    mutationFn: async (input: { track: ProjectTrackRow } & AssignReviewerSessionInput) => {
       const db = getDb()
-      if (!db) throw new Error('Solid database is not ready')
-      const patch = assignProjectFeatureVerifierSession(input.feature, input)
-      await updateExactRecord(db, projectFeatureResource as any, input.feature.id, patch as any)
-      return { ...input.feature, ...patch }
+      if (!db) throw new Error('当前空间尚未准备好')
+      const patch = assignProjectTrackReviewerSession(input.track, input)
+      await updateExactRecord(db, projectTrackResource as any, input.track.id, patch as any)
+      return { ...input.track, ...patch }
     },
     onSuccess: invalidate,
   })
 
-  const deleteFeature = useMutation({
-    mutationFn: async (featureId: string) => {
+  const deleteTrack = useMutation({
+    mutationFn: async (trackId: string) => {
       const db = getDb()
-      if (!db) throw new Error('Solid database is not ready')
-      await deleteExactRecord(db, projectFeatureResource as any, featureId)
-      return featureId
+      if (!db) throw new Error('当前空间尚未准备好')
+      await deleteExactRecord(db, projectTrackResource as any, trackId)
+      return trackId
     },
     onSuccess: invalidate,
   })
 
   return {
-    createFeature,
-    updateFeature,
-    rotateDevSession,
-    assignVerifierSession,
-    deleteFeature,
+    createTrack,
+    updateTrack,
+    rotateOwnerSession,
+    assignReviewerSession,
+    deleteTrack,
   }
 }
 
@@ -225,8 +225,7 @@ export async function listPodProjectContainers(input: {
   const projectsUrl = `${normalizeContainerUri(input.podBaseUrl)}projects/`
   try {
     const dataset = await getSolidDataset(projectsUrl, { fetch: input.authFetch })
-    const contained = getContainedResourceUrlAll(dataset)
-    return contained
+    return getContainedResourceUrlAll(dataset)
       .filter((url) => url.endsWith('/'))
       .map((url) => ({
         uri: normalizeContainerUri(url),
@@ -442,8 +441,8 @@ export function useOverviewAutonomy(workspaceUri?: string | null) {
           approval,
           state,
           grant: matchedGrant,
-          title: approval.toolName || approval.action || '自动审批',
-          reason: readApprovalReasonText(approval) || matchedGrant?.title || '命中已授权规则',
+          title: approval.toolName || approval.action || '自动处理',
+          reason: readApprovalReasonText(approval) || matchedGrant?.title || '符合你允许的规则',
           risk: approval.risk || 'low',
           grantId: state.grantId ?? null,
           reviewed: Boolean(state.reviewedAt),
