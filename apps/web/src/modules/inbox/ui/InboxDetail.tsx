@@ -51,12 +51,22 @@ function readableTargetName(target: string | null | undefined): string {
   }
 }
 
+function formatRiskLabel(risk: string | null | undefined): string {
+  if (!risk) return '—'
+  const normalized = risk.trim().toLowerCase()
+  if (normalized === 'high') return '高'
+  if (normalized === 'medium') return '中'
+  if (normalized === 'low') return '低'
+  if (normalized === 'critical') return '极高'
+  return risk
+}
+
 function badgeLabel(item: InboxItem): string {
-  if (item.signIn) return '认证请求'
-  if (item.kind === 'approval') return '授权请求'
+  if (item.signIn) return '需要登录验证'
+  if (item.kind === 'approval') return '等你批准'
   if (item.kind === 'input_request') return '需要输入'
-  if (item.category === 'auth_required') return '认证请求'
-  return '审计事件'
+  if (item.category === 'auth_required') return '需要登录验证'
+  return '操作记录'
 }
 
 /** W7b: why this request can no longer be answered here. */
@@ -197,10 +207,32 @@ export function InboxDetail({
                 )}
               </div>
             )}
-            <div>
-              <div className="text-xs uppercase tracking-wide text-muted-foreground">摘要</div>
-              <p className="mt-1 leading-6 text-foreground">{selectedItem.description}</p>
-            </div>
+            {selectedItem.approval && !isSignInApproval ? (
+              <div className="space-y-3 rounded-xl border border-border/50 bg-muted/20 p-4">
+                <p className="leading-6 text-foreground">{selectedItem.description}</p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <div className="text-xs text-muted-foreground">操作内容</div>
+                    <div className="mt-1 font-medium text-foreground">{devicePermissionTitle(selectedItem.approval.action) ?? selectedItem.title}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">影响什么</div>
+                    <div className="mt-1 break-all font-medium text-foreground">{readableTargetName(selectedItem.approval.target)}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">影响程度</div>
+                    <div className="mt-1 font-medium text-foreground">
+                      {formatRiskLabel(selectedItem.approval.risk)}
+                      {impactLabel ? ` · ${impactLabel}` : ''}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <p className="leading-6 text-foreground">{selectedItem.description}</p>
+              </div>
+            )}
 
             {(selectedItem.chatId || selectedItem.authUrl) && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/50 bg-muted/20 p-4">
@@ -232,39 +264,6 @@ export function InboxDetail({
                   onSubmitCode={(code, publicKey) => handleSubmitSignInCode?.(code, publicKey)}
                   onGiveUp={() => handleGiveUpSignIn?.()}
                 />
-              </div>
-            )}
-
-            {selectedItem.approval && !isSignInApproval && (
-              <div className="grid gap-4 rounded-xl border border-border/50 bg-muted/20 p-4 sm:grid-cols-2">
-                <div>
-                  <div className="text-xs text-muted-foreground">工具</div>
-                  <div className="mt-1 font-medium text-foreground">{devicePermissionTitle(selectedItem.approval.action) ?? selectedItem.approval.toolName}</div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">风险</div>
-                  <div className="mt-1 font-medium text-foreground">{selectedItem.approval.risk}</div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">创建时间</div>
-                  <div className="mt-1 text-foreground">{approvalMeta?.createdAt}</div>
-                </div>
-                {approvalMeta?.resolvedAt && (
-                  <div>
-                    <div className="text-xs text-muted-foreground">处理时间</div>
-                    <div className="mt-1 text-foreground">{approvalMeta.resolvedAt}</div>
-                  </div>
-                )}
-                <div className="sm:col-span-2">
-                  <div className="text-xs text-muted-foreground">涉及</div>
-                  <div className="mt-1 break-all text-foreground">{readableTargetName(selectedItem.approval.target)}</div>
-                </div>
-                {selectedItem.approval.reason && (
-                  <div className="sm:col-span-2">
-                    <div className="text-xs text-muted-foreground">处理备注</div>
-                    <div className="mt-1 whitespace-pre-wrap text-foreground">{selectedItem.approval.reason}</div>
-                  </div>
-                )}
               </div>
             )}
 
@@ -335,7 +334,7 @@ export function InboxDetail({
                 {compact && (Boolean(impactLabel) || selectedItem.approval?.risk === 'high' || selectedItem.approval?.risk === 'critical') ? (
                   <div className="space-y-2.5">
                     <p className="text-xs font-medium text-destructive">
-                      不可逆高风险{impactLabel ? `（${impactLabel}）` : ''} · 手机端需右滑防误触
+                      此操作无法撤销{impactLabel ? `（${impactLabel}）` : ''}，向右滑动确认
                     </p>
                     <SlideToApprove
                       label={`右滑批准这一次${impactLabel ? `（${impactLabel}）` : ''}`}
@@ -377,7 +376,7 @@ export function InboxDetail({
                     aria-label="处理备注"
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
-                    placeholder="可选：补充批准 / 拒绝原因，便于后续审计。"
+                    placeholder="可选：写一句备注，方便以后查看"
                     className="min-h-[96px]"
                   />
                 ) : (
@@ -499,9 +498,9 @@ export function InboxDetail({
                 <div className="flex items-start gap-3">
                   <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-boundary" />
                   <div className="space-y-2">
-                    <p className="text-sm font-medium text-foreground">运行时等待额外认证</p>
+                    <p className="text-sm font-medium text-foreground">还需要你验证一次登录</p>
                     <p className="text-xs leading-6 text-muted-foreground">
-                      完成认证后，返回会话继续观察运行时输出。认证本身会记入审计流水。
+                      完成后回到对话查看结果。会记入操作记录。
                     </p>
                     {(selectedItem.authMethod || selectedItem.authMessage || selectedItem.authUrl) && (
                       <div className="grid gap-3 text-xs text-foreground sm:grid-cols-2">
@@ -527,48 +526,89 @@ export function InboxDetail({
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
                   <div className="space-y-2">
-                    <p className="text-sm font-medium text-foreground">运行时认证已完成</p>
+                    <p className="text-sm font-medium text-foreground">验证已完成</p>
                     <p className="text-xs leading-6 text-muted-foreground">
-                      当前认证请求已解除待处理状态。可以返回会话继续观察运行时输出。
+                      可以回到对话继续了。
                     </p>
                   </div>
                 </div>
               </div>
             )}
 
-            {selectedItem.audit && (
-              <div className="grid gap-4 rounded-xl border border-border/50 bg-muted/20 p-4 sm:grid-cols-2">
-                <div>
-                  <div className="text-xs text-muted-foreground">事件</div>
-                  <div className="mt-1 font-medium text-foreground">{auditPresentation?.title || selectedItem.title}</div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">来源</div>
-                  <div className="mt-1 font-medium text-foreground">
-                    {auditPresentation?.actorRoleLabel || formatAuditActorRole(selectedItem.audit.actorRole)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">会话</div>
-                  <div className="mt-1 break-all text-foreground">{selectedItem.audit.session || '—'}</div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">时间</div>
-                  <div className="mt-1 text-foreground">{auditTime}</div>
-                </div>
-                {statusLabel && (
+            {selectedItem.approval && !isSignInApproval && (
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none">详细信息</summary>
+                <div className="mt-2 grid gap-3 rounded-xl border border-border/50 bg-muted/20 p-4 sm:grid-cols-2">
                   <div>
-                    <div className="text-xs text-muted-foreground">状态</div>
-                    <div className="mt-1 text-foreground">{statusLabel}</div>
+                    <div className="text-muted-foreground">创建时间</div>
+                    <div className="mt-1 text-foreground">{approvalMeta?.createdAt ?? '—'}</div>
                   </div>
-                )}
-              </div>
+                  {approvalMeta?.resolvedAt && (
+                    <div>
+                      <div className="text-muted-foreground">处理时间</div>
+                      <div className="mt-1 text-foreground">{approvalMeta.resolvedAt}</div>
+                    </div>
+                  )}
+                  <div>
+                    <div className="text-muted-foreground">原始操作名</div>
+                    <div className="mt-1 break-all font-mono text-foreground">{selectedItem.approval.toolName}</div>
+                  </div>
+                  {selectedItem.approval.action && selectedItem.approval.action !== selectedItem.approval.toolName && (
+                    <div>
+                      <div className="text-muted-foreground">原始动作</div>
+                      <div className="mt-1 break-all font-mono text-foreground">{selectedItem.approval.action}</div>
+                    </div>
+                  )}
+                  <div>
+                    <div className="text-muted-foreground">原始风险等级</div>
+                    <div className="mt-1 font-mono text-foreground">{selectedItem.approval.risk}</div>
+                  </div>
+                  {selectedItem.approval.target && (
+                    <div className="sm:col-span-2">
+                      <div className="text-muted-foreground">涉及</div>
+                      <div className="mt-1 break-all font-mono text-foreground">{selectedItem.approval.target}</div>
+                    </div>
+                  )}
+                  {selectedItem.approval.reason && (
+                    <div className="sm:col-span-2">
+                      <div className="text-muted-foreground">处理备注</div>
+                      <div className="mt-1 whitespace-pre-wrap text-foreground">{selectedItem.approval.reason}</div>
+                    </div>
+                  )}
+                </div>
+              </details>
             )}
 
             {selectedItem.audit && (
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none">技术详情</summary>
-                <div className="mt-2 space-y-3">
+                <summary className="cursor-pointer select-none">详细信息</summary>
+                <div className="mt-2 space-y-3 rounded-xl border border-border/50 bg-muted/20 p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <div className="text-muted-foreground">事件</div>
+                      <div className="mt-1 font-medium text-foreground">{auditPresentation?.title || selectedItem.title}</div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">来源</div>
+                      <div className="mt-1 font-medium text-foreground">
+                        {auditPresentation?.actorRoleLabel || formatAuditActorRole(selectedItem.audit.actorRole)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">会话</div>
+                      <div className="mt-1 break-all text-foreground">{selectedItem.audit.session || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">时间</div>
+                      <div className="mt-1 text-foreground">{auditTime}</div>
+                    </div>
+                    {statusLabel && (
+                      <div>
+                        <div className="text-muted-foreground">状态</div>
+                        <div className="mt-1 text-foreground">{statusLabel}</div>
+                      </div>
+                    )}
+                  </div>
                   <div>
                     <div>原始动作</div>
                     <div className="mt-1 break-all font-mono text-foreground">{selectedItem.audit.action}</div>

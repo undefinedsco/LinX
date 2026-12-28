@@ -50,6 +50,7 @@ vi.mock('../../data/collections', () => ({
 }))
 
 import { InboxListPane } from '../InboxListPane'
+import { InboxList } from '../../ui/InboxList'
 
 describe('InboxListPane', () => {
   beforeEach(() => {
@@ -271,5 +272,61 @@ describe('InboxListPane', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
     fireEvent.click(screen.getByRole('menuitem', { name: 'AI 已代决与放权规则' }))
     expect(setFilter).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses >=44px mobile touch targets for header and quick-approve controls', () => {
+    const { rerender } = render(
+      <InboxList
+        filter="pending"
+        setFilter={vi.fn()}
+        selectedItemId={null}
+        selectItem={vi.fn()}
+        items={[]}
+        isLoading={false}
+        summary={{ total: 1, pending: 1, audit: 0, autoWaiting: 1, autoApproved: 0 }}
+        autoWaiting={[{
+          id: 'auto-1',
+          title: '读取日程',
+          remainingLabel: '3 分钟后',
+          confidenceLabel: '高把握',
+          detail: 'calendar.ttl',
+        }]}
+        onApproveWaiting={vi.fn()}
+        onRejectWaiting={vi.fn()}
+        onTakeOverWaiting={vi.fn()}
+        selectedIndex={-1}
+        onItemKeyDown={vi.fn()}
+        registerItemRef={vi.fn()}
+      />,
+    )
+
+    for (const name of ['待处理 1', '已处理', '更多操作', '现在批准', '拒绝', '我来判断']) {
+      const btn = screen.getByRole('button', { name })
+      expect(btn.className).toContain('max-md:min-h-11')
+      expect(btn.className).toContain('max-md:min-w-11')
+    }
+
+    rerender(
+      <InboxList
+        filter="audit"
+        setFilter={vi.fn()}
+        selectedItemId={null}
+        selectItem={vi.fn()}
+        items={[]}
+        isLoading={false}
+        summary={{ total: 0, pending: 0, audit: 0, autoWaiting: 0, autoApproved: 0 }}
+        autoWaiting={[]}
+        onApproveWaiting={vi.fn()}
+        onRejectWaiting={vi.fn()}
+        onTakeOverWaiting={vi.fn()}
+        selectedIndex={-1}
+        onItemKeyDown={vi.fn()}
+        registerItemRef={vi.fn()}
+      />,
+    )
+
+    const backBtn = screen.getByRole('button', { name: '返回收件箱' })
+    expect(backBtn.className).toContain('max-md:min-h-11')
+    expect(backBtn.className).toContain('max-md:min-w-11')
   })
 })
