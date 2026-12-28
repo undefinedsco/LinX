@@ -153,7 +153,11 @@ function hasHostHarnessChatMarker(chat: HostSessionMetadataCandidate | null | un
 
 function hasHostHarnessThreadMarker(thread: HostSessionMetadataCandidate | null | undefined): boolean {
   if (!thread) return false
-  return readHostHarnessRecord(thread.metadata) !== null
+  const record = readHostHarnessRecord(thread.metadata)
+  if (!record) return false
+  return Object.values(record).some((value) => (
+    value !== undefined && value !== null && (typeof value !== 'string' || value.trim().length > 0)
+  ))
 }
 
 /**

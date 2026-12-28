@@ -39,6 +39,10 @@ describe('host-session-chat domain helpers', () => {
       { id: 'worker-chat-1', title: 'Harness Runner', metadata: {} },
       [{ id: 'thread-1', title: '默认话题', metadata: { active_branch_by_parent: { u1: 'a1' } } }],
     )).toBe(false)
+    expect(isMultiSessionWorkerChat(
+      { id: 'c-empty-marker', metadata: {} },
+      [{ id: 'thread-1', metadata: { hostHarness: {} } }],
+    )).toBe(false)
     expect(isMultiSessionWorkerChat({ metadata: '{invalid-json' }, [])).toBe(false)
     expect(isMultiSessionWorkerChat(null, undefined)).toBe(false)
   })

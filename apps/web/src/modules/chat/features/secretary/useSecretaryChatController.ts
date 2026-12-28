@@ -72,7 +72,7 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
   // reader as the rest of the app: after a reload the row's metadata comes back
   // from the Pod in its serialized shape.
   const isSharedRoom = Boolean(activeChat && isSharedRoomChatRow(activeChat))
-  const isMultiSessionWorker = !isSharedRoom && isMultiSessionWorkerChat(activeChat, threads)
+  const isMultiSessionWorker = !isSecretary && !isSharedRoom && isMultiSessionWorkerChat(activeChat, threads)
   const activeThread = useMemo(() => selectedThreadId ? threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null : null, [selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 

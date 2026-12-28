@@ -320,4 +320,36 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       'hs_42',
     )
   })
+
+  it('keeps the same agent without reloading when selectedThreadId rolls over on a continuous chat', async () => {
+    const { rerender } = render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="thread-1"
+        selectedChatId="chat-1"
+        mergeChatThreads={true}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    await waitFor(() => expect(backendLoadSpy).toHaveBeenCalledTimes(1))
+    expect(backendLoadSpy).toHaveBeenLastCalledWith('thread-1', 'chat-1')
+
+    rerender(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="thread-2"
+        selectedChatId="chat-1"
+        mergeChatThreads={true}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(backendLoadSpy).toHaveBeenCalledTimes(1)
+  })
 })

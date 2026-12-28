@@ -16,6 +16,7 @@ import {
 } from '../../domain/chat-list-model'
 import { listTimeValue } from '../../domain/list-time'
 import { pickHeadlineTopic, type TopicStatus } from '../../domain/topic-status'
+import { isSharedRoomChatRow } from '../../data/shared-room-runtime'
 import { isMultiSessionWorkerChat } from '../../domain/host-session-chat'
 import { isHideableWorkerChat } from '../conversation/host-harness-conversation'
 import { identityOf, isSecretaryChat, useContactLookup } from '../identity/useChatIdentity'
@@ -88,7 +89,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           unreadCount: Number(chat.unreadCount ?? 0),
           isProtected,
           hideableAsWorker: isHideableWorkerChat(chat),
-          isMultiSessionWorker: isMultiSessionWorkerChat(chat, chatThreads),
+          isMultiSessionWorker: !isProtected && !isSharedRoomChatRow(chat) && isMultiSessionWorkerChat(chat, chatThreads),
           headlineTopic: headline?.status ? { title: headline.title, status: headline.status } : null,
         })
       })

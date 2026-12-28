@@ -86,12 +86,12 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const agent = useMemo(
     () => new LinxConversationAgent({
       localThreadId: anchorThreadId,
-      threadUri: props.selectedThreadId,
+      threadUri: anchorThreadId,
       chatId: mergeChatThreads ? props.selectedChatId : undefined,
       backend: runtime.conversation,
       ...(isSharedRoom ? {} : { takeInferenceOptions, ...(mergeChatThreads ? { prepareSendThread } : {}) }),
     }),
-    [isSharedRoom, mergeChatThreads, localFetch.conversation, runtime.conversation, anchorThreadId, props.selectedChatId, props.selectedThreadId, takeInferenceOptions, prepareSendThread],
+    [isSharedRoom, mergeChatThreads, localFetch.conversation, runtime.conversation, anchorThreadId, props.selectedChatId, takeInferenceOptions, prepareSendThread],
   )
   const webId = props.session.info.webId
   const selectedChatId = props.selectedChatId
@@ -175,7 +175,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     },
   })
   runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
-  useLiveChatSync({ agent, rows: chatRows, ready: firstLoadDone, refresh: refreshFromPod })
+  useLiveChatSync({ agent, rows: chatRows, ready: mergeChatThreads && firstLoadDone, refresh: refreshFromPod })
   usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: mergeChatThreads && firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
   usePersistVersionChoice(
     assistantRuntime,
