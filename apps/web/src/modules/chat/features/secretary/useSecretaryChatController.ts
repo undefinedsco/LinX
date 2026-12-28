@@ -11,6 +11,7 @@ import type { ChatDraftScope } from '../../draft-store'
 import { pickSendThread } from '../../domain/chat-threads'
 import { chatThreadRefsMatch, readActiveBranchSelections } from '../../domain/thread-selection'
 import { isSharedRoomChatRow } from '../../data/shared-room-runtime'
+import { isMultiSessionWorkerChat } from '../../domain/host-session-chat'
 import { useSecretaryDraft } from './useSecretaryDraft'
 
 interface ScopedError { message: string; scopeKey: string; chatId: string }
@@ -71,12 +72,13 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
   // reader as the rest of the app: after a reload the row's metadata comes back
   // from the Pod in its serialized shape.
   const isSharedRoom = Boolean(activeChat && isSharedRoomChatRow(activeChat))
+  const isMultiSessionWorker = !isSharedRoom && isMultiSessionWorkerChat(activeChat, threads)
   const activeThread = useMemo(() => selectedThreadId ? threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null : null, [selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 
   useEffect(() => {
     const hasExplicitSecretaryDraft = isSecretary && Boolean(draftController.activePendingDraft)
-    if (isSharedRoom) return
+    if (isSharedRoom || isMultiSessionWorker) return
     if (!selectedChatId || (!isReady && !hasExplicitSecretaryDraft) || (!activeChat && !isSecretary)
       || (!isSecretary && (chatsQuery.isLoading || threadsQuery.isLoading || chatsQuery.error || threadsQuery.error))) return
     const normalizedThreads = threads.map((thread) => ({ ...thread, _id: thread.id })).filter((thread) => Boolean(thread._id))
@@ -146,7 +148,7 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
       setCreationFailure({ message: error instanceof Error ? error.message : '恢复聊天失败', scopeKey: creationScope, chatId: creationChatId })
       isCreatingThreadRef.current = false
     })
-  }, [activeChat, activeThread, chatsQuery.error, chatsQuery.isLoading, creationRetryKey, draftController.activePendingDraft, isReady, isSecretary, isSharedRoom, mutations.createThread, mutations.ensureThreadWorkspace, scopeKey, selectThread, selectedChatId, selectedThreadId, threads, threadsQuery.error, threadsQuery.isLoading])
+  }, [activeChat, activeThread, chatsQuery.error, chatsQuery.isLoading, creationRetryKey, draftController.activePendingDraft, isMultiSessionWorker, isReady, isSecretary, isSharedRoom, mutations.createThread, mutations.ensureThreadWorkspace, scopeKey, selectThread, selectedChatId, selectedThreadId, threads, threadsQuery.error, threadsQuery.isLoading])
 
   return {
     selectedChatId,
@@ -157,6 +159,7 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
     activeThread,
     persistedActiveBranchByParent,
     isSecretary,
+    isMultiSessionWorker,
     isDefaultSecretarySettling,
     isChatsLoading: chatsQuery.isLoading,
     isThreadsLoading: threadsQuery.isLoading,

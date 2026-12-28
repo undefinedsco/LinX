@@ -218,4 +218,11 @@ describe('ChatListPane', () => {
     fireEvent.click(await screen.findByText('标星'))
     await waitFor(() => expect(mutations.updateChat.mutateAsync).toHaveBeenCalledWith({ id: 'b', starred: true }))
   })
+
+  it('resets selected thread when opening a multi-session worker chat', () => {
+    listState.entries = [entry({ id: 'hch_worker', title: 'Worker Surface', kind: 'assistant', isMultiSessionWorker: true })]
+    render(<ChatListPane theme="light" />)
+    fireEvent.click(screen.getByRole('option', { name: 'Worker Surface' }))
+    expect(selectChat).toHaveBeenCalledWith('hch_worker', { resetThread: true })
+  })
 })

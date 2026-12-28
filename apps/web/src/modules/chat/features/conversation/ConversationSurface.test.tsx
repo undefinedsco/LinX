@@ -29,8 +29,9 @@ vi.mock('../../store', () => ({
   }),
 }))
 
+const useSendThreadRolloverMock = vi.fn(() => ({ chatRows: [], prepareSendThread: async () => null }))
 vi.mock('./useSendThreadRollover', () => ({
-  useSendThreadRollover: () => ({ chatRows: [], prepareSendThread: async () => null }),
+  useSendThreadRollover: (...args: unknown[]) => useSendThreadRolloverMock(...(args as [])),
 }))
 
 vi.mock('./useChatConnectivity', () => ({
@@ -89,17 +90,20 @@ vi.mock('./ui/MessageActions', () => ({
   MessageActionsBoundary: ({ children }: { children: unknown }) => children,
 }))
 
+const readChatHistoryCacheMock = vi.fn(() => null)
+const writeChatHistoryCacheMock = vi.fn(() => undefined)
 vi.mock('./chat-history-cache', () => ({
-  readChatHistoryCache: () => null,
-  writeChatHistoryCache: () => undefined,
+  readChatHistoryCache: (...args: unknown[]) => readChatHistoryCacheMock(...(args as [])),
+  writeChatHistoryCache: (...args: unknown[]) => writeChatHistoryCacheMock(...(args as [])),
 }))
 
+const backendLoadSpy = vi.fn(async (_threadId: string, _chatId?: string) => ({
+  thread: { id: 'thread-1', status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
+  threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+  items: [],
+}))
 const conversationBackend = {
-  load: async () => ({
-    thread: { id: 'thread-1', status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
-    threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
-    items: [],
-  }),
+  load: (threadId: string, chatId?: string) => backendLoadSpy(threadId, chatId),
   resolveItemUri: (id: string) => `https://alice.example/${id}`,
   uploadAttachment: async (file: { name: string; mimeType: string }) => ({
     id: 'att-1',
@@ -157,6 +161,10 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     Element.prototype.scrollIntoView ??= () => undefined
     Element.prototype.scrollTo ??= (() => undefined) as never
     toastMock.mockReset()
+    backendLoadSpy.mockClear()
+    useSendThreadRolloverMock.mockClear()
+    readChatHistoryCacheMock.mockClear()
+    writeChatHistoryCacheMock.mockClear()
     runRequests.length = 0
     let seq = 0
     nextStreamEvents = () => {
@@ -280,5 +288,36 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     await waitFor(() => expect(screen.getByText('上游服务暂不可用，请重试。')).toBeInTheDocument())
     expect(screen.getByText('重试')).toBeInTheDocument()
     expect(toastMock).not.toHaveBeenCalled()
+  })
+
+  it('loads only the single thread and scopes history cache per thread when mergeChatThreads is false', async () => {
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_42"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    await waitFor(() => expect(backendLoadSpy).toHaveBeenCalledWith('hs_42', undefined))
+    expect(useSendThreadRolloverMock).toHaveBeenCalledWith('hch_worker', undefined, { enabled: false })
+    expect(readChatHistoryCacheMock).toHaveBeenCalledWith(
+      'https://alice.example/profile/card#me',
+      'hch_worker',
+      undefined,
+      'hs_42',
+    )
+    expect(writeChatHistoryCacheMock).toHaveBeenCalledWith(
+      'https://alice.example/profile/card#me',
+      'hch_worker',
+      expect.any(Object),
+      expect.any(String),
+      undefined,
+      'hs_42',
+    )
   })
 })

@@ -16,6 +16,7 @@ import {
 } from '../../domain/chat-list-model'
 import { listTimeValue } from '../../domain/list-time'
 import { pickHeadlineTopic, type TopicStatus } from '../../domain/topic-status'
+import { isMultiSessionWorkerChat } from '../../domain/host-session-chat'
 import { isHideableWorkerChat } from '../conversation/host-harness-conversation'
 import { identityOf, isSecretaryChat, useContactLookup } from '../identity/useChatIdentity'
 import { useTopicStatuses } from '../threads/useTopicStatuses'
@@ -66,7 +67,8 @@ export function useChatListEntries(): ChatListEntriesResult {
       .filter((chat) => typeof chat.id === 'string' && chat.status !== 'deleted')
       .map((chat) => {
         const identity = identityOf(chat, lookup, selfWebId)
-        const topics = (threadsByChat.get(chat.id) ?? []).map((thread) => ({
+        const chatThreads = threadsByChat.get(chat.id) ?? []
+        const topics = chatThreads.map((thread) => ({
           title: thread.title?.trim() || '新话题',
           status: topicStatuses.byThread.get(thread.id) ?? null,
           updatedAt: listTimeValue(thread.updatedAt ?? thread.createdAt),
@@ -86,6 +88,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           unreadCount: Number(chat.unreadCount ?? 0),
           isProtected,
           hideableAsWorker: isHideableWorkerChat(chat),
+          isMultiSessionWorker: isMultiSessionWorkerChat(chat, chatThreads),
           headlineTopic: headline?.status ? { title: headline.title, status: headline.status } : null,
         })
       })

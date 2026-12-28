@@ -132,6 +132,29 @@ describe('LinxConversationAgent one continuous chat', () => {
       params: { action: { type: 'message.regenerate', payload: { thread_id: 't1', item_id: 'i-old' } } },
     })
   })
+
+  it('loads only the single requested thread when chatId is omitted', async () => {
+    const loads: Array<[string, string | undefined]> = []
+    const base = backend([])
+    const agent = new LinxConversationAgent({
+      localThreadId: 'hs_42',
+      threadUri: THREAD,
+      chatId: undefined,
+      backend: {
+        ...base,
+        load: async (threadId, chatId) => {
+          loads.push([threadId, chatId])
+          return {
+            thread: { id: 'hs_42', status: { type: 'active' }, created_at: 0, updated_at: 0 },
+            threadUri: THREAD,
+            items: [],
+          }
+        },
+      },
+    })
+    await agent.load()
+    expect(loads).toEqual([['hs_42', undefined]])
+  })
 })
 
 describe('LinxConversationAgent requests', () => {
