@@ -1,8 +1,18 @@
 import { render, screen, fireEvent } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const viewportState = vi.hoisted(() => ({ compact: false }))
+vi.mock('@/modules/chat/app/useChatHistorySync', () => ({
+  useCompactViewport: () => viewportState.compact,
+}))
+
 import { MatrixNativeGrantPanel } from './MatrixNativeGrantPanel'
 
 const ACCOUNT_ORIGIN = 'https://id.identity.example'
+
+beforeEach(() => {
+  viewportState.compact = false
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -80,5 +90,34 @@ describe('MatrixNativeGrantPanel', () => {
     fireEvent.change(screen.getByLabelText('Client Secret'), { target: { value: 'secret-1' } })
     fireEvent.click(screen.getByRole('button', { name: '使用这个凭据' }))
     expect(onImport).toHaveBeenCalledWith({ clientId: 'client-1', clientSecret: 'secret-1' })
+  })
+
+  it('never renders manual sk-… paste inputs on mobile/compact viewports and offers one-tap re-auth', () => {
+    viewportState.compact = true
+    const onReauth = vi.fn()
+    const onCancel = vi.fn()
+    render(
+      <MatrixNativeGrantPanel
+        accountOrigin={ACCOUNT_ORIGIN}
+        busy={false}
+        onImport={vi.fn()}
+        onReauth={onReauth}
+        onCancel={onCancel}
+      />,
+    )
+
+    expect(screen.getByTestId('matrix-mobile-reauth-panel')).toBeInTheDocument()
+    expect(screen.getByText('群聊需要重新授权')).toBeInTheDocument()
+    expect(screen.queryByLabelText('访问凭据')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Client ID')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Client Secret')).not.toBeInTheDocument()
+    expect(screen.queryByText(/sk-/)).not.toBeInTheDocument()
+
+    const reauthButton = screen.getByRole('button', { name: '重新登录授权' })
+    fireEvent.click(reauthButton)
+    expect(onReauth).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '稍后' }))
+    expect(onCancel).toHaveBeenCalledTimes(1)
   })
 })

@@ -44,13 +44,13 @@ export function InviteJoinBanner({ chatId }: InviteJoinBannerProps) {
         role="status"
         className="flex items-center justify-between gap-3 border-b border-primary/20 bg-primary/5 px-4 py-2.5 text-xs"
       >
-        <div className="flex min-w-0 items-center gap-2 text-foreground">
+        <div className="flex min-w-0 flex-1 items-start gap-2 text-foreground">
           {env.isMobile ? (
-            <Smartphone className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           ) : (
-            <Download className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <Download className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           )}
-          <span className="truncate">
+          <span className="line-clamp-2 leading-snug">
             {env.isMobile
               ? '已加入群聊。将 LinX 添加到主屏幕，随时接收群消息提醒。'
               : '已加入群聊。下载 LinX 桌面客户端，获得更稳定的多端协作体验。'}
@@ -63,13 +63,13 @@ export function InviteJoinBanner({ chatId }: InviteJoinBannerProps) {
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 px-2.5 text-xs"
+              className="h-7 px-2.5 text-xs max-md:min-h-11"
               onClick={() => setPwaGuideOpen(true)}
             >
               添加到主屏幕
             </Button>
           ) : (
-            <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-xs">
+            <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-xs max-md:min-h-11">
               <a href={LINX_RELEASES_LATEST_URL} target="_blank" rel="noreferrer">
                 下载 LinX
               </a>
@@ -79,7 +79,7 @@ export function InviteJoinBanner({ chatId }: InviteJoinBannerProps) {
             type="button"
             aria-label="关闭提示"
             onClick={handleDismiss}
-            className="rounded-md p-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

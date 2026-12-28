@@ -86,7 +86,11 @@ vi.mock('../../data/matrix-room-invites', async (importOriginal) => {
   }
 })
 
-import { InviteLandingPage } from './InviteLandingPage'
+import {
+  InviteLandingPage,
+  readPendingAutoJoinToken,
+  setPendingAutoJoinToken,
+} from './InviteLandingPage'
 import { isInviteJoinBannerPending } from '../../data/matrix-room-invites'
 
 const basePreview = {
@@ -128,26 +132,55 @@ describe('InviteLandingPage', () => {
     expect(await screen.findByText('设计评审群')).toBeInTheDocument()
     expect(screen.getByText('Alice')).toBeInTheDocument()
     expect(screen.getByText('5 位成员')).toBeInTheDocument()
-    expect(screen.getByText('2 个 SuperAgent')).toBeInTheDocument()
+    expect(screen.getByText('2 个 AI 助手')).toBeInTheDocument()
     expect(screen.getByText('剩余名额：8')).toBeInTheDocument()
+    expect(screen.queryByText(/SuperAgent/)).not.toBeInTheDocument()
 
     const registerLink = screen.getByRole('link', { name: '没有账号？创建账号并直接进群' })
     expect(registerLink.getAttribute('href')).toContain(
       'https://id.undefineds.co/.account/login/password/register/?returnTo=',
     )
+    // Prevent real navigation in jsdom while testing click handler side effects.
+    registerLink.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(registerLink)
+    expect(readPendingAutoJoinToken()).toBe('tok_hello')
+    expect(mocks.setPendingPostLoginPath).toHaveBeenCalledWith(
+      '/invite/tok_hello?issuer=https%3A%2F%2Fid.undefineds.co',
+    )
+
+    window.sessionStorage.clear()
+    mocks.setPendingPostLoginPath.mockClear()
 
     const downloadLink = screen.getByRole('link', { name: '下载 LinX 客户端' })
     expect(downloadLink).toHaveAttribute('href', 'https://github.com/undefinedsco/LinX/releases/latest')
 
-    // Trigger OIDC login with return path preserved
+    // Trigger OIDC login with return path and auto-join token preserved
     fireEvent.click(screen.getByRole('button', { name: '已有账号，登录并加入' }))
     await waitFor(() => {
+      expect(readPendingAutoJoinToken()).toBe('tok_hello')
       expect(mocks.setPendingPostLoginPath).toHaveBeenCalledWith(
         '/invite/tok_hello?issuer=https%3A%2F%2Fid.undefineds.co',
       )
       expect(mocks.connect).toHaveBeenCalledWith('https://id.undefineds.co', {
         returnToMicroAppId: 'chat',
         authorizationSurface: 'window',
+      })
+    })
+  })
+
+  it('folds custom space URL under 高级选项 and avoids forcing window auth surface on mobile', async () => {
+    mocks.isMobile = true
+    render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+
+    expect(screen.queryByLabelText('自定义空间地址')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '高级选项' }))
+    expect(screen.getByLabelText('自定义空间地址')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '已有账号，登录并加入' }))
+    await waitFor(() => {
+      expect(mocks.connect).toHaveBeenCalledWith('https://id.undefineds.co', {
+        returnToMicroAppId: 'chat',
       })
     })
   })
@@ -177,7 +210,7 @@ describe('InviteLandingPage', () => {
     render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
     await screen.findByText('设计评审群')
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '同时携带我的 SuperAgent 加入群聊' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '同时携带我的 AI 助手加入群聊' }))
     fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
 
     await waitFor(() => {
@@ -193,31 +226,68 @@ describe('InviteLandingPage', () => {
     })
   })
 
-  it('shows friendly pending_acl waiting state when owner approval is required', async () => {
+  it('auto-redeems once when returning signed in with a matching pendingAutoJoinToken on auto_grant', async () => {
     mocks.isLoggedIn = true
+    setPendingAutoJoinToken('tok_hello')
     mocks.redeemRoomInvite.mockResolvedValue({
-      status: 'pending_acl',
+      status: 'joined',
       roomId: '!room:example',
       roomName: '设计评审群',
-      storageBinding: null,
-      roomContainer: null,
-      chatIri: null,
-      threadIri: null,
-      message: '已提交入群申请，等待群主确认',
+      storageBinding: basePreview.storageBinding,
+      roomContainer: basePreview.roomContainer,
+      chatIri: basePreview.chatIri,
+      threadIri: basePreview.threadIri,
+      message: null,
     })
 
     render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
-    await screen.findByText('设计评审群')
 
-    fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
-    expect(await screen.findByTestId('invite-pending-acl')).toBeInTheDocument()
-    expect(screen.getByText('已提交入群申请，等待群主确认')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '刷新状态' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(1)
+      expect(readPendingAutoJoinToken()).toBeNull()
+      expect(mocks.selectChat).toHaveBeenCalledWith('local-shared-chat-1')
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
+    })
   })
 
-  it('rejects insecure issuer query parameters before fetching', async () => {
+  it('shows softened pending_acl waiting state, polls periodically, and cleans up on unmount', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.isLoggedIn = true
+      mocks.redeemRoomInvite.mockResolvedValue({
+        status: 'pending_acl',
+        roomId: '!room:example',
+        roomName: '设计评审群',
+        storageBinding: null,
+        roomContainer: null,
+        chatIri: null,
+        threadIri: null,
+        message: '已申请，通过后会通知你',
+      })
+
+      const { unmount } = render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+      await vi.waitFor(() => expect(screen.getByText('设计评审群')).toBeInTheDocument())
+
+      fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+      await vi.waitFor(() => expect(screen.getByTestId('invite-pending-acl')).toBeInTheDocument())
+      expect(screen.getByText('已申请，通过后会通知你')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '刷新状态' })).toBeInTheDocument()
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(2)
+
+      unmount()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects insecure issuer query parameters before fetching with plain Chinese copy', async () => {
     render(<InviteLandingPage token="tok_hello" issuer="http://insecure.example.com" />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('仅支持 HTTPS 或本机回环地址')
+    expect(await screen.findByRole('alert')).toHaveTextContent('请输入有效的 https:// 地址')
     expect(mocks.fetchPublicInvitePreview).not.toHaveBeenCalled()
   })
 })

@@ -49,6 +49,9 @@ describe('InviteJoinBanner', () => {
     render(<InviteJoinBanner chatId="chat-1" />)
 
     expect(screen.getByTestId('invite-join-banner')).toBeInTheDocument()
+    const message = screen.getByText(/已加入群聊/)
+    expect(message.className).toContain('line-clamp-2')
+    expect(message.className).not.toContain('truncate')
     const link = screen.getByRole('link', { name: '下载 LinX' })
     expect(link).toHaveAttribute('href', LINX_RELEASES_LATEST_URL)
 

@@ -144,7 +144,7 @@ describe('GroupInviteLinkSection', () => {
     await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalled())
 
     fireEvent.click(screen.getByRole('switch', { name: '持链接直接进群（免审批）' }))
-    fireEvent.click(screen.getByRole('switch', { name: '允许携带 SuperAgent' }))
+    fireEvent.click(screen.getByRole('switch', { name: '允许携带 AI 助手' }))
     fireEvent.click(screen.getByRole('button', { name: '1 次' }))
     fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
 
@@ -157,5 +157,38 @@ describe('GroupInviteLinkSection', () => {
         }),
       }),
     ))
+  })
+
+  it('shows Web Share button when navigator.share is supported and shares the invite URL', async () => {
+    const shareMock = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { share: shareMock })
+    mocks.listRoomInvites.mockResolvedValue([{
+      inviteId: 'inv-share',
+      roomId: '!room:example',
+      token: 'tok_share',
+      joinMode: 'auto_grant',
+      allowSuperAgentJoin: true,
+      expiresAt: null,
+      maxUses: 5,
+      usedCount: 0,
+      status: 'active',
+      createdAt: null,
+      storageBinding: null,
+      roomContainer: null,
+      chatIri: null,
+      threadIri: null,
+    }])
+
+    try {
+      render(<GroupInviteLinkSection roomId="!room:example" roomName="分享群" defaultOpen />)
+      expect(await screen.findByText('· 可携 AI 助手')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '分享' }))
+      await waitFor(() => expect(shareMock).toHaveBeenCalledWith(expect.objectContaining({
+        url: expect.stringContaining('/invite/tok_share?issuer='),
+      })))
+    } finally {
+      delete (navigator as { share?: unknown }).share
+    }
   })
 })
