@@ -1,3 +1,4 @@
+import { useState, type MouseEvent } from 'react'
 import { ActionBarPrimitive, AttachmentPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
 import { AlertCircle, ChevronLeft, ChevronRight, FileText, Loader2, RotateCcw, Wrench } from 'lucide-react'
@@ -30,6 +31,28 @@ function Avatar({ name, assistant, compact = false, className }: { name: string;
   )
 }
 
+const FRIENDLY_TOOL_LABELS: Record<string, { running: string; done: string }> = {
+  pod_list_files: { running: '正在查看文件列表…', done: '已查看文件列表' },
+  pod_search_files: { running: '正在搜索文件…', done: '已搜索文件' },
+  pod_read_file: { running: '正在读取文件…', done: '已读取文件' },
+  files_create: { running: '正在创建文件…', done: '已创建文件' },
+  files_edit: { running: '正在修改文件…', done: '已修改文件' },
+  list_devices: { running: '正在查看已连接设备…', done: '已查看已连接设备' },
+  dispatch_task: { running: '正在派发任务…', done: '已派发任务' },
+  list_tasks: { running: '正在查看任务列表…', done: '已查看任务列表' },
+  get_task_result: { running: '正在读取任务结果…', done: '已读取任务结果' },
+  approve_run: { running: '正在处理审批…', done: '已处理审批' },
+  stop_run: { running: '正在停止任务…', done: '已停止任务' },
+  web_search: { running: '正在联网搜索…', done: '已完成联网搜索' },
+  image_generation: { running: '正在生成图片…', done: '已生成图片' },
+}
+
+export function formatToolLineText(toolName: string, running: boolean): string {
+  const known = FRIENDLY_TOOL_LABELS[toolName]
+  if (known) return running ? known.running : known.done
+  return running ? '正在执行操作…' : '已完成操作'
+}
+
 /** Tool work stays one quiet line; the process line already summarises it. */
 function ToolLine(props: ToolCallMessagePartProps) {
   if (isLinxCardPart(props)) return <LinxCardPart {...props} />
@@ -37,7 +60,7 @@ function ToolLine(props: ToolCallMessagePartProps) {
   return (
     <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
       {running ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Wrench className="h-3 w-3" aria-hidden="true" />}
-      {running ? `正在用 ${props.toolName}…` : `用了 ${props.toolName}`}
+      {formatToolLineText(props.toolName, running)}
     </p>
   )
 }
@@ -65,11 +88,20 @@ function FileChip() {
 function BranchPicker() {
   return (
     <BranchPickerPrimitive.Root hideWhenSingleBranch className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
-      <BranchPickerPrimitive.Previous className="shrink-0 rounded p-0.5 hover:bg-muted" aria-label="上一个版本"><ChevronLeft className="h-3.5 w-3.5" /></BranchPickerPrimitive.Previous>
+      <BranchPickerPrimitive.Previous className="inline-flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-muted max-md:min-h-11 max-md:min-w-11" aria-label="上一个版本"><ChevronLeft className="h-3.5 w-3.5" /></BranchPickerPrimitive.Previous>
       <span className="whitespace-nowrap"><BranchPickerPrimitive.Number /> / <BranchPickerPrimitive.Count /></span>
-      <BranchPickerPrimitive.Next className="shrink-0 rounded p-0.5 hover:bg-muted" aria-label="下一个版本"><ChevronRight className="h-3.5 w-3.5" /></BranchPickerPrimitive.Next>
+      <BranchPickerPrimitive.Next className="inline-flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-muted max-md:min-h-11 max-md:min-w-11" aria-label="下一个版本"><ChevronRight className="h-3.5 w-3.5" /></BranchPickerPrimitive.Next>
     </BranchPickerPrimitive.Root>
   )
+}
+
+function shouldToggleToolbarFromTap(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('a, button, summary, input, textarea, select, [role="button"], [role="menuitem"], [data-slot="action-bar"]')) {
+    return false
+  }
+  const selection = typeof window !== 'undefined' ? window.getSelection?.()?.toString() : ''
+  return !selection
 }
 
 function Speaker({ role, avatar }: { role: 'user' | 'assistant'; avatar?: { name: string; assistant: boolean } }) {
@@ -91,10 +123,16 @@ export function UserMessage() {
   const identity = useOptionalConversationIdentity()
   const speaker = useSpeakerName('user')
   const editing = useAuiState((state) => state.composer.isEditing)
+  const [toolbarOpen, setToolbarOpen] = useState(false)
   return (
     <MessagePrimitive.Root className="group/message flex items-start justify-end gap-2.5" data-role="user" data-message-id={messageId}>
       <MessageActionsBoundary role="user" disabled={editing}>
-      <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[68%]">
+      <div
+        className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[68%]"
+        onClick={(event) => {
+          if (shouldToggleToolbarFromTap(event)) setToolbarOpen((open) => !open)
+        }}
+      >
         <Speaker role="user" />
         {editing ? (
           <EditComposer />
@@ -104,9 +142,9 @@ export function UserMessage() {
             <div className="flex flex-wrap justify-end gap-1.5">
               <MessagePrimitive.Attachments components={{ Attachment: FileChip }} />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <BranchPicker />
-              <MessageToolbar role="user" />
+              <MessageToolbar role="user" revealed={toolbarOpen} />
             </div>
           </>
         )}
@@ -138,6 +176,7 @@ export function AssistantMessage() {
   const error = status?.type === 'incomplete' && status.reason === 'error' ? status.error : undefined
   const cancelled = status?.type === 'incomplete' && status.reason === 'cancelled'
   const text = useAuiState((state) => state.message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''))
+  const [toolbarOpen, setToolbarOpen] = useState(false)
   // A failed run says so once: when the bubble already carries the reason
   // (a legacy saved failure message), only the retry action is added below it.
   const errorText = typeof error === 'string' && error.trim() ? error.trim() : error ? '这次没有完成，可以重试。' : ''
@@ -154,11 +193,11 @@ export function AssistantMessage() {
       >
         <div
           role="alert"
-          className="inline-flex max-w-full items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:max-w-[72%]"
+          className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:max-w-[72%]"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">{errorText}</span>
-          <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded-md border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
+          <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded-md border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted max-md:min-h-11 max-md:px-3">
             <RotateCcw className="h-3 w-3" aria-hidden="true" />重试
           </ActionBarPrimitive.Reload>
         </div>
@@ -186,7 +225,12 @@ export function AssistantMessage() {
     <MessagePrimitive.Root className="group/message flex items-start gap-2.5" data-role="assistant" data-message-id={messageId}>
       <Avatar name={identity?.agentName ?? 'AI'} assistant className="hidden sm:inline-flex" />
       <MessageActionsBoundary role="assistant">
-      <div className="flex w-full min-w-0 max-w-full flex-col items-start gap-1.5 sm:w-auto sm:max-w-[72%]">
+      <div
+        className="flex w-full min-w-0 max-w-full flex-col items-start gap-1.5 sm:w-auto sm:max-w-[72%]"
+        onClick={(event) => {
+          if (shouldToggleToolbarFromTap(event)) setToolbarOpen((open) => !open)
+        }}
+      >
         <Speaker
           role="assistant"
           avatar={identity?.isGroup ? { name: identity.agentName, assistant: true } : undefined}
@@ -216,17 +260,17 @@ export function AssistantMessage() {
         {error ? (
           <div
             role={failureInBubble ? undefined : 'alert'}
-            className="inline-flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
+            className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {failureInBubble ? null : <span className="min-w-0 break-words">{errorText}</span>}
-            <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted">
+            <ActionBarPrimitive.Reload className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted max-md:min-h-11 max-md:px-3">
               <RotateCcw className="h-3 w-3" aria-hidden="true" />重试
             </ActionBarPrimitive.Reload>
           </div>
         ) : null}
-        <div className="flex items-center gap-2">
-          <MessageToolbar role="assistant" />
+        <div className="flex flex-wrap items-center gap-2">
+          <MessageToolbar role="assistant" revealed={toolbarOpen} />
           <BranchPicker />
         </div>
       </div>

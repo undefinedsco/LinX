@@ -3,19 +3,37 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive, useLocalRuntime } from '@assistant-ui/react'
 import { Composer } from './Composer'
 import { ComposerToolsContext, SLASH_COMMANDS } from './composer-tools'
+import { ConversationProvider, type ConversationIdentity } from '../ConversationContext'
 import { useWorkbenchDialogs } from '../workbench-dialogs'
 
 const tools = { webSearch: false, setWebSearch: vi.fn(), imageGeneration: false, setImageGeneration: vi.fn() }
 
-function Harness({ toolOverrides }: { toolOverrides?: Partial<typeof tools> } = {}) {
+function Harness({ toolOverrides, identity }: { toolOverrides?: Partial<typeof tools>; identity?: ConversationIdentity } = {}) {
   const runtime = useLocalRuntime({ run: async () => ({ content: [{ type: 'text', text: 'ok' }] }) })
-  return (
+  const body = (
     <ComposerToolsContext.Provider value={{ ...tools, ...toolOverrides }}>
       <AssistantRuntimeProvider runtime={runtime}>
         <ThreadPrimitive.Root><Composer /></ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </ComposerToolsContext.Provider>
   )
+  return identity ? <ConversationProvider value={identity}>{body}</ConversationProvider> : body
+}
+
+const secretaryIdentity: ConversationIdentity = {
+  chatId: '__secretary__',
+  threadId: 'thread-1',
+  threadUri: 'https://alice.example/.data/chat/__secretary__/index.ttl#thread-1',
+  agentId: 'agents/__secretary__/',
+  agentUri: null,
+  agentName: 'LinX 助手',
+  contactId: 'contact-1',
+  isSecretary: true,
+  isGroup: false,
+  podBaseUrl: 'https://alice.example/',
+  rememberedUrl: null,
+  selfName: '我',
+  hasConnectedRemoteHost: false,
 }
 
 describe('Composer tools', () => {
@@ -49,10 +67,45 @@ describe('Composer tools', () => {
     expect(searchBtn.getAttribute('title')).not.toContain('只用于下一条消息')
   })
 
-  it('uses clean 远程设备 relay slash labels without SuperAgent prefix', () => {
+  it('uses clean 发给电脑助手 relay slash labels without SuperAgent prefix', () => {
     const relayLabels = SLASH_COMMANDS.filter((command) => command.id.startsWith('relay-')).map((command) => command.label)
-    expect(relayLabels).toEqual(['远程设备 · 对话', '远程设备 · 只读任务', '远程设备 · 查看进度'])
+    expect(relayLabels).toEqual(['发给电脑助手 · 对话', '发给电脑助手 · 只读任务', '发给电脑助手 · 查看进度'])
     expect(SLASH_COMMANDS.some((command) => command.label.includes('SuperAgent'))).toBe(false)
+  })
+
+  it('hides 发给电脑助手 (/codex) slash commands unless a remote dev host is connected', () => {
+    const { rerender } = render(<Harness identity={{ ...secretaryIdentity, hasConnectedRemoteHost: false }} />)
+    const input = screen.getByLabelText('消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '/' } })
+    expect(screen.queryByText('发给电脑助手 · 对话')).not.toBeInTheDocument()
+
+    rerender(<Harness identity={{ ...secretaryIdentity, hasConnectedRemoteHost: true }} />)
+    fireEvent.change(input, { target: { value: '/' } })
+    expect(screen.getByText('发给电脑助手 · 对话', { selector: '[cmdk-item]' })).toBeInTheDocument()
+  })
+
+  it('collapses secondary tools behind the mobile + panel with labeled grid actions', () => {
+    render(<Harness />)
+    expect(screen.getByLabelText('添加附件')).toHaveClass('max-md:hidden')
+    expect(screen.getByLabelText('生成图片')).toHaveClass('max-md:hidden')
+    expect(screen.getByLabelText('联网搜索')).toHaveClass('max-md:hidden')
+
+    const plusBtn = screen.getByLabelText('更多功能')
+    expect(plusBtn).toHaveClass('md:hidden', 'max-md:min-h-11', 'max-md:min-w-11')
+    expect(screen.queryByTestId('composer-plus-panel')).not.toBeInTheDocument()
+
+    fireEvent.click(plusBtn)
+    const panel = screen.getByTestId('composer-plus-panel')
+    expect(panel).toHaveClass('md:hidden')
+    expect(screen.getByLabelText('附件')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('生图'))
+    expect(tools.setImageGeneration).toHaveBeenCalledWith(true)
+    expect(screen.queryByTestId('composer-plus-panel')).not.toBeInTheDocument()
+  })
+
+  it('gives the send button a >=44px mobile touch target', () => {
+    render(<Harness />)
+    expect(screen.getByLabelText('发送')).toHaveClass('max-md:min-h-11', 'max-md:min-w-11')
   })
 
   it('opens the / menu, filters it, and runs a command on Enter', () => {

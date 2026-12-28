@@ -1,7 +1,7 @@
 import { DeferredSend } from './DeferredSend'
 import { useState, type KeyboardEvent } from 'react'
 import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react'
-import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paperclip, Quote, Send, Sparkles, Square, X } from 'lucide-react'
+import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paperclip, Plus, Quote, Send, Sparkles, Square, X } from 'lucide-react'
 import { Command, CommandEmpty, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 import { useThreadList } from '../../../collections'
@@ -16,12 +16,12 @@ function AttachmentChip() {
   const status = useAuiState((state) => state.attachment.status)
   const failed = status.type === 'incomplete'
   return (
-    <AttachmentPrimitive.Root className={cn('inline-flex h-7 items-center gap-1.5 rounded-md bg-muted px-2 text-xs', failed && 'text-destructive')}>
+    <AttachmentPrimitive.Root className={cn('inline-flex min-h-7 items-center gap-1.5 rounded-md bg-muted px-2 text-xs max-md:min-h-11 max-md:pr-0', failed && 'text-destructive')}>
       <FileText className="h-3.5 w-3.5" aria-hidden="true" />
       <span className="max-w-[200px] truncate">{name}</span>
       {status.type === 'running' ? <span className="text-muted-foreground">读取中</span> : null}
       {failed ? <span>打不开</span> : null}
-      <AttachmentPrimitive.Remove className="rounded p-0.5 hover:bg-background" aria-label={`移除 ${name}`}>
+      <AttachmentPrimitive.Remove className="inline-flex items-center justify-center rounded p-0.5 hover:bg-background max-md:min-h-11 max-md:min-w-11" aria-label={`移除 ${name}`}>
         <X className="h-3 w-3" aria-hidden="true" />
       </AttachmentPrimitive.Remove>
     </AttachmentPrimitive.Root>
@@ -44,8 +44,9 @@ function useSlashMenu(allowRelay: boolean) {
   const [selected, setSelected] = useState<SlashCommand['id']>('generate-image')
   const isOpen = /^\/\S*$/u.test(text)
   const query = isOpen ? text.slice(1).trim().toLowerCase() : ''
-  const showRelay = allowRelay && identity?.isSecretary
-    && identity.podBaseUrl && identity.threadId && !identity.isGroup
+  const showRelay = allowRelay && Boolean(identity?.isSecretary)
+    && Boolean(identity?.podBaseUrl) && Boolean(identity?.threadId) && !identity?.isGroup
+    && Boolean(identity?.hasConnectedRemoteHost)
   const commands = isOpen
     ? SLASH_COMMANDS.filter(({ id }) => {
         if (id === 'project-context') return hasWorkspace
@@ -95,6 +96,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const draft = useAuiState((state) => state.composer.text)
   const hasAttachments = useAuiState((state) => state.composer.attachments.length > 0)
   const [stopCount, setStopCount] = useState(0)
+  const [plusOpen, setPlusOpen] = useState(false)
   const plainText = !disabled && !dictating && !hasAttachments && !citation && !webSearch && !imageGeneration
   const slash = useSlashMenu(plainText)
   const canQueue = plainText && !slash.isOpen
@@ -114,10 +116,10 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
         )}
         <div className="mb-2 flex flex-wrap gap-1.5 empty:hidden">
           {citation ? (
-            <span className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary/10 px-2 text-xs text-primary" data-testid="composer-citation">
+            <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md bg-primary/10 px-2 text-xs text-primary max-md:min-h-11 max-md:pr-0" data-testid="composer-citation">
               <Quote className="h-3.5 w-3.5" aria-hidden="true" />
               <button type="button" className="max-w-[200px] truncate hover:underline" title="打开引用的内容" onClick={citation.open}>{citation.label}</button>
-              <button type="button" aria-label={`移除引用 ${citation.label}`} className="rounded p-0.5 hover:bg-background" onClick={citation.remove}>
+              <button type="button" aria-label={`移除引用 ${citation.label}`} className="inline-flex items-center justify-center rounded p-0.5 hover:bg-background max-md:min-h-11 max-md:min-w-11" onClick={citation.remove}>
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
             </span>
@@ -138,9 +140,21 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
         {/* WeChat-style input area: top divider, subtle input box, tools above the text, 发送 at the bottom right. */}
         <div>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="更多功能"
+              aria-expanded={plusOpen}
+              onClick={() => setPlusOpen((open) => !open)}
+              className={cn(
+                'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted md:hidden max-md:min-h-11 max-md:min-w-11',
+                plusOpen ? 'bg-primary/10 text-primary' : 'text-muted-foreground',
+              )}
+            >
+              <Plus className={cn('h-5 w-5 transition-transform', plusOpen && 'rotate-45')} aria-hidden="true" />
+            </button>
             <ComposerPrimitive.AddAttachment
               aria-label="添加附件"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted max-md:hidden"
             >
               <Paperclip className="h-4 w-4" aria-hidden="true" />
             </ComposerPrimitive.AddAttachment>
@@ -150,7 +164,10 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               aria-pressed={imageGeneration}
               title="生成图片（开启后持续生效，再次点击关闭）"
               onClick={() => setImageGeneration(!imageGeneration)}
-              className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted', imageGeneration ? 'bg-primary/10 text-primary' : 'text-muted-foreground')}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted',
+                imageGeneration ? 'bg-primary/10 text-primary max-md:min-h-11' : 'text-muted-foreground max-md:hidden',
+              )}
             >
               <ImagePlus className="h-4 w-4" aria-hidden="true" />{imageGeneration ? '生成图片' : null}
             </button>
@@ -163,7 +180,10 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               aria-pressed={webSearch}
               title="联网搜索（开启后持续生效，再次点击关闭）"
               onClick={() => setWebSearch(!webSearch)}
-              className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted', webSearch ? 'bg-primary/10 text-primary' : 'text-muted-foreground')}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted',
+                webSearch ? 'bg-primary/10 text-primary max-md:min-h-11' : 'text-muted-foreground max-md:hidden',
+              )}
             >
               <Globe className="h-4 w-4" aria-hidden="true" />{webSearch ? '联网搜索' : null}
             </button>
@@ -181,18 +201,18 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 }
               }}
               className={cn(
-                'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-sm font-semibold hover:bg-muted disabled:opacity-50',
+                'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-sm font-semibold hover:bg-muted disabled:opacity-50 max-md:min-h-11 max-md:min-w-11',
                 slash.isOpen ? 'bg-primary/10 text-primary' : 'text-muted-foreground',
               )}
             >
               /
             </button>
             {dictating ? (
-              <ComposerPrimitive.StopDictation aria-label="结束语音输入" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-destructive/10 text-destructive">
+              <ComposerPrimitive.StopDictation aria-label="结束语音输入" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-destructive/10 text-destructive max-md:min-h-11 max-md:min-w-11">
                 <Square className="h-3.5 w-3.5" aria-hidden="true" />
               </ComposerPrimitive.StopDictation>
             ) : (
-              <ComposerPrimitive.Dictate aria-label="语音输入" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:hidden">
+              <ComposerPrimitive.Dictate aria-label="语音输入" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:hidden max-md:min-h-11 max-md:min-w-11">
                 <Mic className="h-4 w-4" aria-hidden="true" />
               </ComposerPrimitive.Dictate>
             )}
@@ -216,7 +236,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 aria-label={`切换模型，当前 ${identity.modelLabel}`}
                 title="切换模型与运行位置"
                 onClick={requestExecutionConditions}
-                className="inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-11"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary/75" aria-hidden="true" />
                 <span className="truncate">{identity.modelLabel}</span>
@@ -227,7 +247,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               <ComposerPrimitive.Cancel
                 aria-label="停止"
                 onClick={() => setStopCount(count => count + 1)}
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted sm:h-8"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted max-md:min-h-11 max-md:min-w-11 max-md:px-4 sm:h-8"
               >
                 <Square className="h-3 w-3" aria-hidden="true" />停止
               </ComposerPrimitive.Cancel>
@@ -235,12 +255,58 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               <ComposerPrimitive.Send
                 aria-label="发送"
                 disabled={disabled}
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50 sm:h-8"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50 max-md:min-h-11 max-md:min-w-11 max-md:px-4 sm:h-8"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />发送
               </ComposerPrimitive.Send>
             )}
           </div>
+          {plusOpen ? (
+            <div
+              data-testid="composer-plus-panel"
+              className="mt-2 grid grid-cols-3 gap-2 border-t border-border/50 pb-1 pt-2.5 md:hidden"
+            >
+              <ComposerPrimitive.AddAttachment
+                aria-label="附件"
+                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl bg-muted/50 px-2 py-2.5 text-xs text-foreground transition-colors hover:bg-muted"
+              >
+                <Paperclip className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+                <span>附件</span>
+              </ComposerPrimitive.AddAttachment>
+              <button
+                type="button"
+                aria-label="生图"
+                aria-pressed={imageGeneration}
+                onClick={() => {
+                  setImageGeneration(!imageGeneration)
+                  setPlusOpen(false)
+                }}
+                className={cn(
+                  'flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs transition-colors',
+                  imageGeneration ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-foreground hover:bg-muted',
+                )}
+              >
+                <ImagePlus className={cn('h-5 w-5', imageGeneration ? 'text-primary' : 'text-muted-foreground')} aria-hidden="true" />
+                <span>生图</span>
+              </button>
+              <button
+                type="button"
+                aria-label="联网"
+                aria-pressed={webSearch}
+                onClick={() => {
+                  setWebSearch(!webSearch)
+                  setPlusOpen(false)
+                }}
+                className={cn(
+                  'flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs transition-colors',
+                  webSearch ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-foreground hover:bg-muted',
+                )}
+              >
+                <Globe className={cn('h-5 w-5', webSearch ? 'text-primary' : 'text-muted-foreground')} aria-hidden="true" />
+                <span>联网</span>
+              </button>
+            </div>
+          ) : null}
         </div>
         </div>
       </div>

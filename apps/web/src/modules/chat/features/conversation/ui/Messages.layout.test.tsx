@@ -7,7 +7,7 @@ import { LinxConversationAgent } from '../ag-ui/agent'
 import { loadedToRepository } from '../ag-ui/repository'
 import { useLinxConversationRuntime } from '../ag-ui/runtime'
 import { ConversationProvider, type ConversationIdentity } from '../ConversationContext'
-import { AssistantMessage, SystemMessage, UserMessage } from './Messages'
+import { AssistantMessage, formatToolLineText, SystemMessage, UserMessage } from './Messages'
 
 const speakerState = vi.hoisted(() => ({
   assistant: null as string | null,
@@ -119,6 +119,9 @@ describe('mobile full-width message layout', () => {
       'min-w-0',
       'max-w-full',
       'overflow-x-hidden',
+      'break-words',
+      '[&_a]:break-all',
+      '[&_code]:break-words',
       'border-0',
       'bg-transparent',
       'px-0',
@@ -177,9 +180,13 @@ describe('mobile full-width message layout', () => {
     const errorNotice = container.querySelector('[data-notice="error"]')!
     expect(tokensOf(errorNotice).has('pl-11')).toBe(false)
     expect(tokensOf(errorNotice).has('sm:pl-11')).toBe(true)
-    const alertClasses = tokensOf(errorNotice.querySelector('[role="alert"]'))
+    const alertEl = errorNotice.querySelector('[role="alert"]')!
+    const alertClasses = tokensOf(alertEl)
     expect(alertClasses.has('max-w-full')).toBe(true)
+    expect(alertClasses.has('flex-wrap')).toBe(true)
     expect(alertClasses.has('sm:max-w-[72%]')).toBe(true)
+    const retryClasses = tokensOf(alertEl.querySelector('button'))
+    expect(retryClasses.has('max-md:min-h-11')).toBe(true)
 
     const cancelledNotice = container.querySelector('[data-notice="cancelled"]')!
     expect(tokensOf(cancelledNotice).has('pl-11')).toBe(false)
@@ -256,5 +263,13 @@ describe('mobile full-width message layout', () => {
     expect(avatarClasses.has('w-9')).toBe(true)
 
     expect(userRoot.querySelectorAll('[data-testid="speaker-name"]')).toHaveLength(0)
+  })
+
+  it('maps raw tool names to plain Chinese and falls back cleanly', () => {
+    expect(formatToolLineText('pod_read_file', true)).toBe('正在读取文件…')
+    expect(formatToolLineText('pod_read_file', false)).toBe('已读取文件')
+    expect(formatToolLineText('web_search', true)).toBe('正在联网搜索…')
+    expect(formatToolLineText('unknown_mcp_tool', true)).toBe('正在执行操作…')
+    expect(formatToolLineText('unknown_mcp_tool', false)).toBe('已完成操作')
   })
 })

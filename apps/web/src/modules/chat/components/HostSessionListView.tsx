@@ -96,7 +96,7 @@ export function HostSessionListView({
           size="icon"
           aria-label="返回聊天列表"
           onClick={onBack}
-          className="h-8 w-8 shrink-0 rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+          className="h-8 w-8 shrink-0 rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:h-11 max-md:w-11"
         >
           <ChevronLeft strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
         </Button>
@@ -122,14 +122,14 @@ export function HostSessionListView({
               onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
               placeholder="搜索会话"
               aria-label="搜索会话"
-              className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1"
+              className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 max-md:h-11 max-md:pr-11 max-md:text-sm"
             />
             {query ? (
               <button
                 type="button"
                 aria-label="清除会话搜索"
                 onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center"
               >
                 <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
               </button>
@@ -151,7 +151,7 @@ export function HostSessionListView({
           >
             <MessageSquare className="mb-3 h-10 w-10 text-muted-foreground/30" aria-hidden="true" />
             <p className="text-sm font-medium text-foreground">暂无会话记录</p>
-            <p className="mt-1 text-xs text-muted-foreground">宿主机同步会话后会显示在这里</p>
+            <p className="mt-1 text-xs text-muted-foreground">电脑上的对话同步后会显示在这里</p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="px-4 py-12 text-center text-sm text-muted-foreground">
@@ -169,7 +169,6 @@ export function HostSessionListView({
               const tabbable = isActive || (selectedIndex < 0 && index === 0)
               const relativeTime = formatHostSessionRelativeTime(session.updatedAt)
               const locationSubtitle = [session.folderName, session.gitBranch].filter(Boolean).join(' · ')
-              const previewText = session.lastMessagePreview || locationSubtitle || '暂无消息'
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
 
               return (
@@ -217,7 +216,16 @@ export function HostSessionListView({
                         title={locationSubtitle || undefined}
                         className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
                       >
-                        {previewText}
+                        {session.lastMessagePreview ? session.lastMessagePreview : session.folderName ? (
+                          <>
+                            <span>{session.folderName}</span>
+                            {session.gitBranch ? (
+                              <span className="text-[11px] text-muted-foreground/60"> · {session.gitBranch}</span>
+                            ) : null}
+                          </>
+                        ) : session.gitBranch ? (
+                          <span className="text-[11px] text-muted-foreground/60">{session.gitBranch}</span>
+                        ) : '暂无消息'}
                       </span>
                       {statusDotClass ? (
                         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
