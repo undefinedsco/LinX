@@ -975,28 +975,55 @@ export function OverviewContentPane({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <div role="tablist" aria-label="项目视图" className="flex shrink-0 items-center gap-1">
-              {SUB_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={projectSubTab === tab.id}
-                  onClick={() => setProjectSubTab(tab.id)}
-                  className={cn(
-                    'rounded-sm px-2.5 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
-                    projectSubTab === tab.id
-                      ? 'bg-primary/10 font-medium text-primary'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            {!compact ? (
+              <div role="tablist" aria-label="项目视图" className="flex shrink-0 items-center gap-1">
+                {SUB_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={projectSubTab === tab.id}
+                    onClick={() => setProjectSubTab(tab.id)}
+                    className={cn(
+                      'rounded-sm px-2.5 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
+                      projectSubTab === tab.id
+                        ? 'bg-primary/10 font-medium text-primary'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {compact ? compactNavigation : null}
           </div>
         </div>
+        {compact ? (
+          <div
+            role="tablist"
+            aria-label="项目视图"
+            className="flex shrink-0 items-center gap-1 border-b border-border bg-background px-3 py-1.5"
+          >
+            {SUB_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={projectSubTab === tab.id}
+                onClick={() => setProjectSubTab(tab.id)}
+                className={cn(
+                  'rounded-sm px-2.5 py-1 text-xs transition-colors [@media(pointer:coarse)]:min-h-10',
+                  projectSubTab === tab.id
+                    ? 'bg-primary/10 font-medium text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <ScrollArea className="min-h-0 flex-1">
           {projectSubTab === 'files' ? (

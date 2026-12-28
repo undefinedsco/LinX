@@ -8,8 +8,18 @@ const mockMutateAsync = vi.fn()
 const mockUseCreateSourceIngest = vi.fn()
 const mockUseSelectedFilesLocation = vi.fn()
 
+const mockUseSolidDatabase = vi.fn(() => ({ db: null }))
+
 vi.mock('@/providers/solid-session-provider', () => ({
   useSession: () => ({ session: { info: { isLoggedIn: false } } }),
+}))
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => mockUseSolidDatabase(),
+}))
+
+vi.mock('@/lib/data/current-pod-base', () => ({
+  resolveCurrentPodBaseUrl: (db: { podBaseUrl?: string } | null) => db?.podBaseUrl ?? null,
 }))
 
 vi.mock('../features/list/FilesListPane', () => ({
@@ -272,6 +282,18 @@ describe('FilesWorkspacePane', () => {
     useFilesStore.setState({
       selectedTreeNodeId: 'container:https://pod.example/documents/',
       selectedFileId: 'https://pod.example/documents/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
+  })
+
+  it('ignores nested /backup/projects/<name>/ directories outside the current Pod root projects folder', () => {
+    mockUseSolidDatabase.mockReturnValueOnce({ db: { podBaseUrl: 'https://pod.example/' } as any })
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/backup/projects/home/',
+      selectedFileId: 'https://pod.example/backup/projects/home/',
     })
 
     render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)

@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useShellStore } from '@/modules/layout/shell-store'
 import { extractProjectFolderName, isProjectsFolderWorkspaceUri } from '@/modules/overview/domain/overview-model'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { isGrantsViewUri } from '../domain/list/explorer-virtual-entries'
 import { parseTreeNodeId } from '../domain/resource/tree-model'
 import { FilesListPane } from '../features/list/FilesListPane'
@@ -66,12 +68,13 @@ function compactFilesHeaderLabel(
 function resolveOpenProjectFolderLink(
   selectedFileId: string | null,
   selectedTreeNodeId: string | null,
+  podBaseUrl: string | null,
 ): { uri: string; name: string } | null {
   const parsedNode = parseTreeNodeId(selectedTreeNodeId)
   const candidate = selectedFileId
     ?? (parsedNode?.kind === 'container' || parsedNode?.kind === 'workspace' ? parsedNode.uri ?? null : null)
   if (!candidate || !candidate.endsWith('/')) return null
-  if (!isProjectsFolderWorkspaceUri(candidate)) return null
+  if (!isProjectsFolderWorkspaceUri(candidate, podBaseUrl)) return null
   const name = extractProjectFolderName(candidate)
   if (!name) return null
   try {
@@ -107,8 +110,10 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
   }, [compact, compactDetailActive])
   const [compactTreeOpen, setCompactTreeOpen] = useState(false)
   const treeNodeAtOpenRef = useRef<string | null>(null)
+  const { db } = useSolidDatabase()
+  const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
   const selectedTreeNodeId = useFilesStore((state) => state.selectedTreeNodeId)
-  const projectFolderLink = resolveOpenProjectFolderLink(selectedFileId, selectedTreeNodeId)
+  const projectFolderLink = resolveOpenProjectFolderLink(selectedFileId, selectedTreeNodeId, podBaseUrl)
 
   const openCompactTree = () => {
     treeNodeAtOpenRef.current = selectedTreeNodeId

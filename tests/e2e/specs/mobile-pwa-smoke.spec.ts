@@ -92,11 +92,11 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     await loginToSeededXpod(page, runtime)
 
-    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 收件箱
+    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 总览
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible({ timeout: 20_000 })
     const tabLabels = await nav.getByRole('button').allTextContents()
-    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱'])
+    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '总览'])
     await expectNoHorizontalOverflow(page)
 
     // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 3-tab bar hidden)
@@ -197,7 +197,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
       }
     })
 
-    await nav.getByRole('button', { name: /收件箱/ }).click()
+    await page.getByRole('button', { name: /收件箱/ }).click()
     await expect(page.getByRole('group', { name: '收件箱视图' })).toBeVisible({ timeout: 20_000 })
     const approvalCard = page.getByRole('listbox', { name: '收件箱' }).getByRole('option').first()
     await expect(approvalCard).toBeVisible({ timeout: 20_000 })
