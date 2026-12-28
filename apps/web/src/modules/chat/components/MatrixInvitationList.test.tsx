@@ -175,6 +175,44 @@ describe('MatrixInvitationList', () => {
     expect(window.localStorage.getItem('linx:dismiss-matrix-invite-banner:v1')).toBe('true')
   })
 
+  it('returns null when unauthorized and hideWhenUnauthorized is true', () => {
+    mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+    const { container } = render(<MatrixInvitationList hideWhenUnauthorized />)
+
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button', { name: '授权群聊' })).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('linx:dismiss-matrix-invite-banner:v1')).toBeNull()
+  })
+
+  it('renders real invitations when authorized even if hideWhenUnauthorized is true', async () => {
+    mocks.loadMatrixInvitations.mockResolvedValue([INVITE])
+    render(<MatrixInvitationList hideWhenUnauthorized />)
+
+    expect(await screen.findByText('Alice Room')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '接受' })).toBeInTheDocument()
+  })
+
+  it('calls onDismiss instead of persisting dismissal when controlled', async () => {
+    mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+    window.localStorage.setItem('linx:dismiss-matrix-invite-banner:v1', 'true')
+    const onDismiss = vi.fn()
+    render(<MatrixInvitationList hideWhenUnauthorized={false} onDismiss={onDismiss} />)
+
+    expect(await screen.findByRole('button', { name: '授权群聊' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '暂不显示群聊授权提示' }))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('calls onAuthorized after explicit authorization completes', async () => {
+    mocks.usePodInterfaceAccess.mockReturnValue(COLD_ACCESS)
+    COLD_ACCESS.authorize.mockResolvedValue(undefined)
+    const onAuthorized = vi.fn()
+    render(<MatrixInvitationList hideWhenUnauthorized={false} onAuthorized={onAuthorized} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '授权群聊' }))
+    await waitFor(() => expect(onAuthorized).toHaveBeenCalledTimes(1))
+  })
+
   it('renders nothing without an authorized access or database', () => {
     mocks.usePodInterfaceAccess.mockReturnValue(null)
     const { container } = render(<MatrixInvitationList />)

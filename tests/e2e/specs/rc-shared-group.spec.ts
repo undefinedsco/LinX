@@ -360,10 +360,26 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     const invitations = bob.getByRole('region', { name: '群聊邀请', exact: true })
     const authorizeInvitations = invitations.getByRole('button', { name: '授权群聊', exact: true })
     const invitation = invitations.getByText(groupName, { exact: true })
-    // The invitation area renders in Inbox once the space and Matrix access are ready.
-    // A fresh account first sees 授权群聊; wait for it or the invitation before deciding.
-    await expect(authorizeInvitations.or(invitation), 'the invitation area must offer authorization or show the invitation')
+    const moreActions = bob.getByRole('button', { name: '更多操作', exact: true })
+    const enableGroupInvites = bob.getByRole('menuitem', { name: '开启群聊邀请', exact: true })
+    // Unauthorized accounts keep Inbox clean until enabling group invites from the overflow menu.
+    // Wait for either the invitation itself (already authorized) or the overflow menu to render.
+    await expect(invitation.or(moreActions), 'Inbox must render the invitation or overflow menu')
       .toBeVisible({ timeout: 60_000 })
+    if (!(await invitation.isVisible()) && !(await authorizeInvitations.isVisible())) {
+      await expect.poll(async () => {
+        if (await invitation.isVisible() || await authorizeInvitations.isVisible()) return true
+        await moreActions.click()
+        if (await enableGroupInvites.isVisible()) return true
+        await bob.keyboard.press('Escape')
+        return false
+      }, { timeout: 60_000, intervals: [500, 1000] }).toBe(true)
+      if (await enableGroupInvites.isVisible()) {
+        await enableGroupInvites.click()
+      }
+      await expect(authorizeInvitations.or(invitation), 'the invitation area must offer authorization or show the invitation')
+        .toBeVisible({ timeout: 60_000 })
+    }
     if (await authorizeInvitations.isVisible()) {
       await authorizeInvitations.click()
       await bob.getByRole('group', { name: '群聊授权', exact: true })

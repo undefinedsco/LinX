@@ -1,5 +1,11 @@
 import type { KeyboardEvent, ReactNode } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { InboxAutoWaitingView, InboxListItemView } from '../domain/inbox-item'
@@ -24,6 +30,8 @@ export interface InboxListProps {
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
   /** No network (W7b): requests can be read but not decided. */
   offline?: boolean
+  /** Optional callback to reveal group chat invitation authorization from the overflow menu. */
+  onEnableGroupInvites?: () => void
   /** Compact mobile utility trigger rendered at the right of the header. */
   compactNavigation?: ReactNode
   /** Optional banner slot rendered at the top of the inbox list (e.g. group chat invitations). */
@@ -98,6 +106,7 @@ export function InboxList({
   onItemKeyDown,
   registerItemRef,
   offline = false,
+  onEnableGroupInvites,
   compactNavigation,
   topSlot,
 }: InboxListProps) {
@@ -131,6 +140,27 @@ export function InboxList({
               </SegmentButton>
               <SegmentButton active={filter === 'done'} onClick={() => setFilter('done')}>已处理</SegmentButton>
             </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="更多操作"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-layout-list-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setFilter('audit')}>
+                  活动记录
+                </DropdownMenuItem>
+                {onEnableGroupInvites ? (
+                  <DropdownMenuItem onSelect={onEnableGroupInvites}>
+                    开启群聊邀请
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {compactNavigation}
           </>
         )}
@@ -234,17 +264,6 @@ export function InboxList({
           ) : null}
         </div>
       </ScrollArea>
-
-      {isActivityLog ? null : (
-        <button
-          type="button"
-          onClick={() => setFilter('audit')}
-          className="flex h-10 shrink-0 items-center justify-between border-t border-border px-4 text-sm text-muted-foreground hover:bg-layout-list-hover hover:text-foreground"
-        >
-          活动记录
-          <ChevronRight className="h-4 w-4" />
-        </button>
-      )}
     </div>
   )
 }
