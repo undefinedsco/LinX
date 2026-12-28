@@ -9,6 +9,7 @@ import {
   useThreadIndex,
 } from '../../collections'
 import {
+  LINX_ASSISTANT_DEFAULT_AVATAR_URL,
   displayAssistantName,
   orderChatListEntries,
   projectChatListEntry,
@@ -16,9 +17,8 @@ import {
 } from '../../domain/chat-list-model'
 import { listTimeValue } from '../../domain/list-time'
 import { pickHeadlineTopic, type TopicStatus } from '../../domain/topic-status'
-import { isSharedRoomChatRow } from '../../data/shared-room-runtime'
-import { isMultiSessionWorkerChat } from '../../domain/host-session-chat'
 import { isHideableWorkerChat } from '../conversation/host-harness-conversation'
+import { resolveIsMultiSessionWorkerChat } from '../host-sessions/is-multi-session-worker'
 import { identityOf, isSecretaryChat, useContactLookup } from '../identity/useChatIdentity'
 import { useTopicStatuses } from '../threads/useTopicStatuses'
 import { readChatListCache, writeChatListCache } from './chat-list-cache'
@@ -81,7 +81,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           id: chat.id,
           title: identity.name,
           kind: identity.kind,
-          avatarUrl: identity.avatarUrl,
+          avatarUrl: identity.avatarUrl || (isProtected ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : null),
           preview: chatStatus && !headline ? chatStatus.label : chat.lastMessagePreview,
           lastActiveAt: chat.lastActiveAt ?? chat.updatedAt,
           starred: isProtected || Boolean(chat.starred),
@@ -89,7 +89,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           unreadCount: Number(chat.unreadCount ?? 0),
           isProtected,
           hideableAsWorker: isHideableWorkerChat(chat),
-          isMultiSessionWorker: !isProtected && !isSharedRoomChatRow(chat) && isMultiSessionWorkerChat(chat, chatThreads),
+          isMultiSessionWorker: resolveIsMultiSessionWorkerChat(chat, chatThreads, { isSecretary: isProtected }),
           headlineTopic: headline?.status ? { title: headline.title, status: headline.status } : null,
         })
       })
@@ -100,6 +100,7 @@ export function useChatListEntries(): ChatListEntriesResult {
         id: LINX_DEFAULT_SECRETARY.chatId,
         title: displayAssistantName(lookup.secretaryName),
         kind: 'assistant',
+        avatarUrl: LINX_ASSISTANT_DEFAULT_AVATAR_URL,
         preview: '你好，我是你的助手',
         starred: true,
         muted: false,

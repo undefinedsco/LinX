@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react'
-import { BellOff, Download, LogOut, MailOpen, Star, Trash2 } from 'lucide-react'
+import { BellOff, Download, LogOut, MailOpen, Pin, Star, Trash2 } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -8,7 +8,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { cn } from '@/lib/utils'
-import type { ChatListEntry } from '../domain/chat-list-model'
+import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, type ChatListEntry } from '../domain/chat-list-model'
 import { IdentityAvatar } from './IdentityAvatar'
 
 export interface ChatListRowProps {
@@ -44,6 +44,8 @@ export function ChatListRow({
   onDelete,
   onLeave,
 }: ChatListRowProps) {
+  const avatarUrl = entry.avatarUrl?.trim() || (entry.isProtected ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : null)
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -51,6 +53,7 @@ export function ChatListRow({
           ref={itemRef}
           data-testid="chat-list-item"
           data-chat-id={entry.id}
+          data-pinned={entry.isProtected ? 'true' : undefined}
           role="option"
           aria-label={entry.title}
           aria-selected={isActive}
@@ -70,14 +73,21 @@ export function ChatListRow({
             'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
             isActive
               ? 'bg-layout-list-selected shadow-[inset_2px_0_0_hsl(var(--primary))]'
-              : 'hover:bg-layout-list-hover',
+              : entry.isProtected
+                ? 'bg-muted/45 hover:bg-muted/70'
+                : 'hover:bg-layout-list-hover',
           )}
         >
-          <IdentityAvatar kind={entry.kind} text={entry.avatarText} avatarUrl={entry.avatarUrl} size="list" />
+          <IdentityAvatar kind={entry.kind} text={entry.avatarText} avatarUrl={avatarUrl} size="list" />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
-              <span className={cn('min-w-0 flex-1 truncate text-sm text-foreground', entry.isProtected && 'font-semibold')}>
-                {entry.title}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className={cn('min-w-0 truncate text-sm text-foreground', entry.isProtected && 'font-semibold')}>
+                  {entry.title}
+                </span>
+                {entry.isProtected ? (
+                  <Pin strokeWidth={1.75} className="h-3 w-3 shrink-0 text-primary" aria-label="已置顶" />
+                ) : null}
               </span>
               {entry.time ? (
                 <span className="shrink-0 text-[11px] text-muted-foreground">{entry.time}</span>

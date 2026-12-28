@@ -29,10 +29,14 @@ import {
   isLinxDefaultSecretaryChat,
   useChatList,
   useChatMutations,
+  useThreadList,
 } from '../collections'
 import { agentCollection } from '../contacts-port'
 import { useEntity } from '@/lib/data/use-entity'
-import { avatarTextFor, displayAssistantName } from '../domain/chat-list-model'
+import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, avatarTextFor, displayAssistantName } from '../domain/chat-list-model'
+import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
+import { chatThreadRefsMatch } from '../domain/thread-selection'
+import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import {
   normalizeAIConfigProviderId,
   normalizeAIConfigResourceId,
@@ -141,6 +145,7 @@ export function ChatHeader() {
   const selectedChatId = useChatStore((state) => state.selectedChatId)
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
+  const selectThread = useChatStore((state) => state.selectThread)
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false)
   const [isModelDialogOpen, setIsModelDialogOpen] = useState(false)
   const isCompactViewport = useCompactViewport()
@@ -151,6 +156,7 @@ export function ChatHeader() {
   const [modelDraft, setModelDraft] = useState('')
 
   const { data: chats } = useChatList()
+  const { data: threads = [] } = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
 
@@ -158,6 +164,17 @@ export function ChatHeader() {
     () => chats?.find((c) => c.id === selectedChatId) ?? null,
     [chats, selectedChatId],
   )
+  const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId
+  const isMultiSessionWorker = useMemo(
+    () => resolveIsMultiSessionWorkerChat(chat, threads, { isSecretary: isSecretaryChat }),
+    [chat, isSecretaryChat, threads],
+  )
+  const activeHostSessionMeta = useMemo(() => {
+    if (!isMultiSessionWorker || !selectedThreadId) return null
+    const matched = threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId))
+    return matched ? parseHostSessionThreadMeta(matched) : null
+  }, [isMultiSessionWorker, selectedThreadId, threads])
+  const backToSessionList = isMultiSessionWorker && Boolean(selectedThreadId)
 
   const participantList = useMemo(
     () => Array.from(new Set(toStringArray(chat?.participants))),
@@ -183,6 +200,9 @@ export function ChatHeader() {
     ? ((typeof contact?.alias === 'string' && contact.alias.trim()) || (typeof contact?.name === 'string' && contact.name.trim()) || '')
     : ''
   const displayName = isAssistant ? displayAssistantName(storedName) : (contactLabel || storedName)
+  const headerDisplayTitle = activeHostSessionMeta?.title || displayName
+  const headerAvatarUrl = resolvedAgent?.avatarUrl?.trim()
+    || (isSecretaryChat ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : undefined)
   const threadSchedule = useThreadSchedule(isAssistant ? selectedThreadId : null)
   const scheduleLabel = useMemo(
     () => describeScheduleRepeat(threadSchedule.schedule)?.label ?? null,
@@ -393,8 +413,8 @@ export function ChatHeader() {
               variant="ghost"
               size="icon"
               className="mr-1 h-8 w-8 shrink-0 md:hidden"
-              aria-label="返回聊天列表"
-              onClick={() => selectChat(null)}
+              aria-label={backToSessionList ? '返回会话列表' : '返回聊天列表'}
+              onClick={() => (backToSessionList ? selectThread(null) : selectChat(null))}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -408,16 +428,24 @@ export function ChatHeader() {
                 onClick={isAssistant ? handleOpenAgentDialog : undefined}
               >
                 <Avatar className="h-8 w-8 shrink-0 border border-border/50 !rounded-sm">
-                  <AvatarImage src={resolvedAgent?.avatarUrl} className="!rounded-sm object-cover" />
+                  <AvatarImage src={headerAvatarUrl} className="!rounded-sm object-cover" />
                   <AvatarFallback className={isAssistant ? '!rounded-sm bg-primary text-primary-foreground text-xs font-semibold' : '!rounded-sm bg-primary/10 text-primary text-xs'}>
                     {avatarTextFor(isAssistant ? 'assistant' : 'person', displayName) || <Bot className="w-4 h-4" />}
                   </AvatarFallback>
                 </Avatar>
-                <span className="max-w-[148px] truncate text-sm font-medium sm:max-w-[180px]">
-                  {displayName}
+                <span className="max-w-[148px] truncate text-sm font-medium sm:max-w-[220px]">
+                  {headerDisplayTitle}
                 </span>
               </button>
 
+              {activeHostSessionMeta?.folderName ? (
+                <span
+                  title={activeHostSessionMeta.cwd ?? activeHostSessionMeta.folderName}
+                  className="ml-2 hidden max-w-[180px] shrink-0 truncate text-xs text-muted-foreground sm:inline"
+                >
+                  {[activeHostSessionMeta.folderName, activeHostSessionMeta.gitBranch].filter(Boolean).join(' · ')}
+                </span>
+              ) : null}
               {isGroup ? (
                 <span className="ml-1 shrink-0 text-xs text-muted-foreground">{memberCount} 人</span>
               ) : null}

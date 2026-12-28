@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { HostSessionHeaderBar, HostSessionListView } from './HostSessionListView'
+import { HostSessionListView } from './HostSessionListView'
 import type { HostSessionMetadataCandidate } from '../domain/host-session-chat'
 
 function makeSession(index: number, overrides: Partial<HostSessionMetadataCandidate> = {}): HostSessionMetadataCandidate {
@@ -27,20 +27,26 @@ function makeSession(index: number, overrides: Partial<HostSessionMetadataCandid
 }
 
 describe('HostSessionListView', () => {
-  it('renders an empty state when there are no sessions', () => {
+  it('renders an empty state and Level 2 back header when there are no sessions', () => {
+    const onBack = vi.fn()
     render(
       <HostSessionListView
         chatTitle="Worker Surface"
         threads={[]}
+        onBack={onBack}
         onSelectThread={vi.fn()}
       />,
     )
+    expect(screen.getByTestId('host-session-list-header')).toHaveClass('h-12')
     expect(screen.getByTestId('host-session-list-empty')).toBeInTheDocument()
     expect(screen.getByText('暂无会话记录')).toBeInTheDocument()
     expect(screen.queryByLabelText('搜索会话')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 
-  it('sorts sessions newest-updated first, shows badges/chips, and selects exact threadId', () => {
+  it('uses flat 64px WeChat rows, sorts newest-updated first, and selects exact threadId', () => {
     const onSelectThread = vi.fn()
     const threads: HostSessionMetadataCandidate[] = [
       {
@@ -81,25 +87,34 @@ describe('HostSessionListView', () => {
       <HostSessionListView
         chatTitle="Worker Surface"
         threads={threads}
+        selectedThreadId="hs_older"
+        onBack={vi.fn()}
         onSelectThread={onSelectThread}
       />,
     )
 
     const rows = screen.getAllByTestId('host-session-row')
     expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveClass('h-16')
     expect(rows[0]).toHaveTextContent('新会话')
+    expect(rows[0]).toHaveTextContent('等待确认下一步操作')
     expect(rows[0]).toHaveTextContent('待输入')
-    expect(rows[0]).toHaveTextContent('beta')
-    expect(rows[0]).toHaveTextContent('feat/session-list')
-    expect(rows[0]).toHaveTextContent('12 条消息')
+    expect(rows[0]).toHaveAttribute('aria-selected', 'false')
+
+    expect(rows[1]).toHaveClass('h-16')
     expect(rows[1]).toHaveTextContent('旧会话')
-    expect(rows[1]).toHaveTextContent('已完成')
+    expect(rows[1]).toHaveTextContent('alpha · main')
+    expect(rows[1]).not.toHaveTextContent('已完成')
+    expect(rows[1]).toHaveAttribute('aria-selected', 'true')
     // Search stays hidden when count <= 8.
     expect(screen.queryByLabelText('搜索会话')).not.toBeInTheDocument()
 
     fireEvent.click(rows[0])
     expect(onSelectThread).toHaveBeenCalledTimes(1)
     expect(onSelectThread).toHaveBeenCalledWith('hs_newer')
+
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+    expect(onSelectThread).toHaveBeenLastCalledWith('hs_older')
   })
 
   it('shows client-side search when more than 8 sessions exist and filters by title/folder/branch', () => {
@@ -108,6 +123,7 @@ describe('HostSessionListView', () => {
       <HostSessionListView
         chatTitle="Worker Surface"
         threads={threads}
+        onBack={vi.fn()}
         onSelectThread={vi.fn()}
       />,
     )
@@ -122,31 +138,5 @@ describe('HostSessionListView', () => {
 
     fireEvent.change(searchInput, { target: { value: 'non-existent-session' } })
     expect(screen.getByText('没有匹配的会话')).toBeInTheDocument()
-  })
-
-  it('renders HostSessionHeaderBar with session count, folder/branch pills, and back button', () => {
-    const onBack = vi.fn()
-    render(
-      <HostSessionHeaderBar
-        sessionCount={84}
-        thread={{
-          id: 'hs_42',
-          title: '排查查询延迟',
-          metadata: {
-            hostHarness: {
-              cwd: '/Users/dev/projects/xpod',
-              gitBranch: 'staging',
-            },
-          },
-        }}
-        onBack={onBack}
-      />,
-    )
-
-    expect(screen.getByTestId('host-session-header-bar')).toHaveTextContent('排查查询延迟')
-    expect(screen.getByTestId('host-session-header-bar')).toHaveTextContent('xpod')
-    expect(screen.getByTestId('host-session-header-bar')).toHaveTextContent('staging')
-    fireEvent.click(screen.getByRole('button', { name: '会话列表 (84)' }))
-    expect(onBack).toHaveBeenCalledTimes(1)
   })
 })

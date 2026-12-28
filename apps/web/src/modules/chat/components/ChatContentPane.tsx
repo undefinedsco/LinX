@@ -18,7 +18,6 @@ import { ChatListPane } from './ChatListPane'
 import { projectChatContentState, type ChatContentState, type ChatContentStateKind } from '../domain/chat-content-state'
 import type { SecretaryStarterAction } from '../ui/SecretaryWelcome'
 import { RuntimeSessionToolbar } from '../features/runtime/RuntimeSessionToolbar'
-import { HostSessionHeaderBar, HostSessionListView } from './HostSessionListView'
 import { ConversationSurface } from '../features/conversation/ConversationSurface'
 import { InlineWelcomeHost, WelcomeConversation, type InlineWelcome } from '../features/conversation/welcome/WelcomeConversation'
 import { useSecretaryChatController } from '../features/secretary/useSecretaryChatController'
@@ -96,7 +95,6 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   const {
     selectedChatId,
     selectedThreadId,
-    threads,
     activeChat,
     activeThread,
     persistedActiveBranchByParent,
@@ -309,12 +307,17 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   }
 
   if (isMultiSessionWorker && activeChat && !effectiveThreadId) {
+    if (compact) {
+      return (
+        <div className="flex min-h-0 flex-1" aria-label="会话列表">
+          <ChatListPane {...props} />
+        </div>
+      )
+    }
     return (
-      <HostSessionListView
-        chatTitle={activeChat.title}
-        threads={threads}
-        isLoading={isThreadsLoading}
-        onSelectThread={selectThread}
+      <EmptyState
+        title="选择一个会话"
+        description="从左侧选择一个会话，查看并继续对话。"
       />
     )
   }
@@ -357,9 +360,6 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   return (
     <div className="flex h-full flex-1 overflow-hidden bg-background">
       <div data-testid="chat-workspace-surface" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        {isMultiSessionWorker ? (
-          <HostSessionHeaderBar sessionCount={threads.length} thread={activeThread} onBack={() => selectThread(null)} />
-        ) : null}
         <RuntimeSessionToolbar
           threadId={effectiveThreadId}
           threadTitle={activeThread?.title ?? '默认话题'}

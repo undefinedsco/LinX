@@ -11,7 +11,7 @@ import type { ChatDraftScope } from '../../draft-store'
 import { pickSendThread } from '../../domain/chat-threads'
 import { chatThreadRefsMatch, readActiveBranchSelections } from '../../domain/thread-selection'
 import { isSharedRoomChatRow } from '../../data/shared-room-runtime'
-import { isMultiSessionWorkerChat } from '../../domain/host-session-chat'
+import { resolveIsMultiSessionWorkerChat } from '../host-sessions/is-multi-session-worker'
 import { useSecretaryDraft } from './useSecretaryDraft'
 
 interface ScopedError { message: string; scopeKey: string; chatId: string }
@@ -72,7 +72,7 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
   // reader as the rest of the app: after a reload the row's metadata comes back
   // from the Pod in its serialized shape.
   const isSharedRoom = Boolean(activeChat && isSharedRoomChatRow(activeChat))
-  const isMultiSessionWorker = !isSecretary && !isSharedRoom && isMultiSessionWorkerChat(activeChat, threads)
+  const isMultiSessionWorker = resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary })
   const activeThread = useMemo(() => selectedThreadId ? threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null : null, [selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 

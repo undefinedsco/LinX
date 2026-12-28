@@ -62,6 +62,7 @@ export interface MicroAppLayoutConfig {
   }
   hideIcon?: boolean
   hideHeader?: boolean
+  hideHeaderOnCompact?: boolean
 }
 
 export interface MicroAppLayoutConfigBridgeProps {

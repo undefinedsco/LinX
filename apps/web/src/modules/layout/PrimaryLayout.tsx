@@ -189,7 +189,7 @@ function MicroAppContentRenderer({
   })
   const hideHeader = Boolean(layoutConfig?.hideHeader)
     || Boolean(activeMicroApp.hideContentHeader)
-    || (isCompactViewport && Boolean(activeMicroApp.hideContentHeaderOnCompact))
+    || (isCompactViewport && Boolean(activeMicroApp.hideContentHeaderOnCompact || layoutConfig?.hideHeaderOnCompact))
   const rightSidebarToggle = layoutConfig?.rightSidebarToggle
   // Below 1280 the open right pane floats over the content: Esc or a click
   // outside closes it.
