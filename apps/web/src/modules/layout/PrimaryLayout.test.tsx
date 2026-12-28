@@ -426,6 +426,11 @@ describe('PrimaryLayout', () => {
       useChatStore.setState({ selectedChatId: null, selectedThreadId: null })
       render(<PrimaryLayout microAppId="chat" />)
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+      // Pending approvals (mocked as 2) appear solely on the Inbox tab red badge, not in the top strip.
+      expect(screen.queryByTestId('mobile-task-status-strip')).toBeNull()
+      const badge = screen.getByTestId('compact-inbox-badge')
+      expect(badge).toHaveTextContent('2')
+      expect(badge.className).toContain('bg-destructive')
 
       act(() => {
         useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })

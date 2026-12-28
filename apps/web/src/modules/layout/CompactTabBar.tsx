@@ -57,7 +57,7 @@ export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: C
                 <span
                   aria-hidden="true"
                   data-testid="compact-inbox-badge"
-                  className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground"
+                  className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground"
                 >
                   {badgeCount > 99 ? '99+' : badgeCount}
                 </span>

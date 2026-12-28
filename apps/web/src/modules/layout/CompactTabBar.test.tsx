@@ -39,7 +39,10 @@ describe('CompactTabBar', () => {
     const onNavigate = vi.fn()
     render(<CompactTabBar activeId="chat" onNavigate={onNavigate} inboxPendingCount={3} />)
 
-    expect(screen.getByTestId('compact-inbox-badge')).toHaveTextContent('3')
+    const badge = screen.getByTestId('compact-inbox-badge')
+    expect(badge).toHaveTextContent('3')
+    expect(badge.className).toContain('bg-destructive')
+    expect(badge.className).toContain('text-destructive-foreground')
     const inboxButton = screen.getByRole('button', { name: '收件箱，3 项待处理' })
     fireEvent.click(inboxButton)
     expect(onNavigate).toHaveBeenCalledWith('inbox')
