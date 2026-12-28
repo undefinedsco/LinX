@@ -39,7 +39,7 @@ test('every R6 surface opens with its key content', async ({ page }) => {
   await loginToSeededXpod(page, runtime)
   await expectSecretaryInitialized(page)
 
-  // Chat: welcome shown once, WeChat-style composer (no divider), / commands, 聊天信息.
+  // Chat: welcome shown once, WeChat-style composer (1px top divider), / commands, 聊天信息.
   await open(page, '/chat')
   await expect(page.getByText('你好，我是你的助手', { exact: false })).toHaveCount(1)
   const composerInput = page.getByRole('textbox', { name: '消息' })
@@ -49,7 +49,7 @@ test('every R6 surface opens with its key content', async ({ page }) => {
     while (node && !node.matches('form, [data-aui-composer-root], .bg-background')) node = node.parentElement
     return node ? getComputedStyle(node).borderTopWidth : 'missing'
   })
-  expect(composerDivider).toBe('0px')
+  expect(composerDivider).toBe('1px')
   for (const tool of ['添加附件', '生成图片', '截图记录', '联网搜索', '语音对话', '发送']) {
     await expect(page.getByRole('button', { name: tool }).first()).toBeVisible()
   }

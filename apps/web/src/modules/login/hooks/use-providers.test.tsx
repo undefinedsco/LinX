@@ -485,4 +485,15 @@ describe('useProviders', () => {
       spaceKind: 'local',
     })
   })
+
+  it('preserves non-default ports in custom provider labels added via addProvider', () => {
+    const { result } = renderHook(() => useProviders())
+
+    act(() => {
+      result.current.addProvider('http://localhost:5737')
+    })
+
+    const added = useLoginStore.getState().customProviders.find((item) => item.url === 'http://localhost:5737')
+    expect(added?.label).toBe('localhost:5737')
+  })
 })

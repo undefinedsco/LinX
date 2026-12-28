@@ -256,7 +256,7 @@ function AccountView({
         reauthenticate: '重新登录',
         useAnother: '换个账号',
         forgetAccount: '忘记',
-        expiredLine: '没发出的草稿还在这台电脑，重新登录后继续。',
+        expiredLine: '没发出的草稿还在这台设备上，重新登录后继续。',
       }}
       onPrimary={onContinueStoredAccount}
       onUseAnother={onSwitchAccount}
@@ -448,13 +448,13 @@ function ProviderSelectionView({
     try {
       parsed = new URL(normalized)
     } catch {
-      return { ok: false as const, error: '请输入合法的 URL（如 https://pod.example.com）' }
+      return { ok: false as const, error: '地址格式不对，请检查后再试' }
     }
     if (
       !parsed.hostname
       || ((parsed.hostname === 'http' || parsed.hostname === 'https') && !parsed.port && parsed.pathname === '/')
     ) {
-      return { ok: false as const, error: '请输入合法的 URL（如 https://pod.example.com）' }
+      return { ok: false as const, error: '地址格式不对，请检查后再试' }
     }
     const hostLabel = parsed.host
     onAddProvider(normalized)
