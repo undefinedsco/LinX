@@ -39,6 +39,9 @@ import { InfoGroup, InfoRow, InfoSwitchRow } from '../ui/ChatInfoParts'
 import { IdentityAvatar } from '../ui/IdentityAvatar'
 import { MemberPickerDialog, type MemberCandidate } from '../ui/MemberPickerDialog'
 import { ScheduleInfoGroup } from '../ui/ScheduleInfoGroup'
+import { readMatrixRoomId } from '../data/matrix-service'
+import { sharedRoomIndexFromChat } from '../data/shared-room-index'
+import { GroupInviteLinkSection } from '../features/invite/GroupInviteLinkSection'
 
 function methodSummary(instructions: unknown): string {
   const text = typeof instructions === 'string' ? instructions.trim() : ''
@@ -140,6 +143,9 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
     return { id: participant, name, kind: contact?.isAssistant ? ('assistant' as const) : ('person' as const), avatarUrl: contact?.avatarUrl }
   })
   const selfName = (session.info as { name?: string }).name
+  const sharedRoomRef = sharedRoomIndexFromChat(chat)
+  const matrixRoomId = sharedRoomRef ? null : readMatrixRoomId(chat.metadata)
+  const canManageInviteLinks = isGroup && Boolean(matrixRoomId)
 
   return (
     <div className="flex h-full flex-col bg-layout-content">
@@ -182,6 +188,13 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                 <InfoRow label="查找聊天记录" onClick={() => setHistoryOpen(true)} />
                 <InfoRow label="助手在这个群里" value="需要时接话" last />
               </InfoGroup>
+              {canManageInviteLinks && matrixRoomId ? (
+                <GroupInviteLinkSection
+                  roomId={matrixRoomId}
+                  roomName={identity.name}
+                  storageBinding={podBaseUrl}
+                />
+              ) : null}
             </>
           ) : (
             <>

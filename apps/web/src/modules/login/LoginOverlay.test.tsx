@@ -88,6 +88,16 @@ describe('LoginOverlay', () => {
     expect(useLoginControllerMock).not.toHaveBeenCalled()
   })
 
+  it('does not mount the login controller on public invite landing routes', () => {
+    useRouterStateMock.mockImplementation(({ select }) =>
+      select({ location: { pathname: '/invite/tok_abc' } }),
+    )
+
+    const { container } = render(<LoginOverlay />)
+    expect(container.innerHTML).toBe('')
+    expect(useLoginControllerMock).not.toHaveBeenCalled()
+  })
+
   it('does not trust a stale authenticated UI state when the Solid session is logged out', () => {
     controllerMock.state = 'authenticated' as const
 

@@ -9,7 +9,7 @@ export function LoginOverlay() {
     select: (state) => state.location.pathname,
   })
 
-  if (pathname.startsWith('/test/')) {
+  if (pathname.startsWith('/test/') || pathname === '/invite' || pathname.startsWith('/invite/')) {
     return null
   }
 
