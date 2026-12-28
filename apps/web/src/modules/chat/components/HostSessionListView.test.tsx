@@ -40,9 +40,12 @@ describe('HostSessionListView', () => {
     expect(screen.getByTestId('host-session-list-header')).toHaveClass('h-12')
     expect(screen.getByTestId('host-session-list-empty')).toBeInTheDocument()
     expect(screen.getByText('暂无会话记录')).toBeInTheDocument()
+    expect(screen.getByText('电脑上的对话同步后会显示在这里')).toBeInTheDocument()
     expect(screen.queryByLabelText('搜索会话')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
+    const backButton = screen.getByRole('button', { name: '返回聊天列表' })
+    expect(backButton).toHaveClass('max-md:h-11', 'max-md:w-11')
+    fireEvent.click(backButton)
     expect(onBack).toHaveBeenCalledTimes(1)
   })
 
@@ -104,6 +107,7 @@ describe('HostSessionListView', () => {
     expect(rows[1]).toHaveClass('h-16')
     expect(rows[1]).toHaveTextContent('旧会话')
     expect(rows[1]).toHaveTextContent('alpha · main')
+    expect(rows[1].querySelector('.text-muted-foreground\\/60')?.textContent).toContain('main')
     expect(rows[1]).not.toHaveTextContent('已完成')
     expect(rows[1]).toHaveAttribute('aria-selected', 'true')
     // Search stays hidden when count <= 8.

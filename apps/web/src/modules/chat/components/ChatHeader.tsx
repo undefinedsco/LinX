@@ -384,7 +384,7 @@ export function ChatHeader() {
             <Button
               variant="ghost"
               size="icon"
-              className="mr-1 h-8 w-8 shrink-0 md:hidden"
+              className="mr-1 h-8 w-8 shrink-0 max-md:h-11 max-md:w-11 md:hidden"
               aria-label={backToSessionList ? '返回会话列表' : '返回聊天列表'}
               onClick={() => {
                 navigateChatBack({
@@ -403,7 +403,7 @@ export function ChatHeader() {
               <button
                 type="button"
                 title={isAssistant ? `编辑助手设置：${displayName}` : displayName}
-                className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-muted/50 sm:px-2"
+                className="flex min-w-0 max-w-full flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-muted/50 max-md:min-h-11 sm:flex-initial sm:px-2"
                 onClick={isAssistant ? handleOpenAgentDialog : undefined}
               >
                 <Avatar className="h-8 w-8 shrink-0 border border-border/50 !rounded-sm">
@@ -412,7 +412,7 @@ export function ChatHeader() {
                     {avatarTextFor(isAssistant ? 'assistant' : 'person', displayName) || <Bot className="w-4 h-4" />}
                   </AvatarFallback>
                 </Avatar>
-                <span className="max-w-[148px] truncate text-sm font-medium sm:max-w-[220px]">
+                <span className="min-w-0 flex-1 truncate text-left text-sm font-medium sm:flex-initial sm:max-w-[220px]">
                   {headerDisplayTitle}
                 </span>
               </button>
@@ -422,7 +422,10 @@ export function ChatHeader() {
                   title={activeHostSessionMeta.cwd ?? activeHostSessionMeta.folderName}
                   className="ml-2 hidden max-w-[180px] shrink-0 truncate text-xs text-muted-foreground sm:inline"
                 >
-                  {[activeHostSessionMeta.folderName, activeHostSessionMeta.gitBranch].filter(Boolean).join(' · ')}
+                  <span>{activeHostSessionMeta.folderName}</span>
+                  {activeHostSessionMeta.gitBranch ? (
+                    <span className="text-[11px] text-muted-foreground/60"> · {activeHostSessionMeta.gitBranch}</span>
+                  ) : null}
                 </span>
               ) : null}
               {isGroup ? (
@@ -443,7 +446,9 @@ export function ChatHeader() {
           <DialogHeader>
             <DialogTitle>助手资料</DialogTitle>
             <DialogDescription>
-              名称会同步到联系人和会话。做事的方法在“我的 AI”里统一编辑，模型和运行位置在“执行条件”里。
+              {isCompactViewport
+                ? '名称会同步到联系人和会话。做事的方法在“我的 AI”里统一编辑，模型和回答深度在“模型与偏好”里。'
+                : '名称会同步到联系人和会话。做事的方法在“我的 AI”里统一编辑，模型和运行位置在“模型与偏好”里。'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -460,7 +465,7 @@ export function ChatHeader() {
               <span className="text-sm font-medium">做事的方法</span>
               <button
                 type="button"
-                className="text-sm text-primary underline-offset-4 hover:underline"
+                className="text-sm text-primary underline-offset-4 hover:underline max-md:min-h-11"
                 onClick={() => {
                   if (!agentId) return
                   setIsAgentDialogOpen(false)
@@ -472,10 +477,10 @@ export function ChatHeader() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAgentDialogOpen(false)}>
+            <Button variant="outline" className="max-md:min-h-11" onClick={() => setIsAgentDialogOpen(false)}>
               取消
             </Button>
-            <Button onClick={() => void handleSaveAgentProfile()} disabled={isSavingAgentProfile}>
+            <Button className="max-md:min-h-11" onClick={() => void handleSaveAgentProfile()} disabled={isSavingAgentProfile}>
               {isSavingAgentProfile ? '保存中...' : '保存'}
             </Button>
           </DialogFooter>
@@ -485,7 +490,7 @@ export function ChatHeader() {
       <Dialog open={isModelDialogOpen} onOpenChange={setIsModelDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>执行条件</DialogTitle>
+            <DialogTitle>模型与偏好</DialogTitle>
             <DialogDescription>
               {isCompactViewport
                 ? '切换当前助手使用的模型，不会改变助手的名字、头像和聊天记录。'
@@ -510,17 +515,17 @@ export function ChatHeader() {
               <p className="text-xs text-muted-foreground">当前默认使用内置模型，也可以切换已连接的模型提供商。</p>
             ) : null}
             <div className="space-y-2">
-              <Label htmlFor="chat-header-reasoning-effort">思考强度</Label>
+              <Label htmlFor="chat-header-reasoning-effort">回答深度</Label>
               <select
                 id="chat-header-reasoning-effort"
-                aria-label="思考强度"
+                aria-label="回答深度"
                 value={reasoningEffortDraft}
                 onChange={(event) => setReasoningEffortDraft(
                   typeof normalizeAgentReasoningEffort === 'function'
                     ? normalizeAgentReasoningEffort(event.target.value)
                     : (event.target.value as AgentReasoningEffort),
                 )}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
               >
                 <option value="auto">自动（默认）</option>
                 <option value="none">关闭（最快）</option>
@@ -553,10 +558,10 @@ export function ChatHeader() {
 
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsModelDialogOpen(false)}>
+            <Button variant="outline" className="max-md:min-h-11" onClick={() => setIsModelDialogOpen(false)}>
               取消
             </Button>
-            <Button onClick={() => void handleSaveModel()} disabled={isSavingModel}>
+            <Button className="max-md:min-h-11" onClick={() => void handleSaveModel()} disabled={isSavingModel}>
               {isSavingModel ? '保存中...' : '保存'}
             </Button>
           </DialogFooter>

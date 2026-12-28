@@ -29,9 +29,9 @@ export interface SlashCommand {
 export const SLASH_COMMANDS: SlashCommand[] = [
   { id: 'generate-image', label: '生成图片', keywords: '图片 画 生成 image' },
   { id: 'web-search', label: '联网搜索', keywords: '搜索 联网 search' },
-  { id: 'relay-dialogue', label: '远程设备 · 对话', keywords: 'codex 中继 远程 设备 讨论 追问' },
-  { id: 'relay-read', label: '远程设备 · 只读任务', keywords: 'codex 中继 远程 设备 派单 检查' },
-  { id: 'relay-progress', label: '远程设备 · 查看进度', keywords: 'codex 中继 远程 设备 状态' },
+  { id: 'relay-dialogue', label: '发给电脑助手 · 对话', keywords: 'codex 中继 远程 设备 电脑 助手 讨论 追问' },
+  { id: 'relay-read', label: '发给电脑助手 · 只读任务', keywords: 'codex 中继 远程 设备 电脑 助手 派单 检查' },
+  { id: 'relay-progress', label: '发给电脑助手 · 查看进度', keywords: 'codex 中继 远程 设备 电脑 助手 状态' },
   { id: 'capture', label: '截图记录', keywords: '截图 拍照 摄像头 屏幕 capture' },
   { id: 'voice', label: '语音对话', keywords: '语音 说话 voice' },
   { id: 'attachments', label: '查看附件', keywords: '附件 文件 attachments' },

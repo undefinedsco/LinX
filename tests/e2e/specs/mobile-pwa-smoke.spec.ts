@@ -117,7 +117,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await maybeShot(page, '03-mobile-chat-conversation.png')
 
     await modelButton.click()
-    await expect(page.getByRole('dialog', { name: '执行条件' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('dialog', { name: '模型与偏好' })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByLabel('在哪里运行')).toHaveCount(0)
     await page.waitForTimeout(250)
     await maybeShot(page, '03b-mobile-model-switcher.png')

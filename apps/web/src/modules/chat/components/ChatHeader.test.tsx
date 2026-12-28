@@ -355,7 +355,9 @@ describe('ChatHeader', () => {
     render(<ChatHeader />)
 
     expect(screen.getByText('排查查询延迟')).toBeInTheDocument()
-    expect(screen.getByText('xpod · staging')).toBeInTheDocument()
+    const repoMeta = screen.getByTitle('/repo/xpod')
+    expect(repoMeta).toHaveTextContent('xpod · staging')
+    expect(repoMeta.querySelector('.text-muted-foreground\\/60')?.textContent).toContain('staging')
     fireEvent.click(screen.getByRole('button', { name: '返回会话列表' }))
     expect(mockSelectThread).toHaveBeenCalledWith(null)
     expect(mockSelectChat).not.toHaveBeenCalled()
@@ -550,14 +552,14 @@ describe('ChatHeader', () => {
     const { rerender } = render(<ChatHeader />)
 
     requestConditions(rerender)
-    expect(screen.getByText('执行条件')).toBeInTheDocument()
+    expect(screen.getByText('模型与偏好')).toBeInTheDocument()
     expect(screen.getByText(/换模型不会改变助手的名字、头像和聊天记录/)).toBeInTheDocument()
     expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({
       title: '当前聊天没有可编辑的模型',
     }))
   })
 
-  it('hides the local runtime selector in 执行条件 on compact viewports', () => {
+  it('hides the local runtime selector in 模型与偏好 and removes mobile description contradiction', () => {
     const previousMatchMedia = window.matchMedia
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -575,15 +577,25 @@ describe('ChatHeader', () => {
 
     try {
       const { rerender } = render(<ChatHeader />)
+      const titleSpan = screen.getByText('助手A')
+      expect(titleSpan).toHaveClass('flex-1', 'min-w-0')
+      expect(titleSpan).not.toHaveClass('max-w-[148px]')
+
+      fireEvent.click(titleSpan)
+      expect(screen.getByText(/模型和回答深度在“模型与偏好”里/)).toBeInTheDocument()
+      expect(screen.queryByText(/模型和运行位置在/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+
       requestConditions(rerender)
-      expect(screen.getByText('执行条件')).toBeInTheDocument()
+      expect(screen.getByText('模型与偏好')).toBeInTheDocument()
       expect(screen.queryByLabelText('在哪里运行')).not.toBeInTheDocument()
+      expect(screen.getByLabelText('回答深度')).toBeInTheDocument()
     } finally {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
     }
   })
 
-  it('changes where the assistant runs from 执行条件, next to the model', async () => {
+  it('changes where the assistant runs from 模型与偏好, next to the model', async () => {
     const { rerender } = render(<ChatHeader />)
 
     fireEvent.click(screen.getByText('助手A'))
@@ -593,7 +605,7 @@ describe('ChatHeader', () => {
 
     requestConditions(rerender)
     fireEvent.change(screen.getByLabelText('在哪里运行'), { target: { value: 'server' } })
-    fireEvent.change(screen.getByLabelText('思考强度'), { target: { value: 'low' } })
+    fireEvent.change(screen.getByLabelText('回答深度'), { target: { value: 'low' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
 
     await waitFor(() => {

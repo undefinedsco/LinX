@@ -44,6 +44,8 @@ export interface ConversationIdentity {
   selfName: string
   /** Current model label for assistant chats (e.g. "LinX Lite"), null for human/group chats. */
   modelLabel?: string | null
+  /** True when a remote dev host worker has recently announced itself for this Pod. */
+  hasConnectedRemoteHost?: boolean
 }
 
 const ConversationContext = createContext<ConversationIdentity | null>(null)
