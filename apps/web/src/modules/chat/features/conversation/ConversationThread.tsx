@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { WelcomeIntroStatic, type InlineWelcome } from './welcome/WelcomeConversation'
 import { useOptionalConversationIdentity } from './ConversationContext'
 import { ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react'
@@ -32,6 +32,9 @@ export function ConversationThread({
   threadId,
   sendDisabled,
   disabledReason = '空间连接恢复后可继续发送',
+  placeholder,
+  composerTopSlot,
+  onInterceptSend,
   isLoadingHistory = false,
   pendingComposerDraft,
   onComposerDraftApplied,
@@ -41,6 +44,9 @@ export function ConversationThread({
   threadId: string
   sendDisabled: boolean
   disabledReason?: string
+  placeholder?: string
+  composerTopSlot?: ReactNode
+  onInterceptSend?: (text: string) => void
   isLoadingHistory?: boolean
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
@@ -123,7 +129,8 @@ export function ConversationThread({
           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />新消息
         </ThreadPrimitive.ScrollToBottom>
       </div>
-      <Composer disabled={sendDisabled} disabledReason={disabledReason} citation={citation} />
+      {composerTopSlot}
+      <Composer disabled={sendDisabled} disabledReason={disabledReason} placeholder={placeholder} citation={citation} onInterceptSend={onInterceptSend} />
     </ThreadPrimitive.Root>
   )
 }

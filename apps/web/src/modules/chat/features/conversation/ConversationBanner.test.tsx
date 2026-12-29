@@ -53,13 +53,14 @@ describe('ConversationBanner flow layout', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('renders session_busy banner with fork/resume/dismiss and loading states', () => {
+  it('renders session_busy banner with fork/takeover confirmation/resume/dismiss and loading states', () => {
     const onRetry = vi.fn()
     const onDismiss = vi.fn()
     const error = new HostHarnessContinuationError({
       code: 'session_busy',
       prompt: '继续',
       canFork: true,
+      canTakeover: true,
       message: 'busy',
       status: 409,
     })
@@ -76,10 +77,17 @@ describe('ConversationBanner flow layout', () => {
     )
 
     expect(screen.getByText('电脑端正在使用此会话，无法原地续聊')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
     expect(onRetry).toHaveBeenCalledWith('fork')
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(onRetry).toHaveBeenCalledWith('resume')
+    fireEvent.click(screen.getByRole('button', { name: '杀掉接过来' }))
+    expect(screen.getByText('确认结束电脑端进程并接管此会话？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(onRetry).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: '杀掉接过来' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认接管' }))
+    expect(onRetry).toHaveBeenLastCalledWith('takeover')
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
     expect(onDismiss).toHaveBeenCalledTimes(1)
 
@@ -93,14 +101,38 @@ describe('ConversationBanner flow layout', () => {
         onRetryHostSessionContinuation={onRetry}
       />,
     )
-    expect(screen.getByRole('button', { name: '正在新分支续聊…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '正在 FORK…' })).toBeDisabled()
     const dismissBtn = screen.getByRole('button', { name: '关闭' })
     expect(dismissBtn).not.toBeDisabled()
     fireEvent.click(dismissBtn)
     expect(onDismiss).toHaveBeenCalledTimes(2)
   })
 
-  it('renders device_offline banner with 重试发送 and hides fork button', () => {
+  it('hides 杀掉接过来 on session_busy banner when canTakeover is false', () => {
+    const error = new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt: '继续',
+      canFork: true,
+      canTakeover: false,
+      message: 'busy',
+      status: 409,
+    })
+
+    render(
+      <ConversationBanner
+        kind="host-session-continuation"
+        runtime={{ ...runtime, hostSessionContinuationError: error }}
+        loadErrorMessage={null}
+        onRetryLoad={() => undefined}
+        onSynchronize={async () => undefined}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'FORK 出来' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
+  })
+
+  it('renders device_offline banner with 重试发送 and hides fork and takeover buttons', () => {
     const onRetry = vi.fn()
     const error = new HostHarnessContinuationError({
       code: 'device_offline',
@@ -122,7 +154,8 @@ describe('ConversationBanner flow layout', () => {
     )
 
     expect(screen.getByText('宿主机未在线，暂时无法续聊')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '新分支续聊' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'FORK 出来' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重试发送' }))
     expect(onRetry).toHaveBeenCalledWith('resume')
   })

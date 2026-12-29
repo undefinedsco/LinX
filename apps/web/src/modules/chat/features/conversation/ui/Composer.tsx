@@ -88,7 +88,7 @@ function useSlashMenu(allowRelay: boolean) {
 }
 
 /** WeChat-style composer: single-row bar + `+` drawer on mobile, flat desktop box with slim top toolbar. */
-export function Composer({ disabled, disabledReason, citation }: { disabled?: boolean; disabledReason?: string; citation?: ComposerCitation | null }) {
+export function Composer({ disabled, disabledReason, placeholder, citation, onInterceptSend }: { disabled?: boolean; disabledReason?: string; placeholder?: string; citation?: ComposerCitation | null; onInterceptSend?: (text: string) => void }) {
   const running = useAuiState((state) => state.thread.isRunning)
   const dictating = useAuiState((state) => state.composer.dictation != null)
   const { webSearch, setWebSearch, imageGeneration, setImageGeneration } = useComposerTools()
@@ -105,6 +105,19 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
   const canQueue = plainText && !slash.isOpen
   const hasContent = draft.trim().length > 0 || hasAttachments || Boolean(citation)
   const showMobileSend = running || hasContent
+  const handleInterceptSend = () => {
+    const trimmed = draft.trim()
+    if (!trimmed || !onInterceptSend) return
+    onInterceptSend(trimmed)
+  }
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    slash.onKeyDown(event)
+    if (event.defaultPrevented) return
+    if (onInterceptSend && !disabled && !running && draft.trim() && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      handleInterceptSend()
+    }
+  }
 
   return (
     <ComposerPrimitive.Root className={WECHAT_COMPOSER_ROOT_CLASS}>
@@ -260,10 +273,10 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
 
             <ComposerPrimitive.Input
               rows={1}
-              onKeyDown={slash.onKeyDown}
+              onKeyDown={handleInputKeyDown}
               maxRows={5}
               aria-label="消息"
-              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : '消息'}
+              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : placeholder ?? '消息'}
               disabled={disabled}
               className={WECHAT_COMPOSER_INPUT_CLASS}
             />
@@ -291,6 +304,16 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 >
                   <Square className="h-3 w-3" aria-hidden="true" />停止
                 </ComposerPrimitive.Cancel>
+              ) : onInterceptSend ? (
+                <button
+                  type="button"
+                  aria-label="发送"
+                  disabled={disabled || !hasContent}
+                  onClick={handleInterceptSend}
+                  className={cn(WECHAT_SEND_BUTTON_CLASS, !showMobileSend && 'max-md:hidden')}
+                >
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />发送
+                </button>
               ) : (
                 <ComposerPrimitive.Send
                   aria-label="发送"

@@ -5,9 +5,12 @@ import type { LocalConversationApi } from '../../services/chatkit-local/fetch-ha
 import {
   HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
   HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
   HOST_HARNESS_SESSION_BUSY_MESSAGE,
   HostHarnessContinuationError,
   createHostHarnessConversation,
+  getHostHarnessControlCapabilities,
+  getHostHarnessStatusBadgeKind,
   isHideableWorkerChat,
   isHostHarnessThread,
   isHostHarnessThreadReadOnly,
@@ -117,6 +120,59 @@ describe('host-harness metadata helpers', () => {
     expect(isHostHarnessThreadReadOnly({ metadata: { protocols: { hostHarness: { source: 'host-harness' } } } })).toBe(false)
     expect(isHostHarnessThreadReadOnly({ metadata: {} })).toBe(false)
     expect(isHostHarnessThreadReadOnly(null)).toBe(false)
+  })
+
+  it('derives control capabilities declaratively with graceful fallbacks for older metadata', () => {
+    expect(getHostHarnessControlCapabilities({
+      metadata: {
+        protocols: {
+          hostHarness: { resumable: false, canTakeover: false, canFork: true, sessionStatus: 'completed' },
+        },
+      },
+    })).toEqual({
+      isReadOnly: true,
+      resumable: false,
+      canTakeover: false,
+      canFork: true,
+      sessionStatus: 'completed',
+    })
+
+    // Older metadata omitting canTakeover/canFork falls back safely.
+    expect(getHostHarnessControlCapabilities({
+      metadata: { protocols: { hostHarness: { resumable: false } } },
+    })).toEqual({
+      isReadOnly: true,
+      resumable: false,
+      canTakeover: false,
+      canFork: true,
+      sessionStatus: null,
+    })
+
+    expect(getHostHarnessControlCapabilities({
+      metadata: { protocols: { hostHarness: { source: 'host-harness', sessionStatus: 'active' } } },
+    })).toEqual({
+      isReadOnly: false,
+      resumable: true,
+      canTakeover: true,
+      canFork: true,
+      sessionStatus: 'active',
+    })
+
+    // Explicit canFork: false and chat-level fallback are honored.
+    expect(getHostHarnessControlCapabilities(
+      { metadata: { protocols: { hostHarness: { resumable: true } } } },
+      { metadata: { protocols: { hostHarness: { canTakeover: false, canFork: false } } } },
+    )).toEqual({
+      isReadOnly: false,
+      resumable: true,
+      canTakeover: false,
+      canFork: false,
+      sessionStatus: null,
+    })
+
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: true, resumable: false, canTakeover: false, canFork: true, sessionStatus: 'active' })).toBe('readonly')
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'active' })).toBe('active')
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'completed' })).toBeNull()
   })
 
   it('resolves declarative harness SVG icons from structured metadata first, then exact normalized title', () => {
@@ -566,5 +622,130 @@ describe('createHostHarnessConversation', () => {
       code: 'expired',
       canFork: false,
     })
+  })
+
+  it('parses capabilities from 409 session_busy and supports takeover mode', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        error: { code: 'session_busy' },
+        capabilities: { canTakeover: false, canFork: true },
+      }, 409))
+      .mockResolvedValueOnce(jsonResponse({
+        error: { code: 'session_busy' },
+        capabilities: { canTakeover: true, canFork: true },
+      }, 409))
+      .mockResolvedValueOnce(jsonResponse({ status: 'completed', replyText: '已接管并完成' }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('继续')))).rejects.toMatchObject({
+      code: 'session_busy',
+      canFork: true,
+      canTakeover: false,
+    })
+    await expect(collectEvents(conversation.run(makeRequest('继续')))).rejects.toMatchObject({
+      code: 'session_busy',
+      canFork: true,
+      canTakeover: true,
+    })
+
+    const events = await collectEvents(conversation.continueWithMode('继续', 'takeover'))
+    const [, init] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body))).toEqual({
+      prompt: '继续',
+      mode: 'takeover',
+      waitMs: 25_000,
+    })
+    const done = events[2] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('已接管并完成')
+  })
+
+  it('invokes onForkedThreadCreated when 200 or polled job-completed returns forkedThreadId', async () => {
+    const onForked = vi.fn()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'completed',
+        replyText: '分支回复 1',
+        forkedThreadId: 'hs_fork_1',
+        forkedThreadIri: 'https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#hs_fork_1',
+      }, 200))
+      .mockResolvedValueOnce(jsonResponse({
+        status: 'queued',
+        jobId: 'j-fork',
+        pollPath: '/api/host-sessions/jobs/j-fork',
+      }, 202))
+      .mockResolvedValueOnce(jsonResponse({
+        job: {
+          status: 'completed',
+          result: {
+            replyText: '分支回复 2',
+            forkedThreadId: 'hs_fork_2',
+            forkedThreadIri: 'https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#hs_fork_2',
+          },
+        },
+      }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+      onForkedThreadCreated: onForked,
+    })
+
+    await collectEvents(conversation.continueWithMode('分叉问题 1', 'fork'))
+    expect(onForked).toHaveBeenNthCalledWith(
+      1,
+      'hs_fork_1',
+      'https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#hs_fork_1',
+    )
+
+    await collectEvents(conversation.continueWithMode('分叉问题 2', 'fork'))
+    expect(onForked).toHaveBeenNthCalledWith(
+      2,
+      'hs_fork_2',
+      'https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#hs_fork_2',
+    )
+  })
+
+  it('intercepts resume send on read-only sessions client-side with zero fetch calls while still allowing fork', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ status: 'completed', replyText: 'FORK 成功' }, 200))
+    const onFailure = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      isReadOnly: true,
+      canFork: true,
+      onContinuationFailure: onFailure,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('尝试原地续聊')))).rejects.toMatchObject({
+      code: 'session_readonly',
+      prompt: '尝试原地续聊',
+      canFork: true,
+      canTakeover: false,
+      message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({
+      code: 'session_readonly',
+      prompt: '尝试原地续聊',
+      canFork: true,
+      canTakeover: false,
+    }))
+
+    const events = await collectEvents(conversation.continueWithMode('尝试 FORK', 'fork'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const done = events[2] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('FORK 成功')
   })
 })

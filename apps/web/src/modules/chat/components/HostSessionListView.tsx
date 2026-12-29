@@ -33,6 +33,8 @@ import {
   type HostSessionStatus,
 } from '../domain/host-session-chat'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
+import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
+import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
 
 const STATUS_DOT_CLASSES: Partial<Record<HostSessionStatus, string>> = {
   active: 'bg-emerald-500',
@@ -69,6 +71,10 @@ export function HostSessionListView({
   const resolvedSearchInputRef = searchInputRef ?? localSearchInputRef
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
   const sessions = useMemo(() => listHostSessionThreads(threads), [threads])
+  const rawThreadById = useMemo(
+    () => new Map(threads.map((thread) => [thread.id ?? '', thread])),
+    [threads],
+  )
   const filtered = useMemo(
     () => filterHostSessionThreads(sessions, query),
     [query, sessions],
@@ -187,6 +193,7 @@ export function HostSessionListView({
               const relativeTime = formatHostSessionRelativeTime(session.updatedAt)
               const locationSubtitle = [session.folderName, session.gitBranch].filter(Boolean).join(' · ')
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
+              const badgeKind = getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(rawThreadById.get(session.id)))
               const toggleLabel = session.starred ? '取消收藏' : '收藏'
 
               const row = (
@@ -252,7 +259,9 @@ export function HostSessionListView({
                           <span className="text-[11px] text-muted-foreground/60">{session.gitBranch}</span>
                         ) : '暂无消息'}
                       </span>
-                      {statusDotClass ? (
+                      {badgeKind ? (
+                        <HostSessionStatusBadge kind={badgeKind} />
+                      ) : statusDotClass ? (
                         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                           <span
                             aria-hidden="true"

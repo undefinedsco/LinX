@@ -7,6 +7,8 @@ import { AssistantRuntimeProvider, WebSpeechDictationAdapter, type ThreadHistory
 import { useLinxConversationRuntime } from './ag-ui/runtime'
 import { selectConversationBanner } from './conversation-banner'
 import { ConversationBanner } from './ConversationBanner'
+import { HostSessionSendChoiceCard } from './HostSessionControlBar'
+import type { HostHarnessContinuationMode } from './host-harness-conversation'
 import { describeConversationLoadError } from '../../domain/conversation-load-error'
 import { useToast } from '@/components/ui/use-toast'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
@@ -183,34 +185,19 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     agent,
     useCallback(() => toast({ variant: 'destructive', description: '没能保存所选的版本，刷新后可能会回到之前的版本。' }), [toast]),
   )
-  const identity = useResolveConversationIdentity({
-    chatId: props.selectedChatId,
-    threadId: props.selectedThreadId,
-    threadUri,
-  })
+  const identity = useResolveConversationIdentity({ chatId: props.selectedChatId, threadId: props.selectedThreadId, threadUri })
   const hasConnectedRemoteHost = useHasConnectedRemoteHost({ enabled: identity.isSecretary && !isSharedRoom && online, podBaseUrl, authFetch: runtime.authFetch })
-  const resolvedIdentity = useMemo(
-    () => ({ ...identity, hasConnectedRemoteHost: identity.hasConnectedRemoteHost ?? hasConnectedRemoteHost }),
-    [hasConnectedRemoteHost, identity],
-  )
-
-  const banner = selectConversationBanner({
-    serviceAccessRequired: runtime.serviceAccessRequired,
-    matrixAuthorizationRequired: runtime.matrixAuthorizationRequired,
-    online,
-    loadError,
-    hostSessionContinuationError: Boolean(runtime.hostSessionContinuationError),
-    hostSessionReadOnly: runtime.hostSessionReadOnly,
-    reconnectStatus: runtime.reconnectStatus,
-  })
-  const retryHostContinuation = useCallback((mode: 'resume' | 'fork') => {
+  const resolvedIdentity = useMemo(() => ({ ...identity, hasConnectedRemoteHost: identity.hasConnectedRemoteHost ?? hasConnectedRemoteHost }), [hasConnectedRemoteHost, identity])
+  const banner = selectConversationBanner({ serviceAccessRequired: runtime.serviceAccessRequired, matrixAuthorizationRequired: runtime.matrixAuthorizationRequired, online, loadError, hostSessionContinuationError: false, hostSessionReadOnly: false, reconnectStatus: runtime.reconnectStatus })
+  const retryHostContinuation = useCallback((mode: HostHarnessContinuationMode) => {
     const append = (runtimeRef.current as unknown as { thread?: { append?: (text: string) => void } } | null)?.thread?.append
     if (typeof append !== 'function') return
     const prompt = runtime.prepareHostSessionContinuationRetry?.(mode)
     if (!prompt) return
     try { append(prompt) } catch { runtime.rollbackHostSessionContinuationRetry?.(); toast({ variant: 'destructive', description: '暂时无法重试续聊，请稍后重试。' }) }
   }, [runtime, toast])
-  const effectiveSendDisabled = props.sendDisabled || Boolean(runtime.hostSessionReadOnly)
+  const composerTopSlot = runtime.hostSessionContinuationError ? <HostSessionSendChoiceCard error={runtime.hostSessionContinuationError} retryingMode={runtime.retryingHostSessionMode} onChooseMode={retryHostContinuation} onKeepReadOnly={() => runtime.dismissHostSessionContinuationError?.()} /> : null
+  const onInterceptSend = runtime.isHostHarness && runtime.hostSessionReadOnly ? runtime.requestReadOnlyHostSessionFork : undefined
 
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
@@ -220,7 +207,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
         <StopStateContext.Provider value={stopState}>
           <ComposerToolsContext.Provider value={composerTools}>
           <AssistantRuntimeProvider runtime={assistantRuntime}>
-            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={effectiveSendDisabled} disabledReason={runtime.hostSessionReadOnly ? '此会话为只读记录，暂不支持续聊' : undefined} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
+            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
             <ConversationDialogs
               session={props.session}
               db={runtime.db}

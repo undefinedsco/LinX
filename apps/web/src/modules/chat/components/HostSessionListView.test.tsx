@@ -131,6 +131,40 @@ describe('HostSessionListView', () => {
     expect(onSelectThread).toHaveBeenLastCalledWith('hs_older')
   })
 
+  it('renders 运行中 badge on active rows, 只读 badge on resumable:false rows, and no badge on idle resumable rows', () => {
+    const threads: HostSessionMetadataCandidate[] = [
+      {
+        id: 'hs_active',
+        title: '活跃会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', status: 'active', resumable: true, updatedAt: '2026-12-28T09:00:00.000Z' } } },
+      },
+      {
+        id: 'hs_ro',
+        title: '只读会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', status: 'completed', resumable: false, updatedAt: '2026-12-28T08:00:00.000Z' } } },
+      },
+      {
+        id: 'hs_idle',
+        title: '空闲会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', status: 'completed', updatedAt: '2026-12-28T07:00:00.000Z' } } },
+      },
+    ]
+
+    render(
+      <HostSessionListView
+        chatTitle="Worker Surface"
+        threads={threads}
+        onBack={vi.fn()}
+        onSelectThread={vi.fn()}
+      />,
+    )
+
+    const rows = screen.getAllByTestId('host-session-row')
+    expect(rows[0].querySelector('[data-testid="host-session-status-badge"]')?.textContent).toBe('运行中')
+    expect(rows[1].querySelector('[data-testid="host-session-status-badge"]')?.textContent).toBe('只读')
+    expect(rows[2].querySelector('[data-testid="host-session-status-badge"]')).toBeNull()
+  })
+
   it('filters client-side by title/folder/branch and clears on Escape', () => {
     const threads = Array.from({ length: 10 }, (_, idx) => makeSession(idx + 1))
     render(
