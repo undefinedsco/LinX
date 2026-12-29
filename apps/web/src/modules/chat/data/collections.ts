@@ -65,6 +65,7 @@ import { createAgentContactRecords, writeCollectionRow } from '@/lib/data/direct
 import { DEFAULT_LINX_PLATFORM_MODEL_ID, getAgentProviderInfo } from '@/lib/agent-providers'
 import { toStringArray } from '@/lib/utils'
 import { ensureAgentHome, updateAgentHomeMetadata } from '@/lib/data/agent-home'
+import { ensureSecretaryBuiltinSkills } from '@/lib/data/secretary-skills'
 import {
   type AgentAiRuntimeLocation,
   type AgentReasoningEffort,
@@ -1326,6 +1327,7 @@ async function ensureDefaultSecretaryAgentHome(db: SolidDatabase): Promise<void>
       model: normalizeAIConfigResourceId(LINX_DEFAULT_SECRETARY.model),
       createdAt: stagedAgent?.createdAt,
     })
+    await ensureSecretaryBuiltinSkills(db)
   } catch (error) {
     console.warn('[chatOps] Failed to prepare default Secretary Agent Home:', error)
   }
