@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from '@/providers/solid-session-context'
+import { useSolidDatabase } from '@/providers/solid-database-provider'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { PodWorkerTasksClient, isPodWorkerRunning } from '@/modules/tasks/pod-worker-tasks'
+import { resolveXpodApiOrigin, XpodTasksClient } from '@/modules/tasks/xpod-tasks-client'
+import {
+  readThreadExecutionDevice,
+  writeThreadExecutionDeviceMetadata,
+  type ThreadExecutionDevice,
+} from '../domain/execution-device'
 import { Bot, ChevronLeft, Star, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -120,6 +129,7 @@ export function buildChatModelOptions(
 
 export function ChatHeader() {
   const { session } = useSession()
+  const { db } = useSolidDatabase()
   const { toast } = useToast()
   const selectedChatId = useChatStore((state) => state.selectedChatId)
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
@@ -134,6 +144,14 @@ export function ChatHeader() {
   const [reasoningEffortDraft, setReasoningEffortDraft] = useState<AgentReasoningEffort>(DEFAULT_AGENT_REASONING_EFFORT ?? 'auto')
   const openAgentMethod = useOpenAgentMethod()
   const [modelDraft, setModelDraft] = useState('')
+  const [executionDeviceDraft, setExecutionDeviceDraft] = useState('')
+  const [executionDeviceOptions, setExecutionDeviceOptions] = useState<Array<{
+    kind: 'pod-worker' | 'paired-node'
+    deviceId: string
+    label: string
+    origin?: string
+    online?: boolean
+  }>>([])
 
   const { data: chats } = useChatList()
   const { data: threads = [] } = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
@@ -205,6 +223,15 @@ export function ChatHeader() {
     () => describeScheduleRepeat(threadSchedule.schedule)?.label ?? null,
     [threadSchedule.schedule],
   )
+  const activeThread = useMemo(
+    () => (selectedThreadId ? threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null : null),
+    [selectedThreadId, threads],
+  )
+  const activeExecutionDevice = useMemo(
+    () => readThreadExecutionDevice(activeThread?.metadata),
+    [activeThread?.metadata],
+  )
+  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const agentId = typeof resolvedAgent?.id === 'string' && resolvedAgent.id.length > 0
     ? resolvedAgent.id
     : null
@@ -249,7 +276,57 @@ export function ChatHeader() {
     setModelDraft(`${provider}/${model}`)
     setAiRuntimeLocationDraft(agentAiRuntimeLocation)
     setReasoningEffortDraft(agentReasoningEffort)
-  }, [agentAiRuntimeLocation, agentReasoningEffort, isModelDialogOpen, model, provider])
+    setExecutionDeviceDraft(activeExecutionDevice?.deviceId ?? '')
+  }, [activeExecutionDevice?.deviceId, agentAiRuntimeLocation, agentReasoningEffort, isModelDialogOpen, model, provider])
+
+  useEffect(() => {
+    if (!isModelDialogOpen || typeof session.fetch !== 'function' || !podBaseUrl) return
+    let cancelled = false
+    const authFetch = session.fetch.bind(session) as typeof fetch
+    const apiOrigin = resolveXpodApiOrigin(podBaseUrl, session.info?.webId)
+    const workerClient = new PodWorkerTasksClient({ podUrl: podBaseUrl, authFetch })
+    const tasksClient = apiOrigin ? new XpodTasksClient({ apiOrigin, podUrl: podBaseUrl, authFetch }) : null
+    void Promise.all([
+      workerClient.listTargets([]).catch(() => []),
+      tasksClient ? tasksClient.discoverExecutionNodes().then((res) => res.nodes).catch(() => []) : Promise.resolve([]),
+    ]).then(([workers, nodes]) => {
+      if (cancelled) return
+      const byDevice = new Map<string, {
+        kind: 'pod-worker' | 'paired-node'
+        deviceId: string
+        label: string
+        origin?: string
+        online?: boolean
+      }>()
+      for (const worker of workers) {
+        const existing = byDevice.get(worker.deviceId)
+        const online = isPodWorkerRunning(worker)
+        if (!existing) {
+          byDevice.set(worker.deviceId, {
+            kind: 'pod-worker',
+            deviceId: worker.deviceId,
+            label: worker.deviceLabel || worker.deviceId,
+            online,
+          })
+        } else {
+          if (existing.label === existing.deviceId && worker.deviceLabel) existing.label = worker.deviceLabel
+          if (online === true) existing.online = true
+        }
+      }
+      for (const node of nodes) {
+        if (byDevice.has(node.deviceId)) continue
+        byDevice.set(node.deviceId, {
+          kind: 'paired-node',
+          deviceId: node.deviceId,
+          label: node.label || node.deviceId,
+          ...(node.origin ? { origin: node.origin } : {}),
+          online: node.online,
+        })
+      }
+      setExecutionDeviceOptions([...byDevice.values()])
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [isModelDialogOpen, podBaseUrl, session])
 
   const handleOpenAgentDialog = useCallback(() => {
     if (!agentId || !selectedChatId) {
@@ -371,6 +448,24 @@ export function ChatHeader() {
           contactId: contactId ?? undefined,
         })
       }
+      const previousDeviceId = activeExecutionDevice?.deviceId ?? ''
+      if (activeThread?.id && executionDeviceDraft !== previousDeviceId && mutations.updateThread) {
+        let nextDevice: ThreadExecutionDevice | null = null
+        if (executionDeviceDraft) {
+          const picked = executionDeviceOptions.find((option) => option.deviceId === executionDeviceDraft)
+          nextDevice = {
+            kind: picked?.kind ?? activeExecutionDevice?.kind ?? 'pod-worker',
+            deviceId: executionDeviceDraft,
+            ...(picked?.label ? { label: picked.label } : activeExecutionDevice?.label ? { label: activeExecutionDevice.label } : {}),
+            ...(picked?.origin ? { origin: picked.origin } : {}),
+            updatedAt: new Date().toISOString(),
+          }
+        }
+        await mutations.updateThread.mutateAsync({
+          id: activeThread.id,
+          data: { metadata: writeThreadExecutionDeviceMetadata(activeThread.metadata, nextDevice) },
+        })
+      }
       await Promise.all([
         refreshAgent(),
         contactId ? refreshContact() : Promise.resolve(),
@@ -392,9 +487,14 @@ export function ChatHeader() {
     agentAiRuntimeLocation,
     reasoningEffortDraft,
     agentReasoningEffort,
+    activeExecutionDevice,
+    activeThread,
+    executionDeviceDraft,
+    executionDeviceOptions,
     displayName,
     mutations.updateAgentProfile,
     mutations.updateAgentModel,
+    mutations.updateThread,
     refreshAgent,
     refreshContact,
     selectedChatId,
@@ -586,6 +686,30 @@ export function ChatHeader() {
                 {typeof describeAgentReasoningEffort === 'function' ? describeAgentReasoningEffort(reasoningEffortDraft) : ''}
               </p>
             </div>
+            {activeThread?.id ? (
+              <div className="space-y-2">
+                <Label htmlFor="chat-header-execution-device">执行设备</Label>
+                <select
+                  id="chat-header-execution-device"
+                  aria-label="执行设备"
+                  value={executionDeviceDraft}
+                  onChange={(event) => setExecutionDeviceDraft(event.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
+                >
+                  <option value="">自动（默认）</option>
+                  {executionDeviceDraft && !executionDeviceOptions.some((opt) => opt.deviceId === executionDeviceDraft) ? (
+                    <option value={executionDeviceDraft}>
+                      {activeExecutionDevice?.label || executionDeviceDraft}
+                    </option>
+                  ) : null}
+                  {executionDeviceOptions.map((option) => (
+                    <option key={option.deviceId} value={option.deviceId}>
+                      {option.label}{option.online === true ? '（在线）' : option.online === false ? '（离线）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
             {!isCompactViewport ? (
               <div className="space-y-2">
                 <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>
