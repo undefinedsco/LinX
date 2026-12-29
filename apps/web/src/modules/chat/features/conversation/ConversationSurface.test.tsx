@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { LocalChatKitStore } from '../../services/chatkit-local/store'
+import { LocalChatKitService } from '../../services/chatkit-local/service'
+import { createHostHarnessConversation } from './host-harness-conversation'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 
@@ -352,4 +355,80 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(backendLoadSpy).toHaveBeenCalledTimes(1)
   })
+  it.each([false, true])('keeps a failed host history read retryable without resending (existing cache: %s)', async (hasCache) => {
+    const cache = await vi.importActual<typeof import('./chat-history-cache')>('./chat-history-cache')
+    const root = 'https://alice.example/'
+    const failure = new Error('Timed out reading https://private.example/synthetic-thread?token=synthetic')
+    const row = {
+      id: 'chat/chat-1/1970/01/01/messages.ttl#recovered',
+      chat: `${root}.data/chat/chat-1/index.ttl#this`,
+      thread: `${root}.data/chat/chat-1/index.ttl#thread-1`,
+      role: 'assistant', content: 'Synthetic recovered host reply', status: 'completed',
+      createdAt: new Date(2000),
+    }
+    const execute = vi.fn().mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValue([row])
+    const query = { where: vi.fn().mockReturnThis(), orderBy: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), execute }
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({ from: vi.fn(() => query) })),
+      findById: vi.fn().mockResolvedValue(null),
+      resolveRowIri: (_resource: unknown, value: { id: string }) => `${root}.data/${value.id}`,
+    }
+    const authFetch = vi.fn()
+    const store = new LocalChatKitStore(db as never, fakeSession.info.webId!, authFetch, {
+      id: 'thread-1', status: { type: 'active' }, created_at: 1, updated_at: 1,
+      metadata: { chat_id: 'chat-1' },
+    })
+    // Thread metadata is already selected; inject it separately so this fixture
+    // exercises only the real message query/fallback, service, host adapter and UI.
+    vi.spyOn(store, 'loadThread').mockResolvedValue({
+      id: 'thread-1', status: { type: 'active' }, created_at: 1, updated_at: 1,
+      metadata: { chat_id: 'chat-1' },
+    })
+    const service = new LocalChatKitService({ store, db: db as never, webId: fakeSession.info.webId!, authFetch })
+    const host = createHostHarnessConversation({
+      baseConversation: { ...conversationBackend, load: (id) => service.loadConversation(id) },
+      session: fakeSession, threadId: 'thread-1', podBaseUrl: root,
+    })
+    backendLoadSpy.mockImplementationOnce((id) => host.load(id)).mockImplementationOnce((id) => host.load(id))
+    localStorage.clear()
+    if (hasCache) {
+      cache.writeChatHistoryCache(fakeSession.info.webId, 'chat-1', {
+        messages: [{ id: 'cached-reply', role: 'assistant', content: 'Synthetic previously saved reply' }],
+        itemIdByUri: new Map(), makerByUri: new Map(), failedByUri: new Map(),
+        cancelledUris: new Set(), feedbackByUri: new Map(), createdAtByUri: new Map(), alternates: [],
+      }, 'thread-1', undefined, 'thread-1')
+    }
+    readChatHistoryCacheMock.mockImplementation(cache.readChatHistoryCache as never)
+    writeChatHistoryCacheMock.mockImplementation(cache.writeChatHistoryCache as never)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+        mergeChatThreads={false} pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('读不到这个聊天的消息。请稍后重试。'))
+      expect(screen.queryByText(/private\.example|synthetic-thread|token=synthetic/)).not.toBeInTheDocument()
+      expect(writeChatHistoryCacheMock).not.toHaveBeenCalled()
+      if (hasCache) {
+        expect(screen.getByText('Synthetic previously saved reply')).toBeInTheDocument()
+        expect(cache.readChatHistoryCache(fakeSession.info.webId, 'chat-1', undefined, 'thread-1')?.loaded.messages)
+          .toEqual([expect.objectContaining({ content: 'Synthetic previously saved reply' })])
+      }
+      fireEvent.click(screen.getByRole('button', { name: '重试', exact: true }))
+      await waitFor(() => expect(screen.getByText('Synthetic recovered host reply')).toBeInTheDocument())
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(1)
+      expect(cache.readChatHistoryCache(fakeSession.info.webId, 'chat-1', undefined, 'thread-1')?.loaded.messages)
+        .toEqual([expect.objectContaining({ content: 'Synthetic recovered host reply' })])
+      expect(execute).toHaveBeenCalledTimes(3)
+      expect(runRequests).toHaveLength(0)
+      expect(authFetch).not.toHaveBeenCalled()
+      expect(fakeSession.fetch).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+      readChatHistoryCacheMock.mockImplementation(() => null)
+      writeChatHistoryCacheMock.mockImplementation(() => undefined)
+      localStorage.clear()
+    }
+  })
+
 })
