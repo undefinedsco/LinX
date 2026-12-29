@@ -1,0 +1,133 @@
+import { renderHook } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { projectChatListEntry } from '../../domain/chat-list-model'
+import { readChatListCache, writeChatListCache } from './chat-list-cache'
+
+const WEB_ID = 'https://alice.example/profile/card#me'
+const SECRETARY_ID = '__secretary__/index.ttl#this'
+
+const mockDbStatus = { value: 'ready' as 'idle' | 'initializing' | 'ready' | 'error' }
+const mockChatQuery = vi.fn()
+const mockThreadIndex = vi.fn(() => ({ data: [] as any[] }))
+
+vi.mock('@/providers/solid-session-context', () => ({
+  useSession: () => ({ session: { info: { webId: WEB_ID } } }),
+}))
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => ({ status: mockDbStatus.value }),
+}))
+
+vi.mock('../../collections', () => ({
+  LINX_DEFAULT_SECRETARY: { chatId: '__secretary__/index.ttl#this', title: 'LinX 助手' },
+  useChatList: () => mockChatQuery(),
+  useThreadIndex: () => mockThreadIndex(),
+}))
+
+vi.mock('../identity/useChatIdentity', () => ({
+  identityOf: (chat: { id: string; title?: string; metadata?: Record<string, unknown> }) => ({
+    name: chat.title ?? chat.id,
+    kind: 'assistant' as const,
+    avatarUrl: null,
+  }),
+  isSecretaryChat: (chat: { id?: string; metadata?: { linx?: { role?: string } } }) => (
+    chat.id === SECRETARY_ID || chat.metadata?.linx?.role === 'secretary'
+  ),
+  useContactLookup: () => ({ secretaryName: 'LinX 助手' }),
+}))
+
+vi.mock('../threads/useTopicStatuses', () => ({
+  useTopicStatuses: () => ({ byThread: new Map(), byChat: new Map() }),
+}))
+
+import { useChatListEntries } from './useChatListEntries'
+
+describe('useChatListEntries instant harness cache', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.clearAllMocks()
+    mockDbStatus.value = 'ready'
+    mockThreadIndex.mockReturnValue({ data: [] })
+  })
+
+  it('keeps cached harness entries and does not overwrite localStorage when only staged placeholder __secretary__ is present before real fetch finishes', () => {
+    const cached = [
+      projectChatListEntry({
+        id: SECRETARY_ID,
+        title: 'LinX 助手',
+        kind: 'assistant',
+        isProtected: true,
+        starred: true,
+        muted: false,
+        unreadCount: 0,
+      }),
+      projectChatListEntry({
+        id: 'harness-1/index.ttl#this',
+        title: 'Harness Entry A',
+        kind: 'assistant',
+        isMultiSessionWorker: true,
+        isProtected: false,
+        starred: false,
+        muted: false,
+        unreadCount: 0,
+      }),
+    ]
+    writeChatListCache(WEB_ID, cached, Date.now())
+
+    // Simulate stageDefaultSecretaryRows populating __secretary__ before Pod fetch returns.
+    mockChatQuery.mockReturnValue({
+      data: [{
+        id: SECRETARY_ID,
+        title: 'LinX 助手',
+        metadata: { linx: { role: 'secretary' } },
+      }],
+      isLoading: false,
+      isReady: true,
+      isError: false,
+      hasFetchedFromPod: false,
+      refetch: vi.fn(),
+    })
+
+    const { result, rerender } = renderHook(() => useChatListEntries())
+    expect(result.current.entries.map((entry) => entry.id)).toEqual([
+      SECRETARY_ID,
+      'harness-1/index.ttl#this',
+    ])
+    // Cache must NOT be overwritten with placeholder-only [__secretary__].
+    expect(readChatListCache(WEB_ID)?.map((entry) => entry.id)).toEqual([
+      SECRETARY_ID,
+      'harness-1/index.ttl#this',
+    ])
+
+    // Once the real Pod fetch finishes, live rows take over and refresh the cache.
+    mockChatQuery.mockReturnValue({
+      data: [
+        {
+          id: SECRETARY_ID,
+          title: 'LinX 助手',
+          metadata: { linx: { role: 'secretary' } },
+        },
+        {
+          id: 'harness-2/index.ttl#this',
+          title: 'Harness Entry B',
+          metadata: { source: 'host-harness', surfaceRole: 'worker' },
+        },
+      ],
+      isLoading: false,
+      isReady: true,
+      isError: false,
+      hasFetchedFromPod: true,
+      refetch: vi.fn(),
+    })
+    rerender()
+
+    expect(result.current.entries.map((entry) => entry.id)).toEqual([
+      SECRETARY_ID,
+      'harness-2/index.ttl#this',
+    ])
+    expect(readChatListCache(WEB_ID)?.map((entry) => entry.id)).toEqual([
+      SECRETARY_ID,
+      'harness-2/index.ttl#this',
+    ])
+  })
+})

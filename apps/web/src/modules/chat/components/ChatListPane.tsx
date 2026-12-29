@@ -39,6 +39,7 @@ import {
 import { resolveThreadChatId } from '@/lib/data/resource-identity'
 import { avatarTextFor, deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
+import { useHostSessionThreads } from '../features/host-sessions/direct-chat-threads'
 import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
@@ -122,6 +123,13 @@ export function ChatListPane(props: ChatListPaneProps) {
       || resolveIsMultiSessionWorkerChat(activeChat, threadsQuery.data, { isSecretary: isActiveSecretary })
     ),
   )
+  const hostSessionThreads = useHostSessionThreads({
+    chatId: selectedChatId,
+    activeChat,
+    fallbackThreads: threadsQuery.data ?? [],
+    fallbackLoading: Boolean(threadsQuery.isLoading),
+    enabled: isActiveMultiSessionWorker && Boolean(selectedChatId),
+  })
 
   const visible = useMemo(
     () => entries.filter((entry) => {
@@ -224,15 +232,19 @@ export function ChatListPane(props: ChatListPaneProps) {
     void navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
   }
 
-  const handleToggleSuperAgent = useCallback(async (threadId: string, isSuperAgent: boolean) => {
+  const handleToggleThreadStar = useCallback(async (threadId: string, currentStarred: boolean) => {
     if (!selectedChatId) return
+    const nextStarred = !currentStarred
+    hostSessionThreads.applyLocalStar(threadId, nextStarred)
     try {
-      await mutations.setThreadSuperAgent.mutateAsync({ threadId, chatId: selectedChatId, isSuperAgent })
+      await mutations.toggleThreadStar.mutateAsync({ id: threadId, chatId: selectedChatId, currentStarred })
+      hostSessionThreads.commitLocalStar(threadId, nextStarred)
     } catch (error) {
-      console.error('Update SuperAgent mark failed:', error)
-      toast({ description: '没能保存标记，请稍后再试。', variant: 'destructive' })
+      hostSessionThreads.clearLocalStar(threadId)
+      console.error('Toggle thread star failed:', error)
+      toast({ description: '没能保存收藏，请稍后再试。', variant: 'destructive' })
     }
-  }, [mutations.setThreadSuperAgent, selectedChatId, toast])
+  }, [hostSessionThreads, mutations.toggleThreadStar, selectedChatId, toast])
 
   if (isActiveMultiSessionWorker && selectedChatId) {
     const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
@@ -244,9 +256,9 @@ export function ChatListPane(props: ChatListPaneProps) {
         avatarKind={level2AvatarKind}
         avatarText={level2AvatarText}
         avatarUrl={activeEntry?.avatarUrl ?? null}
-        threads={threadsQuery.data ?? []}
+        threads={hostSessionThreads.threads}
         selectedThreadId={selectedThreadId}
-        isLoading={Boolean(threadsQuery.isLoading)}
+        isLoading={hostSessionThreads.isLoading}
         isCompact={isCompact}
         compactNavigation={props.compactNavigation}
         searchInputRef={searchInputRef}
@@ -258,8 +270,8 @@ export function ChatListPane(props: ChatListPaneProps) {
           })
         }}
         onSelectThread={selectThread}
-        onToggleSuperAgent={(threadId, nextValue) => {
-          void handleToggleSuperAgent(threadId, nextValue)
+        onToggleStar={(threadId, currentStarred) => {
+          void handleToggleThreadStar(threadId, currentStarred)
         }}
       />
     )

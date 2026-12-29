@@ -28,7 +28,7 @@ vi.mock('../store', () => ({
 const mutations = {
   updateChat: { mutateAsync: vi.fn(), isPending: false },
   deleteChat: { mutateAsync: vi.fn(), isPending: false },
-  setThreadSuperAgent: { mutateAsync: vi.fn(), isPending: false },
+  toggleThreadStar: { mutateAsync: vi.fn(), isPending: false },
 }
 const mockUseChatList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
 const mockUseThreadIndex = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
@@ -429,14 +429,14 @@ describe('ChatListPane', () => {
     fireEvent.click(rows[0])
     expect(selectThread).toHaveBeenCalledWith('hs_1')
 
-    // Context menu toggles SuperAgent mark via mutation.
-    mutations.setThreadSuperAgent.mutateAsync.mockResolvedValue(undefined)
+    // Context menu toggles 收藏 (starred) via mutation.
+    mutations.toggleThreadStar.mutateAsync.mockResolvedValue(undefined)
     fireEvent.contextMenu(rows[0])
-    fireEvent.click(await screen.findByText('标记为 SuperAgent'))
-    await waitFor(() => expect(mutations.setThreadSuperAgent.mutateAsync).toHaveBeenCalledWith({
-      threadId: 'hs_1',
+    fireEvent.click(await screen.findByText('收藏'))
+    await waitFor(() => expect(mutations.toggleThreadStar.mutateAsync).toHaveBeenCalledWith({
+      id: 'hs_1',
       chatId: 'hch_worker',
-      isSuperAgent: true,
+      currentStarred: false,
     }))
 
     fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))

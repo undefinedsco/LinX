@@ -8,7 +8,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
-import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Search, Sparkles, X } from 'lucide-react'
+import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Search, Star, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -54,7 +54,7 @@ export interface HostSessionListViewProps {
   searchInputRef?: RefObject<HTMLInputElement | null>
   onBack: () => void
   onSelectThread: (threadId: string) => void
-  onToggleSuperAgent?: (threadId: string, nextValue: boolean) => void
+  onToggleStar?: (threadId: string, currentStarred: boolean) => void
 }
 
 export function HostSessionListView({
@@ -70,7 +70,7 @@ export function HostSessionListView({
   searchInputRef,
   onBack,
   onSelectThread,
-  onToggleSuperAgent,
+  onToggleStar,
 }: HostSessionListViewProps) {
   const [query, setQuery] = useState('')
   const localSearchInputRef = useRef<HTMLInputElement | null>(null)
@@ -195,7 +195,7 @@ export function HostSessionListView({
               const relativeTime = formatHostSessionRelativeTime(session.updatedAt)
               const locationSubtitle = [session.folderName, session.gitBranch].filter(Boolean).join(' · ')
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
-              const toggleLabel = session.isSuperAgent ? '取消 SuperAgent 标记' : '标记为 SuperAgent'
+              const toggleLabel = session.starred ? '取消收藏' : '收藏'
 
               const row = (
                 <div
@@ -207,7 +207,7 @@ export function HostSessionListView({
                   tabIndex={tabbable ? 0 : -1}
                   data-testid="host-session-row"
                   data-thread-id={session.id}
-                  data-superagent={session.isSuperAgent ? 'true' : undefined}
+                  data-starred={session.starred ? 'true' : undefined}
                   onClick={() => onSelectThread(session.id)}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return
@@ -232,13 +232,12 @@ export function HostSessionListView({
                       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                         {session.title}
                       </span>
-                      {session.isSuperAgent ? (
-                        <span
-                          data-testid="superagent-badge"
-                          className="inline-flex shrink-0 items-center rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary"
-                        >
-                          SuperAgent
-                        </span>
+                      {session.starred ? (
+                        <Star
+                          data-testid="starred-session-indicator"
+                          aria-label="已收藏"
+                          className="h-3.5 w-3.5 shrink-0 fill-primary text-primary"
+                        />
                       ) : null}
                       {relativeTime ? (
                         <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
@@ -271,7 +270,7 @@ export function HostSessionListView({
                           <span>{HOST_SESSION_STATUS_LABELS[session.status]}</span>
                         </span>
                       ) : null}
-                      {onToggleSuperAgent ? (
+                      {onToggleStar ? (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
@@ -286,11 +285,11 @@ export function HostSessionListView({
                           </DropdownMenuTrigger>
                           <DropdownMenuContent
                             align="end"
-                            className="w-48"
+                            className="w-44"
                             onClick={(event) => event.stopPropagation()}
                           >
-                            <DropdownMenuItem onSelect={() => onToggleSuperAgent(session.id, !session.isSuperAgent)}>
-                              <Sparkles className={cn('mr-2 h-4 w-4', session.isSuperAgent && 'text-primary')} aria-hidden="true" />
+                            <DropdownMenuItem onSelect={() => onToggleStar(session.id, session.starred)}>
+                              <Star className={cn('mr-2 h-4 w-4', session.starred && 'fill-primary text-primary')} aria-hidden="true" />
                               <span>{toggleLabel}</span>
                             </DropdownMenuItem>
                           </DropdownMenuContent>
@@ -301,14 +300,14 @@ export function HostSessionListView({
                 </div>
               )
 
-              if (!onToggleSuperAgent) return row
+              if (!onToggleStar) return row
 
               return (
                 <ContextMenu key={session.id}>
                   <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
-                  <ContextMenuContent className="w-48">
-                    <ContextMenuItem onSelect={() => onToggleSuperAgent(session.id, !session.isSuperAgent)}>
-                      <Sparkles className={cn('mr-2 h-4 w-4', session.isSuperAgent && 'text-primary')} aria-hidden="true" />
+                  <ContextMenuContent className="w-44">
+                    <ContextMenuItem onSelect={() => onToggleStar(session.id, session.starred)}>
+                      <Star className={cn('mr-2 h-4 w-4', session.starred && 'fill-primary text-primary')} aria-hidden="true" />
                       <span>{toggleLabel}</span>
                     </ContextMenuItem>
                   </ContextMenuContent>

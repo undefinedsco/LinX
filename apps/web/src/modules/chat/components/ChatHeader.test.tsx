@@ -617,7 +617,7 @@ describe('ChatHeader', () => {
     })
   })
 
-  it('shows the SuperAgent badge next to the title for marked host-session threads', () => {
+  it('shows the star indicator next to the title for starred host-session threads', () => {
     mockUseChatList.mockReturnValue({
       data: [{
         id: 'chat-worker',
@@ -627,17 +627,17 @@ describe('ChatHeader', () => {
     })
     mockUseThreadList.mockReturnValue({
       data: [{
-        id: 'hs_sa',
+        id: 'hs_star',
         title: '常驻调度',
+        starred: true,
         metadata: {
           protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-          linx: { role: 'superagent' },
         },
       }],
     })
     mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
       selectedChatId: 'chat-worker',
-      selectedThreadId: 'hs_sa',
+      selectedThreadId: 'hs_star',
       selectChat: mockSelectChat,
       selectThread: mockSelectThread,
       showRightSidebar: false,
@@ -648,6 +648,6 @@ describe('ChatHeader', () => {
     render(<ChatHeader />)
 
     expect(screen.getByText('常驻调度')).toBeInTheDocument()
-    expect(screen.getByTestId('superagent-badge')).toHaveTextContent('SuperAgent')
+    expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
   })
 })

@@ -15,6 +15,7 @@ export interface HostSessionMetadataCandidate {
   id?: string | null
   title?: string | null
   status?: unknown
+  starred?: boolean | string | null
   createdAt?: unknown
   updatedAt?: unknown
   metadata?: Record<string, unknown> | string | null
@@ -31,7 +32,7 @@ export interface HostSessionThreadMeta {
   updatedAt: number
   messageCount: number | null
   lastMessagePreview: string | null
-  isSuperAgent: boolean
+  starred: boolean
 }
 
 export const HOST_SESSION_STATUS_LABELS: Record<HostSessionStatus, string> = {
@@ -176,48 +177,6 @@ export function isMultiSessionWorkerChat(
   return false
 }
 
-/**
- * Reads whether a thread is marked as a SuperAgent from `metadata.linx`.
- * Accepts `metadata.linx.role === 'superagent'` (canonical) or
- * `metadata.linx.isSuperAgent === true` as a read fallback.
- */
-export function isSuperAgentThreadMetadata(metadata: unknown): boolean {
-  const meta = parseMetadataRecord(metadata)
-  const linx = parseMetadataRecord(meta?.linx)
-  return linx?.role === 'superagent' || linx?.isSuperAgent === true
-}
-
-/**
- * Returns a new metadata object with the SuperAgent mark updated inside
- * `metadata.linx`, preserving all other keys (especially `protocols.hostHarness`
- * and any unrelated `linx` fields) so periodic host syncs never drop it.
- */
-export function withThreadSuperAgentMetadata(
-  existingMetadata: unknown,
-  isSuperAgent: boolean,
-): Record<string, unknown> {
-  const base = { ...(parseMetadataRecord(existingMetadata) ?? {}) }
-  const nextLinx: Record<string, unknown> = { ...(parseMetadataRecord(base.linx) ?? {}) }
-
-  if (isSuperAgent) {
-    nextLinx.role = 'superagent'
-    delete nextLinx.isSuperAgent
-  } else {
-    if (nextLinx.role === 'superagent') {
-      delete nextLinx.role
-    }
-    delete nextLinx.isSuperAgent
-  }
-
-  if (Object.keys(nextLinx).length > 0) {
-    base.linx = nextLinx
-  } else {
-    delete base.linx
-  }
-
-  return base
-}
-
 /** Extracts normalized display metadata for a single host-harness session thread. */
 export function parseHostSessionThreadMeta(thread: HostSessionMetadataCandidate): HostSessionThreadMeta {
   const meta = parseMetadataRecord(thread.metadata)
@@ -231,7 +190,7 @@ export function parseHostSessionThreadMeta(thread: HostSessionMetadataCandidate)
     ?? readNonEmptyString(meta?.lastMessagePreview)
   const messageCount = readMessageCount(hostHarness?.messageCount ?? meta?.messageCount)
   const resumable = Boolean(hostHarness?.resumable ?? meta?.resumable)
-  const isSuperAgent = isSuperAgentThreadMetadata(meta)
+  const starred = thread.starred === true || thread.starred === 'true'
   const status = normalizeSessionStatus(
     hostHarness?.status
     ?? hostHarness?.sessionStatus
@@ -264,11 +223,11 @@ export function parseHostSessionThreadMeta(thread: HostSessionMetadataCandidate)
     updatedAt,
     messageCount,
     lastMessagePreview,
-    isSuperAgent,
+    starred,
   }
 }
 
-/** Parses and sorts session threads with SuperAgent sessions pinned first, then newest-updated first. */
+/** Parses and sorts session threads with starred sessions pinned first, then newest-updated first. */
 export function listHostSessionThreads(
   threads: ReadonlyArray<HostSessionMetadataCandidate>,
 ): HostSessionThreadMeta[] {
@@ -276,7 +235,7 @@ export function listHostSessionThreads(
     .map((thread) => parseHostSessionThreadMeta(thread))
     .filter((item) => item.id.length > 0)
     .sort((left, right) => (
-      Number(right.isSuperAgent) - Number(left.isSuperAgent)
+      Number(right.starred) - Number(left.starred)
       || right.updatedAt - left.updatedAt
       || left.id.localeCompare(right.id)
     ))
@@ -296,7 +255,7 @@ export function filterHostSessionThreads(
       item.cwd,
       item.gitBranch,
       item.lastMessagePreview,
-      item.isSuperAgent ? 'superagent' : null,
+      item.starred ? '收藏 标星' : null,
     ].some((field) => field?.toLocaleLowerCase().includes(term))
   ))
 }

@@ -1,0 +1,491 @@
+/**
+ * Fast direct `index.ttl` reader + bounded snapshot cache for multi-session
+ * host-harness thread lists.
+ *
+ * Bypasses the global `/.data/-/sparql` `threadCollection` query (~12s on cold
+ * mobile loads) by fetching the single chat document `/.data/chat/<key>/index.ttl`
+ * directly with the authenticated Solid session fetch (~60ms). All writes still
+ * go strictly through `chatOps` / `drizzle-solid` (`updateExactRecord`).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  getBoolean,
+  getDatetime,
+  getLiteral,
+  getSolidDataset,
+  getThing,
+  getThingAll,
+  getUrl,
+  getUrlAll,
+} from '@inrupt/solid-client'
+import {
+  DCTerms,
+  SIOC,
+  UDFS,
+  chatResource,
+  threadRepository,
+  type ChatRow,
+  type SolidDatabase,
+  type ThreadRow,
+} from '@undefineds.co/models'
+import { useSolidDatabase } from '@/providers/solid-database-provider'
+import { parseMetadataRecord } from '../../domain/host-session-chat'
+
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
+const STORAGE_KEY = 'linx:host-session-threads-cache:v1'
+const MAX_CHATS = 16
+const MAX_THREADS_PER_CHAT = 200
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+const METADATA_STRING_KEYS = [
+  'source',
+  'surfaceRole',
+  'cwd',
+  'gitBranch',
+  'status',
+  'sessionStatus',
+  'lastMessagePreview',
+  'title',
+  'updatedAt',
+] as const
+
+const METADATA_JSON_KEYS = ['protocols', 'hostHarness', 'linx'] as const
+
+interface CachedThreadsSnapshot {
+  cachedAt: number
+  threads: ThreadRow[]
+}
+
+type ThreadsCacheStore = Record<string, CachedThreadsSnapshot>
+
+const memoryCache = new Map<string, CachedThreadsSnapshot>()
+
+function cacheKey(scopeKey: string | null | undefined, chatId: string | null | undefined): string | null {
+  const normalizedScope = scopeKey?.trim()
+  const normalizedChat = chatId?.trim()
+  if (!normalizedScope || !normalizedChat) return null
+  return `${normalizedScope}::${normalizedChat}`
+}
+
+function getStorage(): Storage | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function readStorageStore(storage: Storage): ThreadsCacheStore {
+  try {
+    const raw = storage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as ThreadsCacheStore
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeStorageStore(storage: Storage, store: ThreadsCacheStore): void {
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(store))
+  } catch {
+    // Best-effort UI cache (ignore storage quota / privacy mode errors).
+  }
+}
+
+function normalizeTimestamp(value: unknown): Date | undefined {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value : undefined
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value)
+    return Number.isFinite(parsed.getTime()) ? parsed : undefined
+  }
+  return undefined
+}
+
+function hydrateCachedRow(raw: unknown): ThreadRow | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.id !== 'string' || record.id.trim().length === 0) return null
+  const createdAt = normalizeTimestamp(record.createdAt)
+  const updatedAt = normalizeTimestamp(record.updatedAt)
+  return {
+    ...(record as ThreadRow),
+    starred: record.starred === true || record.starred === 'true',
+    ...(createdAt ? { createdAt } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  }
+}
+
+function serializeCachedRow(row: ThreadRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    '@id': row['@id'],
+    parent: row.parent,
+    title: row.title,
+    status: row.status,
+    starred: Boolean(row.starred),
+    workspace: row.workspace,
+    metadata: row.metadata,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+  }
+}
+
+export function readCachedHostSessionThreads(
+  scopeKey: string | null | undefined,
+  chatId: string | null | undefined,
+  now: number = Date.now(),
+): ThreadRow[] | null {
+  const key = cacheKey(scopeKey, chatId)
+  if (!key) return null
+
+  const fromMemory = memoryCache.get(key)
+  if (fromMemory) {
+    if (now - fromMemory.cachedAt <= CACHE_TTL_MS) {
+      return fromMemory.threads
+    }
+    memoryCache.delete(key)
+  }
+
+  const storage = getStorage()
+  if (!storage) return null
+  const store = readStorageStore(storage)
+  const snapshot = store[key]
+  if (!snapshot || typeof snapshot !== 'object') return null
+  if (typeof snapshot.cachedAt !== 'number' || now - snapshot.cachedAt > CACHE_TTL_MS) return null
+  if (!Array.isArray(snapshot.threads)) return null
+
+  const threads = snapshot.threads
+    .map(hydrateCachedRow)
+    .filter((row): row is ThreadRow => row !== null)
+  if (threads.length === 0) return null
+
+  memoryCache.set(key, { cachedAt: snapshot.cachedAt, threads })
+  return threads
+}
+
+export function writeCachedHostSessionThreads(
+  scopeKey: string | null | undefined,
+  chatId: string | null | undefined,
+  threads: readonly ThreadRow[],
+  now: number = Date.now(),
+): void {
+  const key = cacheKey(scopeKey, chatId)
+  if (!key) return
+
+  const bounded = threads.slice(0, MAX_THREADS_PER_CHAT)
+  memoryCache.set(key, { cachedAt: now, threads: bounded })
+
+  const storage = getStorage()
+  if (!storage) return
+  const store = readStorageStore(storage)
+  store[key] = {
+    cachedAt: now,
+    threads: bounded.map(serializeCachedRow) as unknown as ThreadRow[],
+  }
+
+  const keysByRecency = Object.entries(store)
+    .sort(([, left], [, right]) => (right?.cachedAt ?? 0) - (left?.cachedAt ?? 0))
+    .slice(0, MAX_CHATS)
+  const trimmed: ThreadsCacheStore = {}
+  for (const [entryKey, value] of keysByRecency) {
+    trimmed[entryKey] = value
+  }
+  writeStorageStore(storage, trimmed)
+}
+
+export function patchCachedHostSessionThreadStar(
+  scopeKey: string | null | undefined,
+  chatId: string | null | undefined,
+  threadId: string,
+  starred: boolean,
+): void {
+  const key = cacheKey(scopeKey, chatId)
+  if (!key) return
+  const existing = readCachedHostSessionThreads(scopeKey, chatId)
+  if (!existing) return
+  const next = existing.map((row) => (row.id === threadId ? { ...row, starred } : row))
+  writeCachedHostSessionThreads(scopeKey, chatId, next)
+}
+
+export function clearHostSessionThreadsCache(): void {
+  memoryCache.clear()
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    storage.removeItem(STORAGE_KEY)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function buildChatResourceId(chatId: string): string {
+  return typeof (chatResource as { buildId?: (row: Record<string, unknown>) => string }).buildId === 'function'
+    ? (chatResource as { buildId: (row: Record<string, unknown>) => string }).buildId({ id: chatId })
+    : chatId
+}
+
+function resolveAuthenticatedFetch(db: SolidDatabase): typeof fetch | null {
+  const candidate = (
+    (db as unknown as { getDialect?: () => { getAuthenticatedFetch?: () => typeof fetch } }).getDialect?.()?.getAuthenticatedFetch?.()
+    ?? (db as unknown as { getSession?: () => { fetch?: typeof fetch } }).getSession?.()?.fetch
+  )
+  return typeof candidate === 'function' ? candidate : null
+}
+
+function resolveChatIri(
+  db: SolidDatabase,
+  chatId: string,
+  activeChat?: Pick<ChatRow, '@id'> | null,
+): string | null {
+  if (typeof activeChat?.['@id'] === 'string' && activeChat['@id'].length > 0) {
+    return activeChat['@id']
+  }
+  if (typeof db.resolveRowIri !== 'function') return null
+  return db.resolveRowIri(chatResource as never, { id: buildChatResourceId(chatId) })
+}
+
+function readBooleanProperty(thing: NonNullable<ReturnType<typeof getThing>>, predicate: string): boolean | undefined {
+  const boolValue = getBoolean(thing, predicate)
+  if (typeof boolValue === 'boolean') return boolValue
+  const raw = getLiteral(thing, predicate)?.value?.trim().toLowerCase()
+  if (raw === 'true') return true
+  if (raw === 'false') return false
+  return undefined
+}
+
+function readDateProperty(thing: NonNullable<ReturnType<typeof getThing>>, predicate: string): Date | undefined {
+  const dateValue = getDatetime(thing, predicate)
+  if (dateValue && Number.isFinite(dateValue.getTime())) return dateValue
+  const raw = getLiteral(thing, predicate)?.value
+  return normalizeTimestamp(raw)
+}
+
+function readInlineThreadMetadata(
+  dataset: Awaited<ReturnType<typeof getSolidDataset>>,
+  metadataUrl: string | null,
+): Record<string, unknown> | undefined {
+  if (!metadataUrl) return undefined
+  const metadataThing = getThing(dataset, metadataUrl)
+  if (!metadataThing) return undefined
+
+  const metadata: Record<string, unknown> = {}
+  for (const key of METADATA_STRING_KEYS) {
+    const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+    if (raw !== undefined && raw.length > 0) {
+      metadata[key] = raw
+    }
+  }
+  const resumable = readBooleanProperty(metadataThing, UDFS.term('resumable'))
+  if (resumable !== undefined) metadata.resumable = resumable
+
+  const messageCountRaw = getLiteral(metadataThing, UDFS.term('messageCount'))?.value
+  if (messageCountRaw !== undefined && messageCountRaw.trim()) {
+    const parsedCount = Number(messageCountRaw)
+    if (Number.isFinite(parsedCount) && parsedCount >= 0) {
+      metadata.messageCount = Math.floor(parsedCount)
+    }
+  }
+
+  for (const key of METADATA_JSON_KEYS) {
+    const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+    if (!raw) continue
+    const parsed = parseMetadataRecord(raw)
+    if (parsed) metadata[key] = parsed
+  }
+
+  return Object.keys(metadata).length > 0 ? metadata : undefined
+}
+
+/**
+ * Fetches a single chat's `index.ttl` directly and parses its `sioc:Thread`
+ * resources into `ThreadRow` entries with IDs identical to `threadCollection`.
+ */
+export async function readDirectChatThreads(
+  db: SolidDatabase,
+  chatId: string,
+  activeChat?: Pick<ChatRow, '@id'> | null,
+  options?: { signal?: AbortSignal },
+): Promise<ThreadRow[]> {
+  const sessionFetch = resolveAuthenticatedFetch(db)
+  if (!sessionFetch) return []
+  const chatIri = resolveChatIri(db, chatId, activeChat)
+  if (!chatIri) return []
+
+  const resourceUrl = chatIri.split('#')[0]
+  const abortableFetch: typeof fetch = options?.signal
+    ? (input, init) => sessionFetch(input, { ...init, signal: options.signal })
+    : sessionFetch
+  const dataset = await getSolidDataset(resourceUrl, { fetch: abortableFetch })
+  const rows: ThreadRow[] = []
+
+  for (const thing of getThingAll(dataset)) {
+    const types = getUrlAll(thing, RDF_TYPE)
+    if (!types.includes(SIOC.Thread)) continue
+    const hashIndex = thing.url.indexOf('#')
+    if (hashIndex < 0 || hashIndex === thing.url.length - 1) continue
+    const fragment = thing.url.slice(hashIndex + 1)
+    const id = threadRepository.idForChat(chatIri, fragment)
+    const parent = getUrl(thing, SIOC.has_parent) ?? chatIri
+    const title = getLiteral(thing, DCTerms.title)?.value ?? undefined
+    const status = getLiteral(thing, UDFS.status)?.value ?? 'active'
+    const starred = readBooleanProperty(thing, UDFS.favorite) ?? false
+    const workspace = getUrl(thing, UDFS.workspace) ?? undefined
+    const metadata = readInlineThreadMetadata(dataset, getUrl(thing, UDFS.metadata))
+    const createdAt = readDateProperty(thing, DCTerms.created)
+    const updatedAt = readDateProperty(thing, DCTerms.modified)
+
+    rows.push({
+      id,
+      '@id': thing.url,
+      parent,
+      ...(title !== undefined ? { title } : {}),
+      status,
+      starred,
+      ...(workspace ? { workspace } : {}),
+      ...(metadata ? { metadata } : {}),
+      ...(createdAt ? { createdAt } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+    } as ThreadRow)
+  }
+
+  return rows
+}
+
+export interface UseHostSessionThreadsOptions {
+  chatId: string | null
+  activeChat?: Pick<ChatRow, '@id'> | null
+  fallbackThreads: ThreadRow[]
+  fallbackLoading?: boolean
+  enabled: boolean
+}
+
+export interface UseHostSessionThreadsResult {
+  threads: ThreadRow[]
+  isLoading: boolean
+  applyLocalStar: (threadId: string, starred: boolean) => void
+  commitLocalStar: (threadId: string, starred: boolean) => void
+  clearLocalStar: (threadId: string) => void
+  refetch: () => Promise<void>
+}
+
+export function useHostSessionThreads({
+  chatId,
+  activeChat,
+  fallbackThreads,
+  fallbackLoading = false,
+  enabled,
+}: UseHostSessionThreadsOptions): UseHostSessionThreadsResult {
+  const { db, scopeKey } = useSolidDatabase()
+  const activeChatIri = activeChat?.['@id'] ?? null
+  const [directState, setDirectState] = useState<{ key: string; threads: ThreadRow[] } | null>(null)
+  const [isDirectLoading, setIsDirectLoading] = useState(false)
+  const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(() => new Map())
+  const requestIdRef = useRef(0)
+
+  const currentKey = enabled && chatId ? cacheKey(scopeKey, chatId) : null
+  const cachedThreads = useMemo(
+    () => (enabled && chatId ? readCachedHostSessionThreads(scopeKey, chatId) : null),
+    [chatId, enabled, scopeKey],
+  )
+
+  const fetchDirect = useCallback(async (signal?: AbortSignal) => {
+    if (!enabled || !chatId || !db || !currentKey) return
+    const reqId = ++requestIdRef.current
+    setIsDirectLoading(true)
+    try {
+      const rows = await readDirectChatThreads(db, chatId, activeChatIri ? { '@id': activeChatIri } : null, { signal })
+      if (signal?.aborted || reqId !== requestIdRef.current) return
+      writeCachedHostSessionThreads(scopeKey, chatId, rows)
+      setDirectState({ key: currentKey, threads: rows })
+    } catch (error) {
+      if (!signal?.aborted) {
+        console.warn('[host-sessions] Direct index.ttl read failed:', chatId, error)
+      }
+    } finally {
+      if (!signal?.aborted && reqId === requestIdRef.current) {
+        setIsDirectLoading(false)
+      }
+    }
+  }, [activeChatIri, chatId, currentKey, db, enabled, scopeKey])
+
+  useEffect(() => {
+    setStarOverrides(new Map())
+    if (!enabled || !chatId || !db) return
+    const controller = new AbortController()
+    void fetchDirect(controller.signal)
+    return () => {
+      controller.abort()
+    }
+  }, [chatId, db, enabled, fetchDirect])
+
+  const baseThreads = useMemo(() => {
+    if (currentKey && directState?.key === currentKey) {
+      return directState.threads
+    }
+    if (cachedThreads && cachedThreads.length > 0) {
+      return cachedThreads
+    }
+    return fallbackThreads
+  }, [cachedThreads, currentKey, directState, fallbackThreads])
+
+  const threads = useMemo(() => {
+    if (starOverrides.size === 0) return baseThreads
+    return baseThreads.map((row) => (
+      row.id && starOverrides.has(row.id)
+        ? { ...row, starred: starOverrides.get(row.id)! }
+        : row
+    ))
+  }, [baseThreads, starOverrides])
+
+  const applyLocalStar = useCallback((threadId: string, starred: boolean) => {
+    setStarOverrides((prev) => {
+      const next = new Map(prev)
+      next.set(threadId, starred)
+      return next
+    })
+  }, [])
+
+  const commitLocalStar = useCallback((threadId: string, starred: boolean) => {
+    if (chatId) {
+      patchCachedHostSessionThreadStar(scopeKey, chatId, threadId, starred)
+    }
+    setDirectState((prev) => (
+      prev && prev.key === currentKey
+        ? { ...prev, threads: prev.threads.map((row) => (row.id === threadId ? { ...row, starred } : row)) }
+        : prev
+    ))
+    setStarOverrides((prev) => {
+      if (!prev.has(threadId)) return prev
+      const next = new Map(prev)
+      next.delete(threadId)
+      return next
+    })
+  }, [chatId, currentKey, scopeKey])
+
+  const clearLocalStar = useCallback((threadId: string) => {
+    setStarOverrides((prev) => {
+      if (!prev.has(threadId)) return prev
+      const next = new Map(prev)
+      next.delete(threadId)
+      return next
+    })
+  }, [])
+
+  const isLoading = baseThreads.length === 0 && (isDirectLoading || fallbackLoading)
+
+  return {
+    threads,
+    isLoading,
+    applyLocalStar,
+    commitLocalStar,
+    clearLocalStar,
+    refetch: async () => { await fetchDirect() },
+  }
+}
