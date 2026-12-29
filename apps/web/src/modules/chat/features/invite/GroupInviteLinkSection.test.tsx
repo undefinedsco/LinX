@@ -191,4 +191,20 @@ describe('GroupInviteLinkSection', () => {
       delete (navigator as { share?: unknown }).share
     }
   })
+
+  it('opens the invite dialog when openRequest is bumped and consumes the request', async () => {
+    const onOpenRequestConsumed = vi.fn()
+    render(
+      <GroupInviteLinkSection
+        roomId="!room:example"
+        roomName="单人建群"
+        openRequest={1}
+        onOpenRequestConsumed={onOpenRequestConsumed}
+      />,
+    )
+
+    expect(await screen.findByRole('heading', { name: '群聊邀请链接' })).toBeInTheDocument()
+    await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalledTimes(1))
+    expect(onOpenRequestConsumed).toHaveBeenCalledTimes(1)
+  })
 })

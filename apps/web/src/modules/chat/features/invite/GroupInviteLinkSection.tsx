@@ -39,6 +39,8 @@ export interface GroupInviteLinkSectionProps {
   chatIri?: string | null
   threadIri?: string | null
   defaultOpen?: boolean
+  openRequest?: number
+  onOpenRequestConsumed?: () => void
 }
 
 function formatExpiry(expiresAt: string | null): string {
@@ -81,6 +83,8 @@ export function GroupInviteLinkSection({
   chatIri,
   threadIri,
   defaultOpen = false,
+  openRequest,
+  onOpenRequestConsumed,
 }: GroupInviteLinkSectionProps) {
   const { toast } = useToast()
   const { db } = useSolidDatabase()
@@ -97,7 +101,13 @@ export function GroupInviteLinkSection({
   const sessionFetchRef = useRef(session.fetch)
   sessionFetchRef.current = session.fetch
 
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useState(defaultOpen || Boolean(openRequest && openRequest > 0))
+
+  useEffect(() => {
+    if (!openRequest || openRequest <= 0) return
+    setOpen(true)
+    onOpenRequestConsumed?.()
+  }, [openRequest, onOpenRequestConsumed])
   const [joinMode, setJoinMode] = useState<InviteJoinMode>('auto_grant')
   const [expiresInSeconds, setExpiresInSeconds] = useState<number>(INVITE_EXPIRY_OPTIONS[2].seconds)
   const [maxUses, setMaxUses] = useState<number>(INVITE_MAX_USES_OPTIONS[1])

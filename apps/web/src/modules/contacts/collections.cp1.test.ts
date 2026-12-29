@@ -210,6 +210,82 @@ describe('CP1: createGroupWithChat', () => {
     }))
   })
 
+  it('should allow a 1-member owner-only group when ownerRef is provided', async () => {
+    const ownerRef = 'https://me.example/profile/card#me'
+    const result = await contactOps.createGroupWithChat({
+      name: 'Solo Owner Group',
+      participants: [],
+      ownerRef,
+    })
+
+    expect(result.name).toBe('Solo Owner Group')
+    expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Solo Owner Group',
+      participants: [ownerRef],
+      metadata: {
+        memberRoles: {
+          [ownerRef]: 'owner',
+        },
+      },
+    }))
+  })
+
+  it('creates a 1-member owner-only Matrix room without granting ACLs or sending invites', async () => {
+    const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/account/whoami')) {
+        return new Response(JSON.stringify({ user_id: '@alice:pod.example' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ room_id: '!solo:pod.example' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', authFetch)
+    const grantRoomAccess = vi.fn()
+
+    const result = await contactOps.createGroupWithChat({
+      name: 'Solo Matrix Group',
+      participants: [],
+      ownerRef: 'https://pod.example/alice/profile/card#me',
+      matrix: {
+        grantRoomAccess,
+        access: {
+          get: () => ({
+            apiKey: 'sk-alpha',
+            webId: 'https://pod.example/alice/profile/card#me',
+            accountOrigin: 'https://id.example',
+            origin: 'https://pod.example',
+            podUrl: 'https://pod.example/alice/',
+          }),
+          authorize: vi.fn(),
+          release: vi.fn(async () => undefined),
+        },
+      },
+    })
+
+    expect(authFetch).toHaveBeenCalledTimes(2)
+    expect(grantRoomAccess).not.toHaveBeenCalled()
+    expect(result.chatId).toMatch(/^matrix-[a-f0-9]{16}\/index\.ttl#this$/)
+    expect(mockDb.updateById).toHaveBeenCalledWith(
+      chatResource,
+      result.chatId,
+      expect.objectContaining({
+        participants: ['https://pod.example/alice/profile/card#me'],
+        metadata: expect.objectContaining({
+          protocol: 'matrix',
+          roomId: '!solo:pod.example',
+          memberRoles: {
+            'https://pod.example/alice/profile/card#me': 'owner',
+          },
+        }),
+      }),
+    )
+  })
+
   it('should reject when fewer than 2 members', async () => {
     await expect(
       contactOps.createGroupWithChat({

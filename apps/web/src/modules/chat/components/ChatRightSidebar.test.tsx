@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const openAgentMethod = vi.fn()
 const requestExecutionConditions = vi.fn()
+const consumeInviteLinksRequest = vi.fn()
 const selectChat = vi.fn()
 const updateChat = vi.fn().mockResolvedValue(undefined)
 const deleteChat = vi.fn().mockResolvedValue(undefined)
@@ -12,6 +13,8 @@ const state = {
   selectedThreadId: 'thread-1',
   selectChat,
   requestExecutionConditions,
+  inviteLinksRequest: 0,
+  consumeInviteLinksRequest,
 }
 vi.mock('../store', () => ({
   useChatStore: (selector: (s: unknown) => unknown) => selector(state),
@@ -47,7 +50,9 @@ vi.mock('@/modules/inbox', () => ({ GrantsView: () => <div>grants</div> }))
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/modules/contacts/domain/contact-projection', () => ({ formatModelLabel: (model?: string) => model ?? null }))
 vi.mock('../features/invite/GroupInviteLinkSection', () => ({
-  GroupInviteLinkSection: ({ roomName }: { roomName: string }) => <div>invite-links:{roomName}</div>,
+  GroupInviteLinkSection: ({ roomName, openRequest }: { roomName: string; openRequest?: number }) => (
+    <div data-open-request={openRequest ?? 0}>invite-links:{roomName}</div>
+  ),
 }))
 
 import { ChatRightSidebar } from './ChatRightSidebar'
@@ -145,6 +150,12 @@ describe('ChatRightSidebar (聊天信息)', () => {
     const { unmount } = render(<ChatRightSidebar />)
     expect(screen.getByText('invite-links:书店活动组')).toBeInTheDocument()
     unmount()
+
+    state.inviteLinksRequest = 2
+    const requested = render(<ChatRightSidebar />)
+    expect(screen.getByText('invite-links:书店活动组')).toHaveAttribute('data-open-request', '2')
+    requested.unmount()
+    state.inviteLinksRequest = 0
 
     identityState.value = identity('group', {
       chat: {

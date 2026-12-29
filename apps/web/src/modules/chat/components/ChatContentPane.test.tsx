@@ -39,6 +39,7 @@ const storeState = {
   messageAnchorId: null as string | null,
   selectThread: vi.fn(),
   selectChat: vi.fn(),
+  requestInviteLinks: vi.fn(),
   clearMessageAnchor: mockClearMessageAnchor,
 }
 
@@ -1134,6 +1135,41 @@ describe('ChatContentPane', () => {
 
     expect(screen.queryByTestId('host-session-header-bar')).not.toBeInTheDocument()
     expect(screen.getByTestId('conversation-surface-stub')).toHaveAttribute('data-merge-chat-threads', 'false')
+  })
+
+  it('shows solo owner group invite CTA bar and opens invite links on tap', () => {
+    storeState.selectedChatId = 'matrix-solo/index.ttl#this'
+    storeState.selectedThreadId = 'thread-1'
+    storeState.requestInviteLinks.mockClear()
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'matrix-solo/index.ttl#this',
+        title: '新建邀请群',
+        participants: ['https://alice.example/profile/card#me'],
+        metadata: {
+          protocol: 'matrix',
+          roomId: '!solo:pod.example',
+          memberRoles: {
+            'https://alice.example/profile/card#me': 'owner',
+          },
+        },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{ id: 'thread-1', title: '默认话题' }],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.getByTestId('solo-group-invite-cta')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '邀请进群' }))
+    expect(storeState.requestInviteLinks).toHaveBeenCalledTimes(1)
   })
 
 })

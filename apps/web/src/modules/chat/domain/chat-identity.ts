@@ -34,7 +34,7 @@ export interface ChatIdentity {
   memberCount: number
 }
 
-function hasMemberRoles(metadata: unknown): boolean {
+export function hasMemberRoles(metadata: unknown): boolean {
   if (!metadata || typeof metadata !== 'object') return false
   const roles = (metadata as Record<string, unknown>).memberRoles
   return Boolean(roles && typeof roles === 'object' && Object.keys(roles).length > 0)
