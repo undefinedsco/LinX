@@ -235,6 +235,32 @@ function isRoadmapItem(track: ProjectTrackRow | RoadmapItem): track is RoadmapIt
   return 'source' in track
 }
 
+const migratingLegacyTrackIds = new Set<string>()
+
+function buildLegacyMigrationKey(legacyTrackId: string): string {
+  const cleaned = legacyTrackId
+    .trim()
+    .replace(/\.ttl$/iu, '')
+    .replace(/[^a-zA-Z0-9_-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .toLowerCase()
+  return `roadmap-legacy-${cleaned || 'item'}`
+}
+
+function collectExistingLegacyTrackIds(): Set<string> {
+  const ids = new Set<string>()
+  const state = (symphonyTaskCollection as { state?: Map<string, TaskRow> }).state
+  if (state && typeof state.values === 'function') {
+    for (const task of state.values()) {
+      const legacyId = readRoadmapTaskMetadata(task).legacyTrackId
+      if (typeof legacyId === 'string' && legacyId.trim()) {
+        ids.add(legacyId.trim())
+      }
+    }
+  }
+  return ids
+}
+
 async function insertCanonicalIssueTask(input: {
   db: SolidDatabase
   webId: string | undefined
@@ -242,7 +268,9 @@ async function insertCanonicalIssueTask(input: {
 }): Promise<RoadmapItem> {
   const { db, webId, data } = input
   const now = new Date()
-  const key = `roadmap-${crypto.randomUUID().slice(0, 12)}`
+  const key = data.legacyTrackId?.trim()
+    ? buildLegacyMigrationKey(data.legacyTrackId)
+    : `roadmap-${crypto.randomUUID().slice(0, 12)}`
   const issueId = issueResource.buildId({ id: key })
   const taskId = taskResource.buildId({ id: key })
   const podBaseUrl = resolveCurrentPodBaseUrl(db)
@@ -300,7 +328,16 @@ async function insertCanonicalIssueTask(input: {
   }
 
   await db.insert(issueResource as any).values(issueRow as any).execute()
-  await db.insert(taskResource as any).values(taskRow as any).execute()
+  try {
+    await db.insert(taskResource as any).values(taskRow as any).execute()
+  } catch (error) {
+    // Best-effort rollback so a failed Task insert never leaves a dangling invisible Issue.
+    await updateExactRecord(db, issueResource as any, issueId, {
+      deletedAt: now,
+      updatedAt: now,
+    }).catch(() => undefined)
+    throw error
+  }
 
   return {
     id: issueId,
@@ -393,7 +430,7 @@ async function applyPatchToRoadmapItem(input: {
       labels: Array.isArray(nextTags) ? nextTags : undefined,
       thread: nextOwnerRef ?? undefined,
       updatedAt: now,
-      ...(issueStatus === 'closed' ? { closedAt: now } : {}),
+      closedAt: issueStatus === 'closed' ? now : null,
     })
   }
 
@@ -405,7 +442,7 @@ async function applyPatchToRoadmapItem(input: {
       status: taskStatus,
       metadata: nextMetadata,
       updatedAt: now,
-      ...(taskStatus === 'completed' ? { completedAt: now } : {}),
+      completedAt: taskStatus === 'completed' ? now : null,
     })
   }
 
@@ -500,6 +537,12 @@ export function useProjectTrackMutations() {
             deletedAt: now,
             updatedAt: now,
           })
+          if (target.taskId) {
+            await updateExactRecord(db, taskResource as any, target.taskId, {
+              status: 'cancelled',
+              updatedAt: now,
+            })
+          }
           return target.issueId
         }
         if (target.taskId) {
@@ -518,30 +561,41 @@ export function useProjectTrackMutations() {
     mutationFn: async (legacyItems: ReadonlyArray<RoadmapItem>) => {
       const db = getDb()
       if (!db) throw new Error('当前空间尚未准备好')
+      const existingLegacyIds = collectExistingLegacyTrackIds()
       const migrated: RoadmapItem[] = []
       for (const item of legacyItems) {
         if (item.source !== 'legacy_track') continue
-        const created = await insertCanonicalIssueTask({
-          db,
-          webId: session.info.webId,
-          data: {
-            workspace: item.workspace,
-            title: item.title,
-            description: item.description,
-            trackStage: item.trackStage as ProjectTrackStage,
-            status: item.status as ProjectTrackStatus,
-            tags: Array.isArray(item.tags) ? item.tags : undefined,
-            ownerSessionRef: item.ownerSessionRef,
-            ownerSessionLabel: item.ownerSessionLabel,
-            ownerSessionHealth: item.ownerSessionHealth,
-            reviewerSessionRef: item.reviewerSessionRef,
-            reviewerSessionLabel: item.reviewerSessionLabel,
-            handoffSummary: item.handoffSummary,
-            metadata: readRoadmapTaskMetadata(item.task ?? { metadata: item.metadata }),
-            legacyTrackId: item.id,
-          },
-        })
-        migrated.push(created)
+        const legacyId = item.id?.trim()
+        if (!legacyId || existingLegacyIds.has(legacyId) || migratingLegacyTrackIds.has(legacyId)) {
+          continue
+        }
+        migratingLegacyTrackIds.add(legacyId)
+        try {
+          const created = await insertCanonicalIssueTask({
+            db,
+            webId: session.info.webId,
+            data: {
+              workspace: item.workspace,
+              title: item.title,
+              description: item.description,
+              trackStage: item.trackStage as ProjectTrackStage,
+              status: item.status as ProjectTrackStatus,
+              tags: Array.isArray(item.tags) ? item.tags : undefined,
+              ownerSessionRef: item.ownerSessionRef,
+              ownerSessionLabel: item.ownerSessionLabel,
+              ownerSessionHealth: item.ownerSessionHealth,
+              reviewerSessionRef: item.reviewerSessionRef,
+              reviewerSessionLabel: item.reviewerSessionLabel,
+              handoffSummary: item.handoffSummary,
+              metadata: readRoadmapTaskMetadata(item.task ?? { metadata: item.metadata }),
+              legacyTrackId: legacyId,
+            },
+          })
+          existingLegacyIds.add(legacyId)
+          migrated.push(created)
+        } finally {
+          migratingLegacyTrackIds.delete(legacyId)
+        }
       }
       return migrated
     },

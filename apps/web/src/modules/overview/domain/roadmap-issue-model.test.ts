@@ -134,6 +134,26 @@ describe('roadmap-issue-model', () => {
       deletedAt: new Date('2026-12-29T01:00:00Z'),
       tasks: [`${POD}.data/task/index.ttl#task-del`],
     })
+    const deletedTask = makeTask({
+      id: 'index.ttl#task-del',
+      title: '已删除事项关联任务',
+      workspace: PROJECT_A,
+      issue: `${POD}.data/issues/issue-del.ttl`,
+      status: 'active',
+    })
+    const deletedTaskByRefOnly = makeTask({
+      id: 'index.ttl#task-del-ref',
+      title: '仅被软删 Issue 引用的任务',
+      workspace: PROJECT_A,
+      issue: null,
+      status: 'open',
+    })
+    const deletedIssueRefOnly = makeIssue({
+      id: 'issue-del-2.ttl',
+      title: '软删引用测试',
+      deletedAt: new Date('2026-12-29T02:00:00Z'),
+      tasks: [`${POD}.data/task/index.ttl#task-del-ref`],
+    })
     const orphanTask = makeTask({
       id: 'index.ttl#task-orphan',
       title: '独立任务',
@@ -142,8 +162,8 @@ describe('roadmap-issue-model', () => {
     })
 
     const result = mergeCanonicalAndLegacyRoadmapItems({
-      issues: [issueA, issueB, deletedIssue],
-      tasks: [taskA, taskB, orphanTask],
+      issues: [issueA, issueB, deletedIssue, deletedIssueRefOnly],
+      tasks: [taskA, taskB, deletedTask, deletedTaskByRefOnly, orphanTask],
       legacyTracks: [],
       workspaceUri: PROJECT_A,
     })

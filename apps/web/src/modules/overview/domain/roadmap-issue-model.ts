@@ -341,8 +341,33 @@ export function mergeCanonicalAndLegacyRoadmapItems(input: {
   workspaceUri?: string | null
 }): MergedRoadmapResult {
   const targetWorkspace = input.workspaceUri ? normalizeContainerUri(input.workspaceUri) : null
-  const activeIssues = input.issues.filter((issue) => !issue.deletedAt)
+  const activeIssues: IssueRow[] = []
+  const deletedIssueKeys = new Set<string>()
+  const deletedTaskKeys = new Set<string>()
+
+  for (const issue of input.issues) {
+    if (issue.deletedAt) {
+      const issueKey = extractResourceKey(issue.id)
+      if (issueKey) deletedIssueKeys.add(issueKey)
+      for (const ref of Array.isArray(issue.tasks) ? issue.tasks : []) {
+        const taskKey = extractResourceKey(ref)
+        if (taskKey) deletedTaskKeys.add(taskKey)
+      }
+      continue
+    }
+    activeIssues.push(issue)
+  }
+
   const claimedTaskIds = new Set<string>()
+  for (const task of input.tasks) {
+    if (!task.id) continue
+    const taskKey = extractResourceKey(task.id)
+    const taskIssueKey = extractResourceKey(task.issue)
+    if ((taskKey && deletedTaskKeys.has(taskKey)) || (taskIssueKey && deletedIssueKeys.has(taskIssueKey))) {
+      claimedTaskIds.add(task.id)
+    }
+  }
+
   const canonicalItems: RoadmapItem[] = []
   const migratedLegacyIds = new Set<string>()
   const canonicalTitleKeys = new Set<string>()
