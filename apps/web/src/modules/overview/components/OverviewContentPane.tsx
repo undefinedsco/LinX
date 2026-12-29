@@ -1,19 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
+  AlertCircle,
   ArrowRight,
-  Brain,
   Check,
   ChevronLeft,
-  FileText,
-  Folder,
-  FolderOpen,
   History,
   Loader2,
   MessageCircle,
   Plus,
   RefreshCw,
   RotateCcw,
-  Save,
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
@@ -23,27 +19,19 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { useSession } from '@/providers/solid-session-context'
-import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useThreadIndex } from '@/modules/chat'
-import {
-  emptyProjectContext,
-  readProjectContext,
-  writeProjectContext,
-  type ChatProjectContext,
-} from '@/modules/chat/services/project-context'
 import {
   useOverviewStore,
   type OverviewProjectSubTab,
   type OverviewRoadmapFilter,
 } from '../app/store'
 import {
-  listPodFolderContents,
   useOverviewAutonomy,
+  useOverviewLiveSubscriptions,
+  usePodProjectFolders,
   useProjectTrackMutations,
   useProjectTracks,
   type OverviewAiDecisionItem,
-  type PodContainerEntry,
 } from '../data/overview-collections'
 import {
   readTrackChecklist,
@@ -61,7 +49,10 @@ import {
   projectTrackStatusSummary,
   type OverviewTaskLike,
 } from '../domain/overview-model'
+import { OverviewAutonomyPanel } from './OverviewAutonomyPanel'
 import { OverviewListPane } from './OverviewListPane'
+import { ProjectRoadmapMarkdownCard } from './ProjectRoadmapMarkdownCard'
+import { ProjectWikiTab } from './ProjectWikiTab'
 
 export interface OverviewContentPaneProps {
   compact?: boolean
@@ -73,8 +64,8 @@ export interface OverviewContentPaneProps {
 
 const SUB_TABS: Array<{ id: OverviewProjectSubTab; label: string }> = [
   { id: 'roadmap', label: '路线图' },
-  { id: 'files', label: '文件夹' },
-  { id: 'context', label: '说明与记忆' },
+  { id: 'autonomy', label: '自动审批' },
+  { id: 'wiki', label: '知识百科' },
 ]
 
 function approvalTitle(approval: ApprovalRow): string {
@@ -102,251 +93,6 @@ function ownerHealthCopy(track: Pick<ProjectTrackRow, 'ownerSessionRef' | 'owner
   if (!track.ownerSessionRef) return '未指派'
   if (track.ownerSessionHealth === 'needs_handoff') return '需要重新交接'
   return '熟悉上下文 · 可直接续聊'
-}
-
-function ProjectFilesTab({
-  workspaceUri,
-  onOpenInFiles,
-}: {
-  workspaceUri: string
-  onOpenInFiles?: (workspaceUri: string) => void
-}) {
-  const { session } = useSession()
-  const [entries, setEntries] = useState<PodContainerEntry[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    if (!session.fetch || !workspaceUri) {
-      setEntries([])
-      return undefined
-    }
-    setLoading(true)
-    setError(null)
-    void listPodFolderContents({ containerUri: workspaceUri, authFetch: session.fetch })
-      .then((next) => {
-        if (active) setEntries(next)
-      })
-      .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : '没能读取项目文件夹')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => { active = false }
-  }, [session.fetch, workspaceUri])
-
-  return (
-    <div data-testid="overview-files-tab" className="space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-foreground">项目里的文件</p>
-          <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{workspaceUri}</p>
-        </div>
-        {onOpenInFiles ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs [@media(pointer:coarse)]:min-h-10"
-            onClick={() => onOpenInFiles(workspaceUri)}
-          >
-            <span>在「文件」中打开</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        ) : null}
-      </div>
-
-      {loading ? (
-        <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          正在读取文件夹…
-        </div>
-      ) : error ? (
-        <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
-      ) : entries.length === 0 ? (
-        <div className="rounded-md border border-border/70 bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">
-          <FolderOpen className="mx-auto mb-2 h-8 w-8 text-muted-foreground/40" aria-hidden="true" />
-          这个文件夹里还没有内容
-        </div>
-      ) : (
-        <div className="divide-y divide-border/50 rounded-md border border-border/70">
-          {entries.map((item) => (
-            <div key={item.url} data-testid="overview-file-entry" className="flex items-center gap-2.5 px-3 py-2.5 text-sm">
-              {item.isContainer ? (
-                <Folder className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              ) : (
-                <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              )}
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ProjectContextTab({ workspaceUri }: { workspaceUri: string }) {
-  const { db } = useSolidDatabase()
-  const requestRef = useRef(0)
-  const [context, setContext] = useState<ChatProjectContext>(() => emptyProjectContext(workspaceUri))
-  const [persisted, setPersisted] = useState<ChatProjectContext>(() => emptyProjectContext(workspaceUri))
-  const [memoryDraft, setMemoryDraft] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    if (!db || !workspaceUri) return
-    const id = requestRef.current + 1
-    requestRef.current = id
-    setLoading(true)
-    setError(null)
-    try {
-      const next = await readProjectContext({ db, workspaceUri })
-      if (requestRef.current === id) {
-        setContext(next)
-        setPersisted(next)
-      }
-    } catch (reason) {
-      if (requestRef.current === id) {
-        setError(reason instanceof Error ? reason.message : '没能读取说明与记忆')
-      }
-    } finally {
-      if (requestRef.current === id) setLoading(false)
-    }
-  }, [db, workspaceUri])
-
-  useEffect(() => {
-    void load()
-    return () => { requestRef.current += 1 }
-  }, [load])
-
-  const save = async () => {
-    if (!db) {
-      setError('当前空间还没有准备好')
-      return
-    }
-    setSaving(true)
-    setError(null)
-    try {
-      const saved = await writeProjectContext({ db, previous: persisted, context })
-      setContext(saved)
-      setPersisted(saved)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '没能保存说明与记忆')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div data-testid="overview-context-tab" className="space-y-4 p-4">
-      <div>
-        <p className="text-sm font-medium text-foreground">项目说明与记忆</p>
-        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{workspaceUri}</p>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          正在读取…
-        </div>
-      ) : (
-        <>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-foreground">项目说明</span>
-            <Textarea
-              value={context.instructions}
-              onChange={(event) => setContext((current) => ({ ...current, instructions: event.target.value }))}
-              placeholder="写下你的目标、偏好和要注意的事"
-              className="min-h-24 text-sm"
-            />
-          </label>
-
-          <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                共享记忆
-              </h3>
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={context.memoryEnabled}
-                  onChange={(event) => setContext((current) => ({ ...current, memoryEnabled: event.target.checked }))}
-                />
-                让助手记住这些
-              </label>
-            </div>
-            <div className="flex gap-2">
-              <Input
-                value={memoryDraft}
-                onChange={(event) => setMemoryDraft(event.target.value)}
-                placeholder="记下一条重要约定"
-                className="h-8 text-xs"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="添加记忆"
-                disabled={!memoryDraft.trim()}
-                onClick={() => {
-                  const text = memoryDraft.trim()
-                  if (!text) return
-                  setContext((current) => ({
-                    ...current,
-                    memories: [...current.memories, { id: crypto.randomUUID(), text, createdAt: new Date().toISOString() }],
-                  }))
-                  setMemoryDraft('')
-                }}
-                className="h-8 w-8 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-            <div className="space-y-1.5">
-              {context.memories.map((memory) => (
-                <div key={memory.id} className="flex items-start gap-2 rounded-md border border-border/70 px-3 py-2 text-xs">
-                  <span className="min-w-0 flex-1 whitespace-pre-wrap">{memory.text}</span>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    aria-label="删除记忆"
-                    onClick={() => setContext((current) => ({
-                      ...current,
-                      memories: current.memories.filter((entry) => entry.id !== memory.id),
-                    }))}
-                    className="h-6 w-6 shrink-0 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </Button>
-                </div>
-              ))}
-              {context.memories.length === 0 ? (
-                <p className="py-3 text-center text-xs text-muted-foreground">还没有记下什么</p>
-              ) : null}
-            </div>
-          </section>
-
-          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-
-          <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={saving} onClick={() => void save()} className="h-8 gap-1.5 text-xs [@media(pointer:coarse)]:min-h-10">
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              保存
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  )
 }
 
 function TrackDetailPanel({
@@ -804,15 +550,41 @@ export function OverviewContentPane({
   const projectSubTab = useOverviewStore((state) => state.projectSubTab)
   const roadmapFilter = useOverviewStore((state) => state.roadmapFilter)
   const compactLevel = useOverviewStore((state) => state.compactLevel)
+  const selectProject = useOverviewStore((state) => state.selectProject)
   const selectTrack = useOverviewStore((state) => state.selectTrack)
   const setProjectSubTab = useOverviewStore((state) => state.setProjectSubTab)
   const setRoadmapFilter = useOverviewStore((state) => state.setRoadmapFilter)
   const goBackCompact = useOverviewStore((state) => state.goBackCompact)
 
-  const { data: tracks = [] } = useProjectTracks(selectedProjectUri)
+  useOverviewLiveSubscriptions()
+
+  const {
+    data: tracks = [],
+    isLoading: tracksLoading,
+    isError: tracksError,
+    refetch: refetchTracks,
+  } = useProjectTracks(selectedProjectUri)
+  const { data: allTracks = [] } = useProjectTracks()
   const { createTrack } = useProjectTrackMutations()
   const { data: rawThreads = [] } = useThreadIndex()
   const autonomy = useOverviewAutonomy(selectedProjectUri)
+
+  const extraWorkspaceUris = useMemo(() => [
+    ...allTracks.map((track) => track.workspace),
+    ...rawThreads.map((thread) => thread.workspace),
+    ...tasks.map((task) => task.workspace),
+  ], [allTracks, rawThreads, tasks])
+
+  const { folders } = usePodProjectFolders(extraWorkspaceUris)
+
+  // Auto-select the first project on desktop so the right pane is never blank when projects exist.
+  useEffect(() => {
+    if (compact || selectedProjectUri || compactLevel === 'uncategorized') return
+    const first = folders[0]
+    if (first?.uri) {
+      selectProject(first.uri)
+    }
+  }, [compact, compactLevel, folders, selectProject, selectedProjectUri])
 
   const [newTrackTitle, setNewTrackTitle] = useState('')
   const [newTrackStage, setNewTrackStage] = useState<ProjectTrackStage>('planned')
@@ -996,6 +768,19 @@ export function OverviewContentPane({
                 ))}
               </div>
             ) : null}
+            {onOpenInFiles ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+                onClick={() => onOpenInFiles(selectedProjectUri)}
+              >
+                <span className="hidden sm:inline">在「文件」中打开</span>
+                <span className="sm:hidden">文件</span>
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </Button>
+            ) : null}
             {compact ? compactNavigation : null}
           </div>
         </div>
@@ -1026,12 +811,34 @@ export function OverviewContentPane({
         ) : null}
 
         <ScrollArea className="min-h-0 flex-1">
-          {projectSubTab === 'files' ? (
-            <ProjectFilesTab workspaceUri={selectedProjectUri} onOpenInFiles={onOpenInFiles} />
-          ) : projectSubTab === 'context' ? (
-            <ProjectContextTab workspaceUri={selectedProjectUri} />
+          {projectSubTab === 'autonomy' ? (
+            <OverviewAutonomyPanel workspaceUri={selectedProjectUri} embedded />
+          ) : projectSubTab === 'wiki' ? (
+            <ProjectWikiTab workspaceUri={selectedProjectUri} onOpenInFiles={onOpenInFiles} />
           ) : (
             <div data-testid="overview-roadmap-tab" className="space-y-4 p-4">
+              {tracksError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    没能读取路线图进度
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 px-2 text-xs"
+                    onClick={() => void refetchTracks?.()}
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    重试
+                  </Button>
+                </div>
+              ) : null}
+
               {/* 4-cell universal stats */}
               <div className="grid grid-cols-4 gap-2">
                 {[
@@ -1200,8 +1007,13 @@ export function OverviewContentPane({
 
               {/* 4-stage track rows */}
               <div className="space-y-2">
-                {filteredTracks.length === 0 ? (
-                  <div className="rounded-md border border-border/60 bg-muted/15 px-4 py-8 text-center text-xs text-muted-foreground">
+                {tracksLoading && tracks.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 rounded-md border border-border/60 bg-muted/15 px-4 py-6 text-xs text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    正在读取路线图进度…
+                  </div>
+                ) : filteredTracks.length === 0 ? (
+                  <div className="rounded-md border border-border/60 bg-muted/15 px-4 py-6 text-center text-xs text-muted-foreground">
                     这个筛选下暂时没有事项
                   </div>
                 ) : filteredTracks.map((track) => {
@@ -1253,6 +1065,12 @@ export function OverviewContentPane({
                   )
                 })}
               </div>
+
+              {/* Inline preview of /projects/<slug>/ROADMAP.md when present */}
+              <ProjectRoadmapMarkdownCard
+                workspaceUri={selectedProjectUri}
+                onOpenInFiles={onOpenInFiles}
+              />
             </div>
           )}
         </ScrollArea>

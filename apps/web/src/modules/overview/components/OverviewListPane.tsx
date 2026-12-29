@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Folder, FolderPlus, Inbox, Loader2, Plus, X } from 'lucide-react'
+import { AlertCircle, Folder, FolderPlus, Inbox, Loader2, Plus, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -8,6 +8,7 @@ import { useThreadIndex } from '@/modules/chat'
 import { useOverviewStore } from '../app/store'
 import {
   useOverviewAutonomy,
+  useOverviewLiveSubscriptions,
   usePodProjectFolders,
   useProjectTracks,
 } from '../data/overview-collections'
@@ -33,7 +34,14 @@ export function OverviewListPane({
   const selectProject = useOverviewStore((state) => state.selectProject)
   const selectUncategorized = useOverviewStore((state) => state.selectUncategorized)
 
-  const { data: tracks = [], isLoading: tracksLoading } = useProjectTracks()
+  useOverviewLiveSubscriptions()
+
+  const {
+    data: tracks = [],
+    isLoading: tracksLoading,
+    isError: tracksError,
+    refetch: refetchTracks,
+  } = useProjectTracks()
   const { data: rawThreads = [] } = useThreadIndex()
   const autonomy = useOverviewAutonomy()
 
@@ -47,6 +55,8 @@ export function OverviewListPane({
     podBaseUrl,
     folders,
     isLoading: foldersLoading,
+    isError: foldersError,
+    refetch: refetchFolders,
     createProjectFolder,
     isCreatingFolder,
   } = usePodProjectFolders(extraWorkspaceUris)
@@ -120,6 +130,11 @@ export function OverviewListPane({
 
   const isUncategorizedActive = compactLevel === 'uncategorized' && !selectedProjectUri
   const isLoading = foldersLoading || tracksLoading
+  const hasLoadError = Boolean(foldersError || tracksError)
+  const handleRetryLoad = () => {
+    void refetchFolders?.()
+    void refetchTracks?.()
+  }
   const uncategorizedCount = grouped.uncategorized.threads.length
     + grouped.uncategorized.tasks.length
     + grouped.uncategorized.pendingApprovals.length
@@ -133,7 +148,7 @@ export function OverviewListPane({
         data-testid="overview-list-header"
         className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-layout-list-header px-3"
       >
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">总览</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">项目</span>
         <div className="flex shrink-0 items-center gap-1">
           <Button
             type="button"
@@ -187,6 +202,34 @@ export function OverviewListPane({
       ) : null}
 
       <ScrollArea className="min-h-0 flex-1">
+        {hasLoadError ? (
+          <div
+            role="alert"
+            data-testid="overview-list-error"
+            className="mx-3 my-2 flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {foldersError && tracksError
+                  ? '没能读取项目与进度'
+                  : foldersError
+                    ? '没能读取项目文件夹'
+                    : '没能读取项目进度'}
+              </span>
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 shrink-0 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-10"
+              onClick={handleRetryLoad}
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              重试
+            </Button>
+          </div>
+        ) : null}
         {isLoading && grouped.projects.length === 0 ? (
           <div className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -195,9 +238,11 @@ export function OverviewListPane({
         ) : (
           <div role="listbox" aria-label="项目列表" className="divide-y divide-border/30">
             {grouped.projects.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                还没有项目，点右上角 + 建一个吧
-              </div>
+              hasLoadError ? null : (
+                <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                  还没有项目，点右上角 + 建一个吧
+                </div>
+              )
             ) : (
               grouped.projects.map((project) => {
                 const isActive = selectedProjectUri === project.uri

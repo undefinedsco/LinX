@@ -10,10 +10,14 @@ const mockDeleteTrack = vi.fn()
 const mockMarkReviewed = vi.fn()
 const mockRevokeGrant = vi.fn()
 const mockResolveApproval = vi.fn()
-const mockListPodFolderContents = vi.fn()
+const mockCreateGrant = vi.fn()
+const mockListProjectWikiDocs = vi.fn()
+const mockReadPodTextFile = vi.fn()
+const mockWritePodMarkdownFile = vi.fn()
 const mockReadProjectContext = vi.fn()
 const mockWriteProjectContext = vi.fn()
 const mockUseProjectTracks = vi.fn()
+const mockUsePodProjectFolders = vi.fn()
 const mockUseOverviewAutonomy = vi.fn()
 
 vi.mock('@/providers/solid-session-context', () => ({
@@ -28,6 +32,10 @@ vi.mock('@/modules/chat', () => ({
   useThreadIndex: () => ({ data: [{ id: 'temp-1', title: '临时对话', workspace: null }] }),
 }))
 
+vi.mock('@/modules/chat/components/Markdown', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-preview">{content}</div>,
+}))
+
 vi.mock('@/modules/chat/services/project-context', () => ({
   emptyProjectContext: (workspace: string) => ({ workspace, instructions: '', memoryEnabled: true, memories: [] }),
   readProjectContext: (...args: unknown[]) => mockReadProjectContext(...args),
@@ -35,7 +43,11 @@ vi.mock('@/modules/chat/services/project-context', () => ({
 }))
 
 vi.mock('../data/overview-collections', () => ({
-  listPodFolderContents: (...args: unknown[]) => mockListPodFolderContents(...args),
+  useOverviewLiveSubscriptions: () => undefined,
+  listProjectWikiDocs: (...args: unknown[]) => mockListProjectWikiDocs(...args),
+  readPodTextFile: (...args: unknown[]) => mockReadPodTextFile(...args),
+  writePodMarkdownFile: (...args: unknown[]) => mockWritePodMarkdownFile(...args),
+  usePodProjectFolders: () => mockUsePodProjectFolders(),
   useProjectTracks: () => mockUseProjectTracks(),
   useOverviewAutonomy: () => mockUseOverviewAutonomy(),
   useProjectTrackMutations: () => ({
@@ -78,7 +90,7 @@ const GRANT = {
   id: 'grant-1',
   title: '允许整理资料夹',
   target: PROJECT_URI,
-  action: 'write',
+  action: 'organize',
 }
 
 const AI_DECISION = {
@@ -105,24 +117,44 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
       roadmapFilter: 'all',
       compactLevel: 'track',
     })
-    mockUseProjectTracks.mockReturnValue({ data: [TRACK], isLoading: false })
+    mockUsePodProjectFolders.mockReturnValue({
+      podBaseUrl: POD,
+      folders: [{ uri: PROJECT_URI, name: 'home' }],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+    mockUseProjectTracks.mockReturnValue({
+      data: [TRACK],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
     mockUseOverviewAutonomy.mockReturnValue({
       pendingDecisions: [{ id: 'p-1', toolName: '确认定金金额', status: 'pending', target: PROJECT_URI }],
       aiDecisions: [AI_DECISION],
       grants: [GRANT],
       grantUseCounts: new Map([['grant-1', 3]]),
       isLoading: false,
+      isError: false,
       actions: {
         markReviewed: { mutate: mockMarkReviewed, isPending: false },
         revokeGrant: { mutate: mockRevokeGrant, isPending: false },
         takeOver: { mutate: vi.fn(), isPending: false },
         resolveApproval: { mutate: mockResolveApproval, isPending: false },
+        createGrant: { mutateAsync: mockCreateGrant, isPending: false },
       },
     })
-    mockListPodFolderContents.mockResolvedValue([
-      { url: `${PROJECT_URI}quotes/`, name: 'quotes', isContainer: true },
-      { url: `${PROJECT_URI}budget.md`, name: 'budget.md', isContainer: false },
+    mockListProjectWikiDocs.mockResolvedValue([
+      { url: `${PROJECT_URI}wiki/decisions.md`, name: 'decisions.md', relativePath: 'wiki/decisions.md', extension: '.md' },
+      { url: `${PROJECT_URI}ROADMAP.md`, name: 'ROADMAP.md', relativePath: 'ROADMAP.md', extension: '.md' },
     ])
+    mockReadPodTextFile.mockImplementation(async ({ url }: { url: string }) => {
+      if (url.endsWith('ROADMAP.md')) return '# 项目路线图\n\n- 完成硬装选材'
+      if (url.endsWith('decisions.md')) return '# 决策记录\n\n选定哑光砖'
+      return null
+    })
+    mockWritePodMarkdownFile.mockResolvedValue(undefined)
     mockReadProjectContext.mockResolvedValue({
       workspace: PROJECT_URI,
       instructions: '优先考虑环保材料。',
@@ -132,9 +164,13 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     mockWriteProjectContext.mockImplementation(async ({ context }: { context: unknown }) => context)
   })
 
-  it('uses universal non-technical copy across 路线图, 文件夹, and 说明与记忆 sub-tabs', async () => {
+  it('renders 路线图 (with ROADMAP.md preview), 自动审批, and 知识百科 sub-tabs with non-technical copy', async () => {
     const onOpenInFiles = vi.fn()
     render(<OverviewContentPane onOpenInFiles={onOpenInFiles} />)
+
+    expect(screen.getByRole('tab', { name: '路线图' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '自动审批' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '知识百科' })).toBeInTheDocument()
 
     expect(screen.getByTestId('overview-roadmap-tab')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '#硬装' })).toBeInTheDocument()
@@ -143,17 +179,86 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     expect(screen.getByTestId('overview-ai-decisions-strip')).toHaveTextContent('AI 已代决 (1) · 未打扰你')
     expect(screen.getByText('熟悉上下文 · 可直接续聊')).toBeInTheDocument()
     expect(screen.getByText('上次交接要点：已挑出两款候选')).toBeInTheDocument()
+    expect(await screen.findByTestId('overview-roadmap-markdown-card')).toHaveTextContent('完成硬装选材')
     expect(screen.queryByText(/staging|发版|SuperAgent|热会话|Verifier/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: '文件夹' }))
-    expect(await screen.findByText('budget.md')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '在「文件」中打开' }))
-    expect(onOpenInFiles).toHaveBeenCalledWith(PROJECT_URI)
+    fireEvent.click(screen.getByRole('tab', { name: '自动审批' }))
+    expect(screen.getByTestId('overview-autonomy-panel')).toBeInTheDocument()
+    expect(screen.getByText('哪些可以自己批（1）')).toBeInTheDocument()
+    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
 
-    fireEvent.click(screen.getByRole('tab', { name: '说明与记忆' }))
+    fireEvent.click(screen.getByRole('tab', { name: '知识百科' }))
+    expect(await screen.findByRole('button', { name: 'wiki/decisions.md' })).toBeInTheDocument()
+    expect(await screen.findByText(/选定哑光砖/)).toBeInTheDocument()
     expect(await screen.findByDisplayValue('优先考虑环保材料。')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(mockWriteProjectContext).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getAllByRole('button', { name: '在「文件」中打开' })[0])
+    expect(onOpenInFiles).toHaveBeenCalledWith(PROJECT_URI)
+  })
+
+  it('creates a new wiki markdown doc under /wiki/ in 知识百科', async () => {
+    useOverviewStore.setState({ selectedTrackId: null, projectSubTab: 'wiki', compactLevel: 'project' })
+    render(<OverviewContentPane />)
+
+    await screen.findByRole('button', { name: 'wiki/decisions.md' })
+    fireEvent.click(screen.getByRole('button', { name: '新建百科' }))
+    fireEvent.change(screen.getByLabelText('百科标题'), { target: { value: 'tile guide' } })
+    fireEvent.change(screen.getByLabelText('百科内容'), { target: { value: '# Tile Guide\n\nMatte first' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存百科' }))
+
+    await waitFor(() => expect(mockWritePodMarkdownFile).toHaveBeenCalledWith(expect.objectContaining({
+      url: `${PROJECT_URI}wiki/tile-guide.md`,
+      parentContainerUri: `${PROJECT_URI}wiki/`,
+      content: '# Tile Guide\n\nMatte first',
+    })))
+  })
+
+  it('auto-selects the first project on desktop when none is selected', async () => {
+    useOverviewStore.setState({
+      selectedProjectUri: null,
+      selectedTrackId: null,
+      projectSubTab: 'roadmap',
+      compactLevel: 'projects',
+    })
+    render(<OverviewContentPane />)
+
+    await waitFor(() => expect(useOverviewStore.getState().selectedProjectUri).toBe(PROJECT_URI))
+  })
+
+  it('supports creating real auto-approval grant rules via preset and custom form', async () => {
+    mockCreateGrant.mockResolvedValue({ id: 'g-new' })
+    render(<OverviewAutonomyPanel workspaceUri={PROJECT_URI} />)
+
+    expect(screen.getByTestId('autonomy-ai-decision-row')).toHaveTextContent('符合你允许的规则')
+    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
+    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('已用 3 次')
+
+    // Preset matching existing organize grant is disabled; update-notes preset writes a real grant.
+    expect(screen.getByRole('button', { name: '整理项目文件夹' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '更新说明与笔记' }))
+    await waitFor(() => expect(mockCreateGrant).toHaveBeenCalledWith(expect.objectContaining({
+      target: PROJECT_URI,
+      action: 'write',
+      title: '更新说明与笔记',
+      riskCeiling: 'low',
+    })))
+
+    // Custom rule form
+    fireEvent.click(screen.getByRole('button', { name: '新增规则' }))
+    fireEvent.change(screen.getByLabelText('规则名称'), { target: { value: '自动汇总周报' } })
+    fireEvent.change(screen.getByLabelText('允许动作'), { target: { value: 'summarize' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存规则' }))
+    await waitFor(() => expect(mockCreateGrant).toHaveBeenCalledWith(expect.objectContaining({
+      title: '自动汇总周报',
+      action: 'summarize',
+      target: PROJECT_URI,
+      riskCeiling: 'low',
+    })))
+
+    fireEvent.click(screen.getByRole('button', { name: '收回' }))
+    expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)
   })
 
   it('supports AI decision review/revoke, owner conversation rotation, and owner !== reviewer guard', async () => {
@@ -194,16 +299,6 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     expect(useOverviewStore.getState().compactLevel).toBe('project')
   })
 
-  it('renders cross-project AI auto-decisions and authorization rules in OverviewAutonomyPanel', () => {
-    render(<OverviewAutonomyPanel />)
-    expect(screen.getByTestId('autonomy-ai-decision-row')).toHaveTextContent('符合你允许的规则')
-    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
-    expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('已用 3 次')
-
-    fireEvent.click(screen.getByRole('button', { name: '收回' }))
-    expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)
-  })
-
   it('filters pending tracks strictly to pending_decision or directly linked approvals', () => {
     const unrelatedTrack = {
       ...TRACK,
@@ -227,7 +322,7 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
       ownerSessionRef: 'https://pod.example/chat/linked-owner',
     }
     useOverviewStore.setState({ selectedTrackId: null, roadmapFilter: 'pending', compactLevel: 'project' })
-    mockUseProjectTracks.mockReturnValue({ data: [unrelatedTrack, pendingTrack, linkedTrack], isLoading: false })
+    mockUseProjectTracks.mockReturnValue({ data: [unrelatedTrack, pendingTrack, linkedTrack], isLoading: false, isError: false, refetch: vi.fn() })
     mockUseOverviewAutonomy.mockReturnValue({
       pendingDecisions: [
         { id: 'p-1', toolName: '确认定金金额', status: 'pending', target: PROJECT_URI, session: 'https://pod.example/chat/linked-owner' },
@@ -236,11 +331,13 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
       grants: [],
       grantUseCounts: new Map(),
       isLoading: false,
+      isError: false,
       actions: {
         markReviewed: { mutate: mockMarkReviewed, isPending: false },
         revokeGrant: { mutate: mockRevokeGrant, isPending: false },
         takeOver: { mutate: vi.fn(), isPending: false },
         resolveApproval: { mutate: mockResolveApproval, isPending: false },
+        createGrant: { mutateAsync: mockCreateGrant, isPending: false },
       },
     })
 

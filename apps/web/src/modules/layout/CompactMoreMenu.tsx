@@ -35,7 +35,7 @@ export interface CompactMoreMenuProps {
 
 /**
  * Narrow-viewport utility menu (⋯): holds secondary and demoted entries so the
- * mobile bottom bar stays strictly focused on 对话 / 文件 / 总览.
+ * mobile bottom bar stays strictly focused on 对话 / 文件 / 项目.
  */
 export function CompactMoreMenu({
   onNavigate,

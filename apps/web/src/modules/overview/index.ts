@@ -1,6 +1,8 @@
 export { OverviewListPane, type OverviewListPaneProps } from './components/OverviewListPane'
 export { OverviewContentPane, type OverviewContentPaneProps } from './components/OverviewContentPane'
 export { OverviewAutonomyPanel, type OverviewAutonomyPanelProps } from './components/OverviewAutonomyPanel'
+export { ProjectRoadmapMarkdownCard, type ProjectRoadmapMarkdownCardProps } from './components/ProjectRoadmapMarkdownCard'
+export { ProjectWikiTab, type ProjectWikiTabProps } from './components/ProjectWikiTab'
 export {
   useOverviewStore,
   type OverviewCompactLevel,
@@ -12,15 +14,21 @@ export {
   projectTrackCollection,
   initializeOverviewCollections,
   setOverviewDatabaseGetter,
+  useOverviewLiveSubscriptions,
   useProjectTracks,
   useProjectTrackMutations,
   usePodProjectFolders,
   useOverviewAutonomy,
   listPodProjectContainers,
   listPodFolderContents,
+  listProjectWikiDocs,
+  readPodTextFile,
+  writePodMarkdownFile,
+  type CreateAutoApprovalGrantInput,
   type CreateProjectTrackInput,
   type OverviewAiDecisionItem,
   type PodContainerEntry,
+  type ProjectWikiDocEntry,
 } from './data/overview-collections'
 export {
   projectTrackResource,

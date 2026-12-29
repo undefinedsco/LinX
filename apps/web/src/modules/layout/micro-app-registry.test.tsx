@@ -11,6 +11,16 @@ describe('microAppRegistry', () => {
     expect(microAppRegistry.files.header.moduleTitle).not.toContain('话题')
   })
 
+  it('registers the 3rd primary entry as projects (项目) and drops legacy overview id', () => {
+    expect(microAppIds).toContain('projects')
+    expect(microAppIds).not.toContain('overview')
+    expect(isValidMicroAppId('projects')).toBe(true)
+    expect(isValidMicroAppId('overview')).toBe(false)
+    expect(microAppRegistry.projects.id).toBe('projects')
+    expect(microAppRegistry.projects.label).toBe('项目')
+    expect(microAppRegistry.projects.header.moduleTitle).toBe('项目')
+  })
+
   it('has no 我的 AI page: rail, registry and routes drop it (R6)', () => {
     expect(microAppIds).not.toContain('my-ai')
     expect(isValidMicroAppId('my-ai')).toBe(false)

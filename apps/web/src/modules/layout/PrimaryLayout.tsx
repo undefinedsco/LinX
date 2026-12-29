@@ -61,10 +61,10 @@ export function getMainPanelDefaultSize(isCompactViewport: boolean): '100%' | '8
 }
 
 /**
- * S0 rail: 聊天 / 总览 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
+ * S0 rail: 聊天 / 项目 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
  * 我的 AI is out of this round; working methods open in a dialog instead.
  */
-const primaryNavIds: MicroAppId[] = ['chat', 'overview', 'contacts', 'files', 'favorites']
+const primaryNavIds: MicroAppId[] = ['chat', 'projects', 'contacts', 'files', 'favorites']
 
 function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
@@ -364,7 +364,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const compactDetailActive = useShellStore((state) => state.compactDetailActive)
   const isInCompactSecondaryDetail = isCompactViewport && (
     (microAppId === 'chat' && Boolean(selectedChatId)) ||
-    (microAppId === 'overview' && overviewCompactLevel !== 'projects') ||
+    (microAppId === 'projects' && overviewCompactLevel !== 'projects') ||
     (microAppId === 'settings' && settingsCompactLevel === 'section') ||
     compactDetailActive
   )
@@ -395,7 +395,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     if (isCompactViewport && id === 'chat') {
       useChatStore.getState().selectChat(null)
     }
-    if (isCompactViewport && id === 'overview') {
+    if (isCompactViewport && id === 'projects') {
       useOverviewStore.getState().selectProject(null)
     }
     if (isCompactViewport) {

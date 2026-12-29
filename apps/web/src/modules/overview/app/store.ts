@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { ProjectTrackStage } from '../data/project-track-schema'
 
-export type OverviewProjectSubTab = 'roadmap' | 'files' | 'context'
+export type OverviewProjectSubTab = 'roadmap' | 'autonomy' | 'wiki'
 export type OverviewRoadmapFilter = 'all' | 'pending' | 'blocked' | ProjectTrackStage | `tag:${string}`
 export type OverviewCompactLevel = 'projects' | 'project' | 'track' | 'uncategorized'
 
