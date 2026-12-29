@@ -17,6 +17,9 @@ import { isSharedRoomChatRow, sharedRoomReferenceForSelection } from '../../data
 import {
   createHostHarnessConversation,
   isHostHarnessThread,
+  isHostHarnessThreadReadOnly,
+  type HostHarnessContinuationError,
+  type HostHarnessContinuationMode,
 } from './host-harness-conversation'
 import {
   createSharedRoomConversation,
@@ -80,6 +83,9 @@ export function useLocalChatRuntime({
   const [matrixAuthorizationError, setMatrixAuthorizationError] = useState<string | null>(null)
   const [matrixNativeGrantRequired, setMatrixNativeGrantRequired] = useState(false)
   const [isAuthorizingMatrix, setIsAuthorizingMatrix] = useState(false)
+  const [hostSessionContinuationError, setHostSessionContinuationError] = useState<HostHarnessContinuationError | null>(null)
+  const [retryingHostSessionMode, setRetryingHostSessionMode] = useState<HostHarnessContinuationMode | null>(null)
+  const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
   const selectedChatRow = (chatQuery.data ?? []).find(
@@ -91,6 +97,7 @@ export function useLocalChatRuntime({
     (thread: { id?: string }) => thread.id === selectedThreadId,
   ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
   const isHostHarness = Boolean(!isSharedRoom && isHostHarnessThread(selectedThreadRow, selectedChatRow))
+  const hostSessionReadOnly = Boolean(isHostHarness && isHostHarnessThreadReadOnly(selectedThreadRow))
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
   knownThreadsRef.current = threadsQuery.data
@@ -269,6 +276,37 @@ export function useLocalChatRuntime({
     },
     fetch: (input: RequestInfo | URL, init?: RequestInit) => sharedSessionRef.current.fetch(input, init),
   } as Session), [])
+  const takeContinuationModeOverride = useCallback(() => {
+    const mode = pendingContinuationModeRef.current
+    pendingContinuationModeRef.current = null
+    return mode ?? undefined
+  }, [])
+  const handleContinuationFailure = useCallback((error: HostHarnessContinuationError) => {
+    setHostSessionContinuationError(error)
+    setRetryingHostSessionMode(null)
+  }, [])
+  const handleContinuationSuccess = useCallback(() => {
+    setHostSessionContinuationError(null)
+    setRetryingHostSessionMode(null)
+  }, [])
+  const dismissHostSessionContinuationError = useCallback(() => {
+    setHostSessionContinuationError(null)
+    setRetryingHostSessionMode(null)
+    pendingContinuationModeRef.current = null
+  }, [])
+  const prepareHostSessionContinuationRetry = useCallback((mode: HostHarnessContinuationMode): string | null => {
+    if (!hostSessionContinuationError?.prompt) return null
+    pendingContinuationModeRef.current = mode
+    setRetryingHostSessionMode(mode)
+    return hostSessionContinuationError.prompt
+  }, [hostSessionContinuationError])
+
+  useEffect(() => {
+    setHostSessionContinuationError(null)
+    setRetryingHostSessionMode(null)
+    pendingContinuationModeRef.current = null
+  }, [selectedChatId, selectedThreadId])
+
   const hostHarnessConversation = useMemo(() => {
     if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
     return createHostHarnessConversation({
@@ -277,8 +315,11 @@ export function useLocalChatRuntime({
       threadId: selectedThreadId,
       podBaseUrl,
       matrixAccess: stableMatrixAccess,
+      takeModeOverride: takeContinuationModeOverride,
+      onContinuationFailure: handleContinuationFailure,
+      onContinuationSuccess: handleContinuationSuccess,
     })
-  }, [isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess])
+  }, [handleContinuationFailure, handleContinuationSuccess, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -379,6 +420,11 @@ export function useLocalChatRuntime({
     conversation: sharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
     isHostHarness,
+    hostSessionReadOnly,
+    hostSessionContinuationError,
+    retryingHostSessionMode,
+    dismissHostSessionContinuationError,
+    prepareHostSessionContinuationRetry,
     authFetch,
     threadAttachments,
     setThreadAttachments,

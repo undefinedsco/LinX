@@ -3,6 +3,8 @@ export type ConversationBannerKind =
   | 'matrix-authorization'
   | 'offline'
   | 'load-error'
+  | 'host-session-continuation'
+  | 'host-session-readonly'
   | 'reconnect'
 
 export interface ConversationBannerState {
@@ -10,6 +12,8 @@ export interface ConversationBannerState {
   matrixAuthorizationRequired: boolean
   online: boolean
   loadError: boolean
+  hostSessionContinuationError?: boolean
+  hostSessionReadOnly?: boolean
   reconnectStatus: 'idle' | 'syncing' | 'error'
 }
 
@@ -19,6 +23,8 @@ export function selectConversationBanner(state: ConversationBannerState): Conver
   if (state.matrixAuthorizationRequired) return 'matrix-authorization'
   if (!state.online) return 'offline'
   if (state.loadError) return 'load-error'
+  if (state.hostSessionContinuationError) return 'host-session-continuation'
+  if (state.hostSessionReadOnly) return 'host-session-readonly'
   if (state.reconnectStatus !== 'idle') return 'reconnect'
   return null
 }

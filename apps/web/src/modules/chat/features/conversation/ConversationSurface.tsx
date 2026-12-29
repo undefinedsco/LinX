@@ -199,26 +199,25 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     matrixAuthorizationRequired: runtime.matrixAuthorizationRequired,
     online,
     loadError,
+    hostSessionContinuationError: Boolean(runtime.hostSessionContinuationError),
+    hostSessionReadOnly: runtime.hostSessionReadOnly,
     reconnectStatus: runtime.reconnectStatus,
   })
+  const retryHostContinuation = useCallback((mode: 'resume' | 'fork') => {
+    const prompt = runtime.prepareHostSessionContinuationRetry?.(mode)
+    if (prompt) (runtimeRef.current as unknown as { thread?: { append?: (text: string) => void } } | null)?.thread?.append?.(prompt)
+  }, [runtime])
+  const effectiveSendDisabled = props.sendDisabled || Boolean(runtime.hostSessionReadOnly)
 
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
-      <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} />
+      <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} onRetryHostSessionContinuation={retryHostContinuation} />
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>
           <ComposerToolsContext.Provider value={composerTools}>
           <AssistantRuntimeProvider runtime={assistantRuntime}>
-            <ConversationThread
-              chatId={props.selectedChatId}
-              threadId={props.selectedThreadId}
-              sendDisabled={props.sendDisabled}
-              isLoadingHistory={!firstLoadDone}
-              welcome={props.welcome}
-              pendingComposerDraft={props.pendingComposerDraft}
-              onComposerDraftApplied={props.onComposerDraftApplied}
-            />
+            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={effectiveSendDisabled} disabledReason={runtime.hostSessionReadOnly ? '此会话为只读记录，暂不支持续聊' : undefined} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
             <ConversationDialogs
               session={props.session}
               db={runtime.db}

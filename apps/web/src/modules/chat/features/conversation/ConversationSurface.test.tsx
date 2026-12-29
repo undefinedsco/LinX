@@ -117,11 +117,19 @@ const conversationBackend = {
   },
 }
 
+import { HostHarnessContinuationError, type HostHarnessContinuationMode } from './host-harness-conversation'
+
 const localRuntimeMock = {
   db: {},
   localFetch: { conversation: conversationBackend },
   conversation: conversationBackend,
   isSharedRoom: false,
+  isHostHarness: false,
+  hostSessionReadOnly: false,
+  hostSessionContinuationError: null as HostHarnessContinuationError | null,
+  retryingHostSessionMode: null as HostHarnessContinuationMode | null,
+  dismissHostSessionContinuationError: vi.fn(),
+  prepareHostSessionContinuationRetry: vi.fn((_mode: HostHarnessContinuationMode) => null as string | null),
   authFetch: vi.fn(),
   threadAttachments: [],
   setThreadAttachments: vi.fn(),
@@ -165,6 +173,12 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     useSendThreadRolloverMock.mockClear()
     readChatHistoryCacheMock.mockClear()
     writeChatHistoryCacheMock.mockClear()
+    localRuntimeMock.hostSessionReadOnly = false
+    localRuntimeMock.hostSessionContinuationError = null
+    localRuntimeMock.retryingHostSessionMode = null
+    localRuntimeMock.dismissHostSessionContinuationError.mockReset()
+    localRuntimeMock.prepareHostSessionContinuationRetry.mockReset()
+    localRuntimeMock.prepareHostSessionContinuationRetry.mockReturnValue(null)
     runRequests.length = 0
     let seq = 0
     nextStreamEvents = () => {
@@ -351,5 +365,56 @@ describe('ConversationSurface persistent tools & inline errors', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(backendLoadSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables composer with readonly placeholder and shows readonly banner for non-resumable host sessions', () => {
+    localRuntimeMock.hostSessionReadOnly = true
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_ro"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    expect(screen.getByTestId('host-session-readonly-banner')).toHaveTextContent('此会话为只读记录，不支持直接续聊')
+    const input = screen.getByLabelText('消息')
+    expect(input).toBeDisabled()
+    expect(input).toHaveAttribute('placeholder', '此会话为只读记录，暂不支持续聊')
+  })
+
+  it('triggers fork continuation retry from the session_busy banner', async () => {
+    localRuntimeMock.hostSessionContinuationError = new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt: '继续刚才的分析',
+      canFork: true,
+      message: 'busy',
+      status: 409,
+    })
+    localRuntimeMock.prepareHostSessionContinuationRetry.mockReturnValue('继续刚才的分析')
+
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_busy"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+    expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('fork')
+    await waitFor(() => expect(runRequests).toHaveLength(1))
+    expect(runRequests[0]).toMatchObject({
+      type: 'threads.add_user_message',
+      params: { input: { content: [{ type: 'input_text', text: '继续刚才的分析' }] } },
+    })
   })
 })
