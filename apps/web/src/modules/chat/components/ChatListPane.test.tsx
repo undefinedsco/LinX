@@ -28,6 +28,7 @@ vi.mock('../store', () => ({
 const mutations = {
   updateChat: { mutateAsync: vi.fn(), isPending: false },
   deleteChat: { mutateAsync: vi.fn(), isPending: false },
+  setThreadSuperAgent: { mutateAsync: vi.fn(), isPending: false },
 }
 const mockUseChatList = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
 const mockUseThreadIndex = vi.fn(() => ({ data: [] as any[], isLoading: false, error: null, refetch: vi.fn() }))
@@ -371,7 +372,7 @@ describe('ChatListPane', () => {
     expect(selectChat).toHaveBeenLastCalledWith('b')
   })
 
-  it('drills ChatListPane into a WeChat-style Level 2 list for a multi-session worker chat', () => {
+  it('drills ChatListPane into a WeChat-style Level 2 list for a multi-session worker chat', async () => {
     listState.entries = [
       entry({ id: 'hch_worker', title: 'Worker Surface', kind: 'assistant', isMultiSessionWorker: true }),
     ]
@@ -410,15 +411,33 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
 
     expect(screen.getByTestId('host-session-list-view')).toBeInTheDocument()
-    expect(screen.getByTestId('host-session-list-header')).toHaveClass('h-12')
+    const searchHeader = screen.getByTestId('host-session-search-header')
+    const breadcrumbHeader = screen.getByTestId('host-session-list-header')
+    expect(searchHeader).toHaveClass('h-12')
+    expect(breadcrumbHeader).toHaveClass('h-9')
+    expect(searchHeader.compareDocumentPosition(breadcrumbHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByText('Worker Surface')).toBeInTheDocument()
     expect(screen.getByLabelText('共 2 个会话')).toHaveTextContent('2')
+
+    // ⌘K focuses the Level 2 search input.
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    expect(screen.getByLabelText('搜索会话')).toHaveFocus()
 
     const rows = screen.getAllByTestId('host-session-row')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveClass('h-16')
     fireEvent.click(rows[0])
     expect(selectThread).toHaveBeenCalledWith('hs_1')
+
+    // Context menu toggles SuperAgent mark via mutation.
+    mutations.setThreadSuperAgent.mutateAsync.mockResolvedValue(undefined)
+    fireEvent.contextMenu(rows[0])
+    fireEvent.click(await screen.findByText('标记为 SuperAgent'))
+    await waitFor(() => expect(mutations.setThreadSuperAgent.mutateAsync).toHaveBeenCalledWith({
+      threadId: 'hs_1',
+      chatId: 'hch_worker',
+      isSuperAgent: true,
+    }))
 
     fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
     expect(selectChat).toHaveBeenCalledWith(null)

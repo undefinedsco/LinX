@@ -13,7 +13,7 @@ vi.mock('@inrupt/solid-client', async (importOriginal) => {
   }
 })
 
-import { chatCollection, initializeChatCollections } from './collections'
+import { chatCollection, chatOps, initializeChatCollections, threadCollection } from './collections'
 
 const POD_URL = 'https://node.example/alice/'
 const WEB_ID = 'https://id.example/alice/profile/card#me'
@@ -216,5 +216,47 @@ describe('chat metadata hydration', () => {
 
     expect(hydrated?.metadata).toEqual({ hideableAsWorker: true })
     expect(getSolidDatasetSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists SuperAgent mark in metadata.linx while preserving protocols.hostHarness and updatedAt', async () => {
+    const originalUpdatedAt = new Date('2026-12-20T08:00:00.000Z')
+    const threadId = 'c-host/index.ttl#hs_1'
+    const updateById = vi.fn(async () => null)
+    const db = {
+      ...createHydrationDb([], (async () => new Response('', { status: 404 })) as typeof fetch),
+      updateById,
+      findById: vi.fn(async () => null),
+    }
+
+    await initializeChatCollections(db as any)
+    await threadCollection.preload()
+    ;(threadCollection.utils as { writeUpsert?: (row: Record<string, unknown>) => void }).writeUpsert?.({
+      id: threadId,
+      parent: `${POD_URL}.data/chat/c-host/index.ttl#this`,
+      title: '调度会话',
+      status: 'active',
+      updatedAt: originalUpdatedAt,
+      metadata: {
+        protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
+        linx: { keepMe: 'yes' },
+      },
+    })
+
+    await chatOps.setThreadSuperAgent(threadId, 'c-host/index.ttl#this', true)
+
+    expect(updateById).toHaveBeenCalledTimes(1)
+    const updatePayload = (updateById.mock.calls[0] as unknown[])[2] as Record<string, unknown>
+    expect(updatePayload).toEqual({
+      metadata: {
+        protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
+        linx: { keepMe: 'yes', role: 'superagent' },
+      },
+    })
+    expect('updatedAt' in updatePayload).toBe(false)
+    expect(threadCollection.get(threadId)?.updatedAt).toEqual(originalUpdatedAt)
+    expect(threadCollection.get(threadId)?.metadata).toEqual({
+      protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
+      linx: { keepMe: 'yes', role: 'superagent' },
+    })
   })
 })
