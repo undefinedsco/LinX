@@ -92,11 +92,11 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     await loginToSeededXpod(page, runtime)
 
-    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 总览
+    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 项目
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible({ timeout: 20_000 })
     const tabLabels = await nav.getByRole('button').allTextContents()
-    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '总览'])
+    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '项目'])
     await expectNoHorizontalOverflow(page)
 
     // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 3-tab bar hidden)
