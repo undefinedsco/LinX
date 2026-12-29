@@ -53,7 +53,7 @@ export { LINX_ASSISTANT_DISPLAY_NAME, displayAssistantName } from '@/lib/assista
 const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
   ? import.meta.env.BASE_URL
   : '/'
-export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = `${viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`}linx-logo.png`
+export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = `${viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`}linx-logo.svg`
 
 export function avatarTextFor(kind: ChatIdentityKind, title: string): string {
   if (kind === 'assistant') return 'AI'

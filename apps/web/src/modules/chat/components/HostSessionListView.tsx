@@ -24,7 +24,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import type { ChatIdentityKind } from '../domain/chat-list-model'
 import {
   HOST_SESSION_STATUS_LABELS,
   filterHostSessionThreads,
@@ -34,7 +33,6 @@ import {
   type HostSessionStatus,
 } from '../domain/host-session-chat'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
-import { IdentityAvatar } from '../ui/IdentityAvatar'
 
 const STATUS_DOT_CLASSES: Partial<Record<HostSessionStatus, string>> = {
   active: 'bg-emerald-500',
@@ -43,9 +41,6 @@ const STATUS_DOT_CLASSES: Partial<Record<HostSessionStatus, string>> = {
 
 export interface HostSessionListViewProps {
   chatTitle?: string | null
-  avatarKind?: ChatIdentityKind
-  avatarText?: string
-  avatarUrl?: string | null
   threads: ReadonlyArray<HostSessionMetadataCandidate>
   selectedThreadId?: string | null
   isLoading?: boolean
@@ -59,9 +54,6 @@ export interface HostSessionListViewProps {
 
 export function HostSessionListView({
   chatTitle,
-  avatarKind = 'assistant',
-  avatarText = 'AI',
-  avatarUrl = null,
   threads,
   selectedThreadId = null,
   isLoading = false,
@@ -226,7 +218,6 @@ export function HostSessionListView({
                       : 'hover:bg-layout-list-hover',
                   )}
                 >
-                  <IdentityAvatar kind={avatarKind} text={avatarText} avatarUrl={avatarUrl} size="list" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
