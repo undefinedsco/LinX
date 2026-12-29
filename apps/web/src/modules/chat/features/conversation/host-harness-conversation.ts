@@ -21,6 +21,75 @@ export const DEFAULT_HOST_HARNESS_WAIT_MS = 25_000
 export const DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS = 2_000
 export const DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS = 180_000
 
+const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
+  ? import.meta.env.BASE_URL
+  : '/'
+const assetBasePrefix = viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`
+
+export interface HostHarnessIconEntry {
+  readonly iconUrl: string
+  readonly aliases: readonly string[]
+}
+
+/**
+ * Single declarative map of host-harness identifiers to static square SVG icons.
+ * Adding a new harness only requires adding an entry here.
+ */
+export const HOST_HARNESS_ICON_MAP: readonly HostHarnessIconEntry[] = [
+  {
+    iconUrl: `${assetBasePrefix}icons/harness-codex.svg`,
+    aliases: ['codex', 'codex-cli', 'openai-codex'],
+  },
+  {
+    iconUrl: `${assetBasePrefix}icons/harness-claude-code.svg`,
+    aliases: ['claude-code', 'claude code', 'claude_code', 'claude'],
+  },
+  {
+    iconUrl: `${assetBasePrefix}icons/harness-antigravity.svg`,
+    aliases: ['antigravity', 'anti-gravity'],
+  },
+] as const
+
+const HARNESS_ICON_BY_ALIAS: ReadonlyMap<string, string> = new Map(
+  HOST_HARNESS_ICON_MAP.flatMap((entry) => entry.aliases.map((alias) => [alias, entry.iconUrl] as const)),
+)
+
+function normalizeHarnessKey(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return normalized.length > 0 ? normalized : null
+}
+
+/**
+ * Resolves a host-harness chat's static SVG icon from the declarative
+ * `HOST_HARNESS_ICON_MAP`. Structured metadata fields take priority, with exact
+ * normalized title lookup as fallback for legacy cached entries.
+ */
+export function resolveHostHarnessIconUrl(input: {
+  metadata?: Record<string, unknown> | string | null
+  title?: string | null
+} | null | undefined): string | null {
+  if (!input) return null
+  const meta = parseMetadataRecord(input.metadata)
+  const protocol = readHostHarnessRecord(meta)
+  const candidates = [
+    protocol?.harnessId,
+    protocol?.harness,
+    protocol?.harnessName,
+    meta?.harnessId,
+    meta?.harness,
+    meta?.harnessName,
+    input.title,
+  ]
+  for (const candidate of candidates) {
+    const key = normalizeHarnessKey(candidate)
+    if (!key) continue
+    const matched = HARNESS_ICON_BY_ALIAS.get(key)
+    if (matched) return matched
+  }
+  return null
+}
+
 export type HostHarnessContinuationMode = 'resume' | 'fork'
 
 export type HostHarnessContinuationErrorCode =

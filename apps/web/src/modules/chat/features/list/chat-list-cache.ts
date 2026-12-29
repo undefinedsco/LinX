@@ -1,4 +1,5 @@
 import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, type ChatListEntry } from '../../domain/chat-list-model'
+import { resolveHostHarnessIconUrl } from '../conversation/host-harness-conversation'
 
 const STORAGE_KEY = 'linx:chat-list-cache:v1'
 const MAX_ACCOUNTS = 4
@@ -88,7 +89,12 @@ export function readChatListCache(
         || entry.avatarUrl?.endsWith('/linx-logo.png')
       )
         ? LINX_ASSISTANT_DEFAULT_AVATAR_URL
-        : entry.avatarUrl
+        : !entry.avatarUrl
+          && !entry.isProtected
+          && entry.kind === 'assistant'
+          && entry.isMultiSessionWorker !== false
+          ? resolveHostHarnessIconUrl({ title: entry.title })
+          : entry.avatarUrl
       return {
         ...entry,
         ...(normalizedAvatarUrl !== undefined ? { avatarUrl: normalizedAvatarUrl } : {}),

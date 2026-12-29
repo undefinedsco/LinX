@@ -130,4 +130,37 @@ describe('useChatListEntries instant harness cache', () => {
       'harness-2/index.ttl#this',
     ])
   })
+
+  it('assigns declarative harness SVG icon URLs to multi-session worker chats without custom avatars', () => {
+    mockChatQuery.mockReturnValue({
+      data: [
+        {
+          id: SECRETARY_ID,
+          title: 'LinX 助手',
+          metadata: { linx: { role: 'secretary' } },
+        },
+        {
+          id: 'harness-codex/index.ttl#this',
+          title: 'Codex',
+          metadata: { source: 'host-harness', surfaceRole: 'worker', harnessId: 'codex' },
+        },
+        {
+          id: 'harness-custom/index.ttl#this',
+          title: 'Other Worker',
+          metadata: { source: 'host-harness', surfaceRole: 'worker' },
+        },
+      ],
+      isLoading: false,
+      isReady: true,
+      isError: false,
+      hasFetchedFromPod: true,
+      refetch: vi.fn(),
+    })
+
+    const { result } = renderHook(() => useChatListEntries())
+    const byId = new Map(result.current.entries.map((entry) => [entry.id, entry]))
+    expect(byId.get(SECRETARY_ID)?.avatarUrl).toBe('/linx-logo.svg')
+    expect(byId.get('harness-codex/index.ttl#this')?.avatarUrl).toBe('/icons/harness-codex.svg')
+    expect(byId.get('harness-custom/index.ttl#this')?.avatarUrl).toBeNull()
+  })
 })

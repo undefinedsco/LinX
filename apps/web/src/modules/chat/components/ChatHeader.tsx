@@ -39,6 +39,7 @@ import { hasMemberRoles } from '../domain/chat-identity'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
+import { resolveHostHarnessIconUrl } from '../features/conversation/host-harness-conversation'
 import { isSharedRoomChatRow } from '../data/shared-room-runtime'
 import { readMatrixRoomId } from '../data/matrix-service'
 import {
@@ -185,7 +186,11 @@ export function ChatHeader() {
   const displayName = isAssistant ? displayAssistantName(storedName) : (contactLabel || storedName)
   const headerDisplayTitle = activeHostSessionMeta?.title || displayName
   const headerAvatarUrl = resolvedAgent?.avatarUrl?.trim()
-    || (isSecretaryChat ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : undefined)
+    || (isSecretaryChat
+      ? LINX_ASSISTANT_DEFAULT_AVATAR_URL
+      : isMultiSessionWorker
+        ? resolveHostHarnessIconUrl({ metadata: chat?.metadata, title: displayName }) ?? undefined
+        : undefined)
   const threadSchedule = useThreadSchedule(isAssistant ? selectedThreadId : null)
   const scheduleLabel = useMemo(
     () => describeScheduleRepeat(threadSchedule.schedule)?.label ?? null,
