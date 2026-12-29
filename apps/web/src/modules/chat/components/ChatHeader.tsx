@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from '@/providers/solid-session-context'
-import { Bot, ChevronLeft, Star } from 'lucide-react'
+import { Bot, ChevronLeft, Star, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
@@ -35,15 +35,19 @@ import {
 import { agentCollection } from '../contacts-port'
 import { useEntity } from '@/lib/data/use-entity'
 import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, avatarTextFor, displayAssistantName } from '../domain/chat-list-model'
+import { hasMemberRoles } from '../domain/chat-identity'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
+import { isSharedRoomChatRow } from '../data/shared-room-runtime'
+import { readMatrixRoomId } from '../data/matrix-service'
 import {
   normalizeAIConfigProviderId,
   normalizeAIConfigResourceId,
   contactResource,
   agentResource,
   isAgentContact,
+  isGroupContact,
 } from '@undefineds.co/models'
 import { DEFAULT_LINX_PLATFORM_MODEL_ID, LINX_PLATFORM_PROVIDER_ID, findAgentProviderForModel, getAgentProviderInfo, normalizeChatModelId } from '@/lib/agent-providers'
 import { formatLoginErrorForUser } from '@/modules/login/error-messages'
@@ -118,6 +122,7 @@ export function ChatHeader() {
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
   const selectThread = useChatStore((state) => state.selectThread)
+  const requestInviteLinks = useChatStore((state) => state.requestInviteLinks)
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false)
   const [isModelDialogOpen, setIsModelDialogOpen] = useState(false)
   const isCompactViewport = useCompactViewport()
@@ -153,10 +158,16 @@ export function ChatHeader() {
     [chat?.participants],
   )
   const counterparts = participantList.filter((participant) => participant !== session.info.webId)
-  const isGroup = counterparts.length > 1
-  const memberCount = Math.max(participantList.length, counterparts.length + 1)
   const contactUri = getPrimaryParticipantUri(chat, session.info.webId)
   const { data: contact, refresh: refreshContact } = useEntity(contactResource, contactUri)
+  const isGroup = counterparts.length > 1 || hasMemberRoles(chat?.metadata) || Boolean(contact && isGroupContact(contact))
+  const memberCount = Math.max(participantList.length, counterparts.length + 1)
+  const canManageInviteLinks = Boolean(
+    chat
+    && isGroup
+    && !isSharedRoomChatRow(chat)
+    && readMatrixRoomId(chat.metadata),
+  )
   const agentUri = contact && isAgentContact(contact) ? contact.about : null
   const { data: agent, refresh: refreshAgent } = useEntity(agentResource, agentUri)
   const stagedSecretaryAgent = isLinxDefaultSecretaryChat(chat)
@@ -447,6 +458,18 @@ export function ChatHeader() {
             <span className="px-1 text-sm font-medium text-foreground">对话</span>
           )}
         </div>
+        {canManageInviteLinks ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-2 h-8 shrink-0 gap-1.5 px-2.5 text-xs max-md:min-h-11 max-md:px-3"
+            onClick={requestInviteLinks}
+          >
+            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>邀请进群</span>
+          </Button>
+        ) : null}
       </div>
 
       <Dialog open={isAgentDialogOpen} onOpenChange={setIsAgentDialogOpen}>

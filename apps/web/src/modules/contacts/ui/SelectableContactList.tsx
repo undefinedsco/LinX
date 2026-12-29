@@ -40,7 +40,7 @@ export function SelectableContactList({
             value={search ?? ''}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="搜索联系人..."
-            className="pl-8 h-8 text-sm"
+            className="pl-8 h-8 text-sm max-md:min-h-11"
           />
         </div>
       )}
@@ -79,7 +79,7 @@ function SelectableItem({
       aria-checked={isSelected}
       onClick={onToggle}
       className={cn(
-        'flex w-full items-center gap-2.5 px-3 py-2 cursor-pointer text-left transition-colors',
+        'flex w-full items-center gap-2.5 px-3 py-2 cursor-pointer text-left transition-colors max-md:min-h-11',
         isSelected ? 'bg-primary/5' : 'hover:bg-muted/50'
       )}
     >

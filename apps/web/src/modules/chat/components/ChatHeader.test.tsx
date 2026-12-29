@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockToggleRightSidebar = vi.fn()
+const mockRequestInviteLinks = vi.fn()
 const mockSelectChat = vi.fn()
 const mockUpdateChat = vi.fn()
 const mockUpdateAgentProfile = vi.fn()
@@ -201,6 +202,16 @@ vi.mock('../data/shared-room-runtime', () => ({
   isSharedRoomChatRow: (chat: { metadata?: { sharedRoom?: unknown } | null } | null | undefined) => Boolean(chat?.metadata?.sharedRoom),
 }))
 
+vi.mock('../data/matrix-service', () => ({
+  readMatrixRoomId: (metadata: Record<string, unknown> | null | undefined) => {
+    const protocols = metadata?.protocols as { matrix?: { roomId?: string } } | undefined
+    if (typeof protocols?.matrix?.roomId === 'string' && protocols.matrix.roomId.length > 0) {
+      return protocols.matrix.roomId
+    }
+    return typeof metadata?.roomId === 'string' && metadata.roomId.length > 0 ? metadata.roomId : null
+  },
+}))
+
 vi.mock('@undefineds.co/models', () => ({
   extractAIConfigProviderId: (value: string) => value || null,
   extractAIConfigResourceId: (value: string) => value || null,
@@ -211,6 +222,8 @@ vi.mock('@undefineds.co/models', () => ({
   agentResource: { name: 'agent' },
   isAgentContact: (contact: { contactType?: string; rdfType?: string } | null | undefined) =>
     contact?.contactType === 'agent' || contact?.rdfType === 'https://vocab.undefineds.co/AgentContact',
+  isGroupContact: (contact: { rdfType?: string } | null | undefined) =>
+    contact?.rdfType === 'https://undefineds.co/ns#GroupContact',
 }))
 
 import { ChatHeader, buildChatModelOptions } from './ChatHeader'
@@ -227,6 +240,7 @@ describe('ChatHeader', () => {
       selectThread: mockSelectThread,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
 
@@ -288,6 +302,7 @@ describe('ChatHeader', () => {
       selectThread: mockSelectThread,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
     mockUseThreadList.mockReturnValue({
@@ -311,6 +326,7 @@ describe('ChatHeader', () => {
       selectThread: mockSelectThread,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
     mockSchedule.mockReturnValueOnce({ schedule: { scheduleKind: 'cron', cron: '0 9 * * 1' }, runs: [], setAutoRun: vi.fn(), setRepeat: vi.fn() })
@@ -349,6 +365,7 @@ describe('ChatHeader', () => {
       selectThread: mockSelectThread,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
 
@@ -539,6 +556,7 @@ describe('ChatHeader', () => {
       selectChat: mockSelectChat,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
     mockUseEntity.mockReturnValue({ data: null, refresh: vi.fn().mockResolvedValue(undefined) })
@@ -642,6 +660,7 @@ describe('ChatHeader', () => {
       selectThread: mockSelectThread,
       showRightSidebar: false,
       toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
       executionConditionsRequest: conditionsRequest,
     }))
 
@@ -649,5 +668,71 @@ describe('ChatHeader', () => {
 
     expect(screen.getByText('常驻调度')).toBeInTheDocument()
     expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
+  })
+
+  it('classifies a 1-member owner-only Matrix group as a group and exposes 邀请进群 CTA', () => {
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'matrix-solo/index.ttl#this',
+        title: '新建邀请群',
+        participants: ['https://user.example/profile/card#me'],
+        metadata: {
+          protocol: 'matrix',
+          roomId: '!solo:pod.example',
+          memberRoles: {
+            'https://user.example/profile/card#me': 'owner',
+          },
+        },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'matrix-solo/index.ttl#this',
+      selectedThreadId: null,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    mockUseEntity.mockReturnValue({ data: null, refresh: vi.fn().mockResolvedValue(undefined) })
+
+    render(<ChatHeader />)
+
+    expect(screen.getByText('新建邀请群')).toBeInTheDocument()
+    expect(screen.getByText('1 人')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '邀请进群' }))
+    expect(mockRequestInviteLinks).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides 邀请进群 button for joined shared rooms (non-owner)', () => {
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'shared-1',
+        title: '外部群聊',
+        participants: ['https://user.example/profile/card#me', 'https://other.example/card#me', 'https://third.example/card#me'],
+        metadata: {
+          protocol: 'matrix',
+          roomId: '!shared:owner.example',
+          sharedRoom: { roomId: '!shared:owner.example' },
+        },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'shared-1',
+      selectedThreadId: null,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    mockUseEntity.mockReturnValue({ data: null, refresh: vi.fn().mockResolvedValue(undefined) })
+
+    render(<ChatHeader />)
+
+    expect(screen.getByText('外部群聊')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '邀请进群' })).not.toBeInTheDocument()
   })
 })

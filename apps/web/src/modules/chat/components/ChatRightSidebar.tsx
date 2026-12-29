@@ -59,6 +59,8 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
   const requestExecutionConditions = useChatStore((state) => state.requestExecutionConditions)
+  const inviteLinksRequest = useChatStore((state) => state.inviteLinksRequest)
+  const consumeInviteLinksRequest = useChatStore((state) => state.consumeInviteLinksRequest)
 
   const { chat, identity, agent, agentId, lookup, isSecretary } = useChatIdentity(selectedChatId)
   const mutations = useChatMutations()
@@ -175,7 +177,7 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                     type="button"
                     aria-label="邀请"
                     onClick={() => { setInvitees([]); setInviteOpen(true) }}
-                    className="flex min-w-0 flex-col items-center gap-1 text-[11px] text-primary"
+                    className="flex min-w-0 flex-col items-center gap-1 text-[11px] text-primary max-md:min-h-11"
                   >
                     <span className="flex h-10 w-10 items-center justify-center rounded-md border border-dashed border-primary/60 text-lg">+</span>
                     邀请
@@ -193,6 +195,8 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                   roomId={matrixRoomId}
                   roomName={identity.name}
                   storageBinding={podBaseUrl}
+                  openRequest={inviteLinksRequest}
+                  onOpenRequestConsumed={consumeInviteLinksRequest}
                 />
               ) : null}
             </>
