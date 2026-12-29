@@ -117,7 +117,20 @@ const conversationBackend = {
   },
 }
 
-import { HostHarnessContinuationError, type HostHarnessContinuationMode } from './host-harness-conversation'
+import {
+  HostHarnessContinuationError,
+  type HostHarnessContinuationMode,
+  type HostHarnessControlCapabilities,
+} from './host-harness-conversation'
+import type { HostSessionControlMode } from './HostSessionControlBar'
+
+const defaultHostCaps: HostHarnessControlCapabilities = {
+  isReadOnly: false,
+  resumable: true,
+  canTakeover: true,
+  canFork: true,
+  sessionStatus: 'active',
+}
 
 const localRuntimeMock = {
   db: {},
@@ -125,7 +138,10 @@ const localRuntimeMock = {
   conversation: conversationBackend,
   isSharedRoom: false,
   isHostHarness: false,
+  hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
+  hostSessionControlMode: 'resume' as HostSessionControlMode,
+  setHostSessionControlMode: vi.fn(),
   hostSessionContinuationError: null as HostHarnessContinuationError | null,
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
   dismissHostSessionContinuationError: vi.fn(),
@@ -174,7 +190,11 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     useSendThreadRolloverMock.mockClear()
     readChatHistoryCacheMock.mockClear()
     writeChatHistoryCacheMock.mockClear()
+    localRuntimeMock.isHostHarness = false
+    localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
+    localRuntimeMock.hostSessionControlMode = 'resume'
+    localRuntimeMock.setHostSessionControlMode.mockReset()
     localRuntimeMock.hostSessionContinuationError = null
     localRuntimeMock.retryingHostSessionMode = null
     localRuntimeMock.dismissHostSessionContinuationError.mockReset()
@@ -369,9 +389,19 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     expect(backendLoadSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('disables composer with readonly placeholder and shows readonly banner for non-resumable host sessions', () => {
+  it('renders control bar on read-only host sessions and unlocks composer when switching to FORK mode', () => {
+    localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionReadOnly = true
-    render(
+    localRuntimeMock.hostSessionCapabilities = {
+      isReadOnly: true,
+      resumable: false,
+      canTakeover: false,
+      canFork: true,
+      sessionStatus: 'completed',
+    }
+    localRuntimeMock.hostSessionControlMode = 'view-only'
+
+    const { rerender } = render(
       <ConversationSurface
         session={fakeSession}
         selectedThreadId="hs_ro"
@@ -383,17 +413,39 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       />,
     )
 
-    expect(screen.getByTestId('host-session-readonly-banner')).toHaveTextContent('此会话为只读记录，不支持直接续聊')
+    expect(screen.getByTestId('host-session-control-bar')).toHaveTextContent('此会话为只读记录，仅实时同步')
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
     const input = screen.getByLabelText('消息')
     expect(input).toBeDisabled()
-    expect(input).toHaveAttribute('placeholder', '此会话为只读记录，暂不支持续聊')
+    expect(input).toHaveAttribute('placeholder', '此会话为只读记录，点击上方「FORK 出来」可新开分支继续')
+
+    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
+    expect(localRuntimeMock.setHostSessionControlMode).toHaveBeenCalledWith('fork')
+
+    localRuntimeMock.hostSessionControlMode = 'fork'
+    rerender(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_ro"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+    expect(screen.getByTestId('host-session-fork-pill')).toHaveTextContent('FORK 模式 · 将新开可续聊分支')
+    expect(screen.getByLabelText('消息')).not.toBeDisabled()
+    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '输入消息，带着当前上下文 FORK 出新会话…')
   })
 
-  it('triggers fork continuation retry from the session_busy banner', async () => {
+  it('triggers fork continuation retry and takeover confirmation from the session_busy banner', async () => {
+    localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionContinuationError = new HostHarnessContinuationError({
       code: 'session_busy',
       prompt: '继续刚才的分析',
       canFork: true,
+      canTakeover: true,
       message: 'busy',
       status: 409,
     })
@@ -411,13 +463,17 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
     expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('fork')
     await waitFor(() => expect(runRequests).toHaveLength(1))
     expect(runRequests[0]).toMatchObject({
       type: 'threads.add_user_message',
       params: { input: { content: [{ type: 'input_text', text: '继续刚才的分析' }] } },
     })
+
+    fireEvent.click(screen.getByRole('button', { name: '杀掉接过来' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认接管' }))
+    expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('takeover')
   })
 
   it('does not leak retrying mode when thread.append is absent and rolls back on synchronous throw', async () => {
@@ -462,7 +518,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
           sendDisabled={false}
         />,
       )
-      fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+      fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
       expect(localRuntimeMock.prepareHostSessionContinuationRetry).not.toHaveBeenCalled()
       view.unmount()
 
@@ -479,7 +535,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
           sendDisabled={false}
         />,
       )
-      fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+      fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
       expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('fork')
       expect(localRuntimeMock.rollbackHostSessionContinuationRetry).toHaveBeenCalledTimes(1)
       expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', description: '暂时无法重试续聊，请稍后重试。' })

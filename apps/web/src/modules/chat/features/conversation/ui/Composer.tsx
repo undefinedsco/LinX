@@ -88,7 +88,7 @@ function useSlashMenu(allowRelay: boolean) {
 }
 
 /** WeChat-style composer: single-row bar + `+` drawer on mobile, flat desktop box with slim top toolbar. */
-export function Composer({ disabled, disabledReason, citation }: { disabled?: boolean; disabledReason?: string; citation?: ComposerCitation | null }) {
+export function Composer({ disabled, disabledReason, placeholder, citation }: { disabled?: boolean; disabledReason?: string; placeholder?: string; citation?: ComposerCitation | null }) {
   const running = useAuiState((state) => state.thread.isRunning)
   const dictating = useAuiState((state) => state.composer.dictation != null)
   const { webSearch, setWebSearch, imageGeneration, setImageGeneration } = useComposerTools()
@@ -263,7 +263,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               onKeyDown={slash.onKeyDown}
               maxRows={5}
               aria-label="消息"
-              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : '消息'}
+              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : placeholder ?? '消息'}
               disabled={disabled}
               className={WECHAT_COMPOSER_INPUT_CLASS}
             />

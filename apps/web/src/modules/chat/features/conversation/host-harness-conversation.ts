@@ -21,7 +21,15 @@ export const DEFAULT_HOST_HARNESS_WAIT_MS = 25_000
 export const DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS = 2_000
 export const DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS = 180_000
 
-export type HostHarnessContinuationMode = 'resume' | 'fork'
+export type HostHarnessContinuationMode = 'resume' | 'takeover' | 'fork'
+
+export interface HostHarnessControlCapabilities {
+  isReadOnly: boolean
+  resumable: boolean
+  canTakeover: boolean
+  canFork: boolean
+  sessionStatus: string | null
+}
 
 export type HostHarnessContinuationErrorCode =
   | 'session_busy'
@@ -34,12 +42,14 @@ export class HostHarnessContinuationError extends Error {
   public readonly code: HostHarnessContinuationErrorCode
   public readonly prompt: string
   public readonly canFork: boolean
+  public readonly canTakeover: boolean
   public readonly status?: number
 
   constructor(params: {
     code: HostHarnessContinuationErrorCode
     prompt: string
     canFork: boolean
+    canTakeover?: boolean
     message: string
     status?: number
   }) {
@@ -48,6 +58,7 @@ export class HostHarnessContinuationError extends Error {
     this.code = params.code
     this.prompt = params.prompt
     this.canFork = params.canFork
+    this.canTakeover = params.canTakeover ?? false
     this.status = params.status
   }
 }
@@ -70,6 +81,7 @@ export interface HostHarnessConversationOptions {
   onContinuationFailure?: (error: HostHarnessContinuationError) => void
   onContinuationSuccess?: () => void
   onContinuationSettled?: () => void
+  onForkedThreadCreated?: (forkedThreadId: string, forkedThreadIri?: string) => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -126,6 +138,63 @@ export function isHostHarnessThreadReadOnly(
     ? protocol.resumable
     : root?.resumable
   return raw === false || raw === 'false'
+}
+
+function parseOptionalBoolean(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value
+  if (value === 'true') return true
+  if (value === 'false') return false
+  return undefined
+}
+
+function readOptionalCapabilityFlag(
+  records: ReadonlyArray<Record<string, unknown> | null>,
+  key: string,
+): boolean | undefined {
+  for (const record of records) {
+    if (!record || !(key in record) || record[key] === undefined) continue
+    const parsed = parseOptionalBoolean(record[key])
+    if (parsed !== undefined) return parsed
+  }
+  return undefined
+}
+
+function readOptionalTrimmedString(
+  records: ReadonlyArray<Record<string, unknown> | null>,
+  keys: readonly string[],
+): string | null {
+  for (const record of records) {
+    if (!record) continue
+    for (const key of keys) {
+      const value = record[key]
+      if (typeof value === 'string' && value.trim()) return value.trim()
+    }
+  }
+  return null
+}
+
+/**
+ * Declarative control capabilities for a host-harness session read strictly
+ * from structured metadata (never from harness IDs or filenames).
+ */
+export function getHostHarnessControlCapabilities(
+  thread: HostHarnessMetadataCandidate | null | undefined,
+  chat?: HostHarnessMetadataCandidate | null,
+): HostHarnessControlCapabilities {
+  const threadProtocol = readHostHarnessRecord(thread?.metadata)
+  const threadRoot = parseMetadataRecord(thread?.metadata)
+  const chatProtocol = readHostHarnessRecord(chat?.metadata)
+  const chatRoot = parseMetadataRecord(chat?.metadata)
+  const sources = [threadProtocol, threadRoot, chatProtocol, chatRoot]
+  const isReadOnly = isHostHarnessThreadReadOnly(thread)
+  const resumable = !isReadOnly
+  const canFork = readOptionalCapabilityFlag(sources, 'canFork') ?? true
+  const canTakeover = readOptionalCapabilityFlag(sources, 'canTakeover') ?? !isReadOnly
+  const sessionStatus = readOptionalTrimmedString(
+    [threadProtocol, threadRoot],
+    ['sessionStatus', 'status'],
+  )
+  return { isReadOnly, resumable, canTakeover, canFork, sessionStatus }
 }
 
 function safeOrigin(url: string | null | undefined): string | null {
@@ -199,9 +268,13 @@ async function readJsonSafely(response: Response): Promise<Record<string, unknow
 function extractErrorDetails(payload: Record<string, unknown> | null): {
   code?: string
   message?: string
+  canFork?: boolean
+  canTakeover?: boolean
 } {
   if (!payload) return {}
   const nested = parseMetadataRecord(payload.error)
+  const capabilities = parseMetadataRecord(payload.capabilities)
+    ?? parseMetadataRecord(nested?.capabilities)
   const code = typeof nested?.code === 'string'
     ? nested.code
     : typeof payload.error === 'string'
@@ -216,9 +289,13 @@ function extractErrorDetails(payload: Record<string, unknown> | null): {
       : typeof payload.error === 'string' && payload.error.trim()
         ? payload.error.trim()
         : undefined
+  const canFork = parseOptionalBoolean(capabilities?.canFork)
+  const canTakeover = parseOptionalBoolean(capabilities?.canTakeover)
   return {
     ...(code ? { code } : {}),
     ...(message ? { message } : {}),
+    ...(canFork !== undefined ? { canFork } : {}),
+    ...(canTakeover !== undefined ? { canTakeover } : {}),
   }
 }
 
@@ -227,14 +304,17 @@ function createContinuationError(params: {
   status?: number
   code?: string
   message?: string
+  canFork?: boolean
+  canTakeover?: boolean
   fallbackMessage?: string
 }): HostHarnessContinuationError {
-  const { prompt, status, code, message, fallbackMessage } = params
+  const { prompt, status, code, message, canFork, canTakeover, fallbackMessage } = params
   if (status === 409 || code === 'session_busy' || code === 'busy') {
     return new HostHarnessContinuationError({
       code: 'session_busy',
       prompt,
-      canFork: true,
+      canFork: canFork ?? true,
+      canTakeover: canTakeover ?? true,
       message: HOST_HARNESS_SESSION_BUSY_MESSAGE,
       status,
     })
@@ -243,7 +323,8 @@ function createContinuationError(params: {
     return new HostHarnessContinuationError({
       code: 'device_offline',
       prompt,
-      canFork: false,
+      canFork: canFork ?? false,
+      canTakeover: canTakeover ?? false,
       message: HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
       status,
     })
@@ -252,7 +333,8 @@ function createContinuationError(params: {
     return new HostHarnessContinuationError({
       code: 'session_identity_conflict',
       prompt,
-      canFork: true,
+      canFork: canFork ?? true,
+      canTakeover: canTakeover ?? false,
       message: message || HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
       status,
     })
@@ -261,7 +343,8 @@ function createContinuationError(params: {
     return new HostHarnessContinuationError({
       code: 'expired',
       prompt,
-      canFork: false,
+      canFork: canFork ?? false,
+      canTakeover: canTakeover ?? false,
       message: message || HOST_HARNESS_EXPIRED_MESSAGE,
       status,
     })
@@ -269,11 +352,34 @@ function createContinuationError(params: {
   return new HostHarnessContinuationError({
     code: 'execution_failed',
     prompt,
-    canFork: false,
+    canFork: canFork ?? false,
+    canTakeover: canTakeover ?? false,
     message: fallbackMessage
       ?? (message || (status ? `宿主机续聊请求失败（HTTP ${status}）。` : '宿主机续聊执行失败，请稍后重试。')),
     status,
   })
+}
+
+function extractForkedThreadInfo(payload: Record<string, unknown> | null): {
+  forkedThreadId: string
+  forkedThreadIri?: string
+} | null {
+  if (!payload) return null
+  const result = parseMetadataRecord(payload.result)
+  const rawId = typeof result?.forkedThreadId === 'string'
+    ? result.forkedThreadId
+    : typeof payload.forkedThreadId === 'string'
+      ? payload.forkedThreadId
+      : ''
+  const forkedThreadId = rawId.trim()
+  if (!forkedThreadId) return null
+  const rawIri = typeof result?.forkedThreadIri === 'string'
+    ? result.forkedThreadIri
+    : typeof payload.forkedThreadIri === 'string'
+      ? payload.forkedThreadIri
+      : ''
+  const forkedThreadIri = rawIri.trim()
+  return forkedThreadIri ? { forkedThreadId, forkedThreadIri } : { forkedThreadId }
 }
 
 function extractReplyText(payload: Record<string, unknown> | null): string {
@@ -357,6 +463,7 @@ export function createHostHarnessConversation(
     onContinuationFailure,
     onContinuationSuccess,
     onContinuationSettled,
+    onForkedThreadCreated,
   } = options
 
   async function* executeContinuation(
@@ -395,13 +502,23 @@ export function createHostHarnessConversation(
     const payload = await readJsonSafely(response)
     if (signal?.aborted) throw createAbortError()
     if (response.status === 409) {
-      fail(createContinuationError({ prompt, status: 409 }))
+      const details = extractErrorDetails(payload)
+      fail(createContinuationError({
+        prompt,
+        status: 409,
+        code: details.code,
+        message: details.message,
+        canFork: details.canFork,
+        canTakeover: details.canTakeover,
+      }))
     }
 
     if (response.status === 200) {
       const replyText = extractReplyText(payload)
+      const forked = extractForkedThreadInfo(payload)
       onContinuationSuccess?.()
       yield* yieldAssistantReply(threadId, replyText)
+      if (forked) onForkedThreadCreated?.(forked.forkedThreadId, forked.forkedThreadIri)
       return
     }
 
@@ -436,15 +553,25 @@ export function createHostHarnessConversation(
         const pollPayload = await readJsonSafely(pollResponse)
         if (signal?.aborted) throw createAbortError()
         if (pollResponse.status === 409) {
-          fail(createContinuationError({ prompt, status: 409 }))
+          const details = extractErrorDetails(pollPayload)
+          fail(createContinuationError({
+            prompt,
+            status: 409,
+            code: details.code,
+            message: details.message,
+            canFork: details.canFork,
+            canTakeover: details.canTakeover,
+          }))
         }
         if (!pollResponse.ok) {
-          const { code, message } = extractErrorDetails(pollPayload)
+          const { code, message, canFork, canTakeover } = extractErrorDetails(pollPayload)
           fail(createContinuationError({
             prompt,
             status: pollResponse.status,
             code,
             message,
+            canFork,
+            canTakeover,
             fallbackMessage: message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`,
           }))
         }
@@ -456,15 +583,24 @@ export function createHostHarnessConversation(
 
         const jobStatus = typeof job.status === 'string' ? job.status : ''
         if (jobStatus === 'completed') {
+          const forked = extractForkedThreadInfo(job)
           onContinuationSuccess?.()
           yield* yieldAssistantReply(threadId, extractReplyText(job))
+          if (forked) onForkedThreadCreated?.(forked.forkedThreadId, forked.forkedThreadIri)
           return
         }
         if (jobStatus === 'busy') {
-          fail(createContinuationError({ prompt, code: 'busy' }))
+          const details = extractErrorDetails(job)
+          fail(createContinuationError({
+            prompt,
+            code: 'busy',
+            message: details.message,
+            canFork: details.canFork,
+            canTakeover: details.canTakeover,
+          }))
         }
         if (jobStatus === 'failed') {
-          const { code, message } = extractErrorDetails(job)
+          const { code, message, canFork, canTakeover } = extractErrorDetails(job)
           const preservedCode = code === 'session_identity_conflict' || code === 'session_busy' || code === 'busy' || code === 'expired'
             ? code
             : 'execution_failed'
@@ -472,6 +608,8 @@ export function createHostHarnessConversation(
             prompt,
             code: preservedCode,
             message,
+            canFork,
+            canTakeover,
             fallbackMessage: preservedCode === 'execution_failed'
               ? (message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
               : undefined,
@@ -486,8 +624,8 @@ export function createHostHarnessConversation(
       }
     }
 
-    const { code, message } = extractErrorDetails(payload)
-    fail(createContinuationError({ prompt, status: response.status, code, message }))
+    const { code, message, canFork, canTakeover } = extractErrorDetails(payload)
+    fail(createContinuationError({ prompt, status: response.status, code, message, canFork, canTakeover }))
     } finally {
       onContinuationSettled?.()
     }
