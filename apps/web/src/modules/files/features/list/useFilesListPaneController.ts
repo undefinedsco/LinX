@@ -21,7 +21,7 @@ import {
   type FilesBrowserScopeId,
 } from '../../domain/list/list-view-model'
 import { resolveFilesListOpenDecision, type FilesListOpenTrigger } from '../../domain/list/list-open'
-import { navigateFilesBack } from '../../app/useFilesHistorySync'
+import { navigateFilesBack, navigateToFilesBreadcrumb } from '../../app/useFilesHistorySync'
 import {
   buildFolderBreadcrumbs,
   projectCurrentFolderPath,
@@ -220,8 +220,13 @@ export function useFilesListPaneController(options?: {
 
   const navigateToBreadcrumb = useCallback((crumb: FolderBreadcrumbItem) => {
     if (crumb.isCurrent) return
-    navigateToBreadcrumbStore({ treeNodeId: crumb.treeNodeId, containerUri: crumb.containerUri })
-  }, [navigateToBreadcrumbStore])
+    navigateToFilesBreadcrumb({
+      compact,
+      target: { treeNodeId: crumb.treeNodeId, containerUri: crumb.containerUri },
+      folderHistory,
+      navigateToBreadcrumb: navigateToBreadcrumbStore,
+    })
+  }, [compact, folderHistory, navigateToBreadcrumbStore])
 
   const stepBackFolder = useCallback(() => {
     if (folderHistory.length > 0) {

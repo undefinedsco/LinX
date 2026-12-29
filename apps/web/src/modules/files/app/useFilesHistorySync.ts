@@ -36,6 +36,12 @@ function cloneBaseHistoryState(state: unknown): Record<string, unknown> {
   return {}
 }
 
+function buildBaseHistoryStateWithoutNav(): Record<string, unknown> {
+  const next = cloneBaseHistoryState(window.history.state)
+  delete next[LINX_FILES_NAV_STATE_KEY]
+  return next
+}
+
 function buildNextHistoryState(payload: FilesNavHistoryPayload): Record<string, unknown> {
   return {
     ...cloneBaseHistoryState(window.history.state),
@@ -48,6 +54,56 @@ function resolveFilesNavDepth(state: {
   folderHistoryLength: number
 }): number {
   return (state.selectedFileId ? 1 : 0) + state.folderHistoryLength
+}
+
+export function findBreadcrumbHistoryIndex(
+  folderHistory: readonly { treeNodeId: string | null; selectedFileId: string | null }[],
+  targetTreeNodeId: string,
+): number {
+  for (let index = folderHistory.length - 1; index >= 0; index -= 1) {
+    if (folderHistory[index]?.treeNodeId === targetTreeNodeId) {
+      return index
+    }
+  }
+  return -1
+}
+
+/**
+ * Navigates to a breadcrumb ancestor while keeping `window.history` and
+ * `folderHistory` strictly synchronized in compact mode.
+ *
+ * When the target ancestor exists in `folderHistory`, rewinds browser history
+ * via `window.history.go(delta)` so `useFilesHistorySync`'s `popstate` handler
+ * remains the single source of truth — preventing subsequent `<` / swipe-back
+ * from jumping forward into a stale child folder entry.
+ */
+export function navigateToFilesBreadcrumb({
+  compact,
+  target,
+  folderHistory,
+  navigateToBreadcrumb,
+}: {
+  compact: boolean
+  target: { treeNodeId: string; containerUri: string | null }
+  folderHistory: readonly { treeNodeId: string | null; selectedFileId: string | null }[]
+  navigateToBreadcrumb: (input: { treeNodeId: string; containerUri: string | null }) => void
+}): boolean {
+  if (compact && typeof window !== 'undefined') {
+    const currentNav = readFilesNavHistoryState(window.history.state)
+    if (currentNav && currentNav.depth > 0) {
+      const matchedIndex = findBreadcrumbHistoryIndex(folderHistory, target.treeNodeId)
+      if (matchedIndex >= 0) {
+        const targetDepth = matchedIndex + (folderHistory[matchedIndex]?.selectedFileId ? 1 : 0)
+        const delta = targetDepth - currentNav.depth
+        if (delta < 0) {
+          window.history.go(delta)
+          return true
+        }
+      }
+    }
+  }
+  navigateToBreadcrumb(target)
+  return false
 }
 
 /**
@@ -251,6 +307,14 @@ export function useFilesHistorySync({ compact }: { compact: boolean }): void {
     if (!atRoot && current.depth >= prev.depth) {
       window.history.pushState(
         buildNextHistoryState(current),
+        '',
+        window.location.href,
+      )
+    } else if (current.depth < prev.depth) {
+      // Unmatched depth shrink (e.g., jumping to a breadcrumb not in folderHistory):
+      // replace the current entry so stale deeper state cannot be popped later.
+      window.history.replaceState(
+        atRoot ? buildBaseHistoryStateWithoutNav() : buildNextHistoryState(current),
         '',
         window.location.href,
       )
