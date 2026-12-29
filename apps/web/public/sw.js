@@ -8,7 +8,7 @@
  * - Handle W3C Web Push notifications and deep-link clicks back into LinX.
  */
 
-const CACHE_NAME = 'linx-shell-v4'
+const CACHE_NAME = 'linx-shell-v5'
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/apple-touch-icon.png',
