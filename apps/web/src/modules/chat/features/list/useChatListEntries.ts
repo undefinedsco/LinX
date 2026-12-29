@@ -17,7 +17,7 @@ import {
 } from '../../domain/chat-list-model'
 import { listTimeValue } from '../../domain/list-time'
 import { pickHeadlineTopic, type TopicStatus } from '../../domain/topic-status'
-import { isHideableWorkerChat } from '../conversation/host-harness-conversation'
+import { isHideableWorkerChat, resolveHostHarnessIconUrl } from '../conversation/host-harness-conversation'
 import { resolveIsMultiSessionWorkerChat } from '../host-sessions/is-multi-session-worker'
 import { identityOf, isSecretaryChat, useContactLookup } from '../identity/useChatIdentity'
 import { useTopicStatuses } from '../threads/useTopicStatuses'
@@ -85,11 +85,17 @@ export function useChatListEntries(): ChatListEntriesResult {
         const headline = identity.kind === 'assistant' ? pickHeadlineTopic(topics) : null
         const chatStatus: TopicStatus | null = topicStatuses.byChat.get(chat.id) ?? null
         const isProtected = isSecretaryChat(chat)
+        const isMultiSessionWorker = resolveIsMultiSessionWorkerChat(chat, chatThreads, { isSecretary: isProtected })
+        const defaultAvatarUrl = isProtected
+          ? LINX_ASSISTANT_DEFAULT_AVATAR_URL
+          : isMultiSessionWorker
+            ? resolveHostHarnessIconUrl({ metadata: chat.metadata, title: identity.name })
+            : null
         return projectChatListEntry({
           id: chat.id,
           title: identity.name,
           kind: identity.kind,
-          avatarUrl: identity.avatarUrl || (isProtected ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : null),
+          avatarUrl: identity.avatarUrl || defaultAvatarUrl,
           preview: chatStatus && !headline ? chatStatus.label : chat.lastMessagePreview,
           lastActiveAt: chat.lastActiveAt ?? chat.updatedAt,
           starred: isProtected || Boolean(chat.starred),
@@ -97,7 +103,7 @@ export function useChatListEntries(): ChatListEntriesResult {
           unreadCount: Number(chat.unreadCount ?? 0),
           isProtected,
           hideableAsWorker: isHideableWorkerChat(chat),
-          isMultiSessionWorker: resolveIsMultiSessionWorkerChat(chat, chatThreads, { isSecretary: isProtected }),
+          isMultiSessionWorker,
           headlineTopic: headline?.status ? { title: headline.title, status: headline.status } : null,
         })
       })

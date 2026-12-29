@@ -711,6 +711,30 @@ describe('ChatHeader', () => {
     expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
   })
 
+  it('renders cleanly for a multi-session worker chat backed by declarative harness icon metadata', () => {
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-harness',
+        title: 'Claude Code',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker', harnessId: 'claude-code' } } },
+      }],
+    })
+    mockUseEntity.mockReturnValue({ data: null, refresh: vi.fn().mockResolvedValue(undefined) })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-harness',
+      selectedThreadId: null,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    render(<ChatHeader />)
+    expect(screen.getByText('Claude Code')).toBeInTheDocument()
+  })
+
   it('classifies a 1-member owner-only Matrix group as a group and exposes 邀请进群 CTA', () => {
     mockUseChatList.mockReturnValue({
       data: [{
