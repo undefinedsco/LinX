@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, FolderTree } from 'lucide-react'
+import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -196,8 +196,8 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/30 bg-background px-2 md:hidden">
-        {compactDetailActive ? (
+      {compactDetailActive ? (
+        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/30 bg-background px-2 md:hidden">
           <Button
             type="button"
             variant="ghost"
@@ -209,28 +209,12 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             <span>列表</span>
           </Button>
-        ) : null}
-        {!compactDetailActive ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 max-md:min-h-11 max-md:min-w-11"
-            onClick={openCompactTree}
-            aria-label="浏览文件夹"
-            title="浏览文件夹"
-          >
-            <FolderTree className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        ) : null}
-        <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
-          {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
-        </span>
-        {compactDetailActive ? (
+          <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
+            {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
+          </span>
           <div data-compact-file-actions="true" className="flex shrink-0 items-center gap-0.5" />
-        ) : null}
-        {!compactDetailActive ? compactNavigation : null}
-      </div>
+        </div>
+      ) : null}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1">
       <section
         className={cn(
@@ -239,7 +223,13 @@ function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
         )}
         aria-label="文件列表"
       >
-        <FilesListPane theme={theme} compact={compact} />
+        <FilesListPane
+          theme={theme}
+          compact={compact}
+          compactNavigation={compactNavigation}
+          onOpenCompactTree={openCompactTree}
+          podRootUri={podBaseUrl}
+        />
       </section>
       {compactDetailActive ? renderDetailSurface('max-md:flex') : null}
       </div>
