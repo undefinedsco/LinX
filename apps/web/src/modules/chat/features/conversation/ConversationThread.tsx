@@ -31,6 +31,7 @@ export function ConversationThread({
   chatId,
   threadId,
   sendDisabled,
+  disabledReason = '空间连接恢复后可继续发送',
   isLoadingHistory = false,
   pendingComposerDraft,
   onComposerDraftApplied,
@@ -39,6 +40,7 @@ export function ConversationThread({
   chatId: string
   threadId: string
   sendDisabled: boolean
+  disabledReason?: string
   isLoadingHistory?: boolean
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
@@ -121,7 +123,7 @@ export function ConversationThread({
           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />新消息
         </ThreadPrimitive.ScrollToBottom>
       </div>
-      <Composer disabled={sendDisabled} disabledReason="空间连接恢复后可继续发送" citation={citation} />
+      <Composer disabled={sendDisabled} disabledReason={disabledReason} citation={citation} />
     </ThreadPrimitive.Root>
   )
 }

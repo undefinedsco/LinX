@@ -11,9 +11,46 @@ export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
 export const HOST_HARNESS_PENDING_HANDOFF_MESSAGE =
   '宿主机设备尚未连接，无法立即续聊。请先在宿主机连接设备后重试。'
 
+export const HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE =
+  '电脑端会话状态已变化，无法原地续聊，可新开分支继续。'
+
+export const HOST_HARNESS_EXPIRED_MESSAGE =
+  '宿主机续聊请求已超时过期，请重新发送。'
+
 export const DEFAULT_HOST_HARNESS_WAIT_MS = 25_000
 export const DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS = 2_000
 export const DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS = 180_000
+
+export type HostHarnessContinuationMode = 'resume' | 'fork'
+
+export type HostHarnessContinuationErrorCode =
+  | 'session_busy'
+  | 'device_offline'
+  | 'session_identity_conflict'
+  | 'execution_failed'
+  | 'expired'
+
+export class HostHarnessContinuationError extends Error {
+  public readonly code: HostHarnessContinuationErrorCode
+  public readonly prompt: string
+  public readonly canFork: boolean
+  public readonly status?: number
+
+  constructor(params: {
+    code: HostHarnessContinuationErrorCode
+    prompt: string
+    canFork: boolean
+    message: string
+    status?: number
+  }) {
+    super(params.message)
+    this.name = 'HostHarnessContinuationError'
+    this.code = params.code
+    this.prompt = params.prompt
+    this.canFork = params.canFork
+    this.status = params.status
+  }
+}
 
 export interface HostHarnessMetadataCandidate {
   metadata?: Record<string, unknown> | string | null
@@ -29,6 +66,18 @@ export interface HostHarnessConversationOptions {
   pollIntervalMs?: number
   pollTimeoutMs?: number
   waitMs?: number
+  takeModeOverride?: () => HostHarnessContinuationMode | undefined
+  onContinuationFailure?: (error: HostHarnessContinuationError) => void
+  onContinuationSuccess?: () => void
+  onContinuationSettled?: () => void
+}
+
+export interface HostHarnessConversationApi extends LocalConversationApi {
+  continueWithMode: (
+    prompt: string,
+    mode: HostHarnessContinuationMode,
+    signal?: AbortSignal,
+  ) => AsyncIterable<ThreadStreamEvent>
 }
 
 /**
@@ -61,6 +110,22 @@ export function isHostHarnessThread(
   const chatProtocol = readHostHarnessRecord(chatMeta)
   if (chatProtocol?.source === 'host-harness') return true
   return chatMeta?.source === 'host-harness'
+}
+
+/**
+ * Returns true only when structured metadata explicitly marks `resumable` as false.
+ * Threads omitting the optional field stay enabled so older sync payloads never lock out.
+ */
+export function isHostHarnessThreadReadOnly(
+  thread: HostHarnessMetadataCandidate | null | undefined,
+): boolean {
+  if (!thread) return false
+  const protocol = readHostHarnessRecord(thread.metadata)
+  const root = parseMetadataRecord(thread.metadata)
+  const raw = protocol && 'resumable' in protocol && protocol.resumable !== undefined
+    ? protocol.resumable
+    : root?.resumable
+  return raw === false || raw === 'false'
 }
 
 function safeOrigin(url: string | null | undefined): string | null {
@@ -157,6 +222,60 @@ function extractErrorDetails(payload: Record<string, unknown> | null): {
   }
 }
 
+function createContinuationError(params: {
+  prompt: string
+  status?: number
+  code?: string
+  message?: string
+  fallbackMessage?: string
+}): HostHarnessContinuationError {
+  const { prompt, status, code, message, fallbackMessage } = params
+  if (status === 409 || code === 'session_busy' || code === 'busy') {
+    return new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt,
+      canFork: true,
+      message: HOST_HARNESS_SESSION_BUSY_MESSAGE,
+      status,
+    })
+  }
+  if (code === 'pending_handoff') {
+    return new HostHarnessContinuationError({
+      code: 'device_offline',
+      prompt,
+      canFork: false,
+      message: HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
+      status,
+    })
+  }
+  if (status === 422 || code === 'session_identity_conflict') {
+    return new HostHarnessContinuationError({
+      code: 'session_identity_conflict',
+      prompt,
+      canFork: true,
+      message: message || HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
+      status,
+    })
+  }
+  if (status === 504 || code === 'expired') {
+    return new HostHarnessContinuationError({
+      code: 'expired',
+      prompt,
+      canFork: false,
+      message: message || HOST_HARNESS_EXPIRED_MESSAGE,
+      status,
+    })
+  }
+  return new HostHarnessContinuationError({
+    code: 'execution_failed',
+    prompt,
+    canFork: false,
+    message: fallbackMessage
+      ?? (message || (status ? `宿主机续聊请求失败（HTTP ${status}）。` : '宿主机续聊执行失败，请稍后重试。')),
+    status,
+  })
+}
+
 function extractReplyText(payload: Record<string, unknown> | null): string {
   if (!payload) return ''
   const result = parseMetadataRecord(payload.result)
@@ -225,7 +344,7 @@ async function* yieldAssistantReply(threadId: string, replyText: string): AsyncI
  */
 export function createHostHarnessConversation(
   options: HostHarnessConversationOptions,
-): LocalConversationApi {
+): HostHarnessConversationApi {
   const {
     baseConversation,
     session,
@@ -234,7 +353,145 @@ export function createHostHarnessConversation(
     pollIntervalMs = DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS,
     pollTimeoutMs = DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS,
     waitMs = DEFAULT_HOST_HARNESS_WAIT_MS,
+    takeModeOverride,
+    onContinuationFailure,
+    onContinuationSuccess,
+    onContinuationSettled,
   } = options
+
+  async function* executeContinuation(
+    prompt: string,
+    mode: HostHarnessContinuationMode,
+    signal?: AbortSignal,
+  ): AsyncIterable<ThreadStreamEvent> {
+    if (!prompt) return
+    if (signal?.aborted) throw createAbortError()
+
+    try {
+    const fail = (error: HostHarnessContinuationError): never => {
+      onContinuationFailure?.(error)
+      throw error
+    }
+
+    const gatewayOrigin = resolveGatewayOrigin({
+      gatewayOrigin: options.gatewayOrigin,
+      podBaseUrl,
+      webId: session.info?.webId,
+      matrixAccess: options.matrixAccess,
+    })
+
+    const continueUrl = `${gatewayOrigin}/api/host-sessions/${encodeURIComponent(threadId)}/continue`
+    const response = await session.fetch(continueUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Xpod-Pod-Url': podBaseUrl,
+      },
+      body: JSON.stringify({ prompt, mode, waitMs }),
+      ...(signal ? { signal } : {}),
+    })
+
+    const payload = await readJsonSafely(response)
+    if (signal?.aborted) throw createAbortError()
+    if (response.status === 409) {
+      fail(createContinuationError({ prompt, status: 409 }))
+    }
+
+    if (response.status === 200) {
+      const replyText = extractReplyText(payload)
+      onContinuationSuccess?.()
+      yield* yieldAssistantReply(threadId, replyText)
+      return
+    }
+
+    if (response.status === 202) {
+      const status = typeof payload?.status === 'string' ? payload.status : ''
+      if (status === 'pending_handoff') {
+        fail(createContinuationError({ prompt, status: 202, code: 'pending_handoff' }))
+      }
+      if (status !== 'queued' && status !== 'running') {
+        throw new Error(`宿主机续聊返回了暂不支持的状态：${status || 'unknown'}。`)
+      }
+
+      const pollUrl = resolvePollUrl(gatewayOrigin, payload)
+      const deadline = Date.now() + pollTimeoutMs
+      yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
+
+      while (true) {
+        if (Date.now() >= deadline) {
+          fail(createContinuationError({ prompt, status: 504, code: 'expired', message: '等待宿主机续聊回复超时，请稍后刷新查看会话记录。' }))
+        }
+        const remainingMs = Math.max(0, deadline - Date.now())
+        await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
+
+        const pollResponse = await session.fetch(pollUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'X-Xpod-Pod-Url': podBaseUrl,
+          },
+          ...(signal ? { signal } : {}),
+        })
+        const pollPayload = await readJsonSafely(pollResponse)
+        if (signal?.aborted) throw createAbortError()
+        if (pollResponse.status === 409) {
+          fail(createContinuationError({ prompt, status: 409 }))
+        }
+        if (!pollResponse.ok) {
+          const { code, message } = extractErrorDetails(pollPayload)
+          fail(createContinuationError({
+            prompt,
+            status: pollResponse.status,
+            code,
+            message,
+            fallbackMessage: message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`,
+          }))
+        }
+
+        const job = parseMetadataRecord(pollPayload?.job)
+        if (!job) {
+          throw new Error('宿主机续聊任务状态响应缺少 job 字段。')
+        }
+
+        const jobStatus = typeof job.status === 'string' ? job.status : ''
+        if (jobStatus === 'completed') {
+          onContinuationSuccess?.()
+          yield* yieldAssistantReply(threadId, extractReplyText(job))
+          return
+        }
+        if (jobStatus === 'busy') {
+          fail(createContinuationError({ prompt, code: 'busy' }))
+        }
+        if (jobStatus === 'failed') {
+          const { code, message } = extractErrorDetails(job)
+          const preservedCode = code === 'session_identity_conflict' || code === 'session_busy' || code === 'busy' || code === 'expired'
+            ? code
+            : 'execution_failed'
+          fail(createContinuationError({
+            prompt,
+            code: preservedCode,
+            message,
+            fallbackMessage: preservedCode === 'execution_failed'
+              ? (message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
+              : undefined,
+          }))
+        }
+        if (jobStatus === 'expired') {
+          fail(createContinuationError({ prompt, code: 'expired' }))
+        }
+        if (jobStatus !== 'queued' && jobStatus !== 'running') {
+          throw new Error(`宿主机续聊返回未知任务状态：${jobStatus || 'unknown'}。`)
+        }
+      }
+    }
+
+    const { code, message } = extractErrorDetails(payload)
+    fail(createContinuationError({ prompt, status: response.status, code, message }))
+    } finally {
+      onContinuationSettled?.()
+    }
+  }
 
   return {
     load: (requestedThreadId, chatId) => baseConversation.load(requestedThreadId, chatId),
@@ -242,117 +499,13 @@ export function createHostHarnessConversation(
     uploadAttachment: async () => {
       throw new Error('宿主机直连续聊暂不支持附件上传。')
     },
+    continueWithMode: (prompt, mode, signal) => executeContinuation(prompt.trim(), mode, signal),
     async *run(request: StreamingReq, signal?: AbortSignal): AsyncIterable<ThreadStreamEvent> {
       if (request.type !== 'threads.add_user_message') {
         throw new Error('宿主机直连会话暂仅支持继续发送文本消息。')
       }
-      const prompt = extractPromptText(request)
-      if (!prompt) return
-      if (signal?.aborted) throw createAbortError()
-
-      const gatewayOrigin = resolveGatewayOrigin({
-        gatewayOrigin: options.gatewayOrigin,
-        podBaseUrl,
-        webId: session.info?.webId,
-        matrixAccess: options.matrixAccess,
-      })
-
-      const continueUrl = `${gatewayOrigin}/api/host-sessions/${encodeURIComponent(threadId)}/continue`
-      const response = await session.fetch(continueUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-Xpod-Pod-Url': podBaseUrl,
-        },
-        body: JSON.stringify({ prompt, mode: 'resume', waitMs }),
-        ...(signal ? { signal } : {}),
-      })
-
-      const payload = await readJsonSafely(response)
-      if (signal?.aborted) throw createAbortError()
-      if (response.status === 409) {
-        throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-      }
-
-      if (response.status === 200) {
-        const replyText = extractReplyText(payload)
-        yield* yieldAssistantReply(threadId, replyText)
-        return
-      }
-
-      if (response.status === 202) {
-        const status = typeof payload?.status === 'string' ? payload.status : ''
-        if (status === 'pending_handoff') {
-          throw new Error(HOST_HARNESS_PENDING_HANDOFF_MESSAGE)
-        }
-        if (status !== 'queued' && status !== 'running') {
-          throw new Error(`宿主机续聊返回了暂不支持的状态：${status || 'unknown'}。`)
-        }
-
-        const pollUrl = resolvePollUrl(gatewayOrigin, payload)
-        const deadline = Date.now() + pollTimeoutMs
-        yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
-
-        while (true) {
-          if (Date.now() >= deadline) {
-            throw new Error('等待宿主机续聊回复超时，请稍后刷新查看会话记录。')
-          }
-          const remainingMs = Math.max(0, deadline - Date.now())
-          await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
-
-          const pollResponse = await session.fetch(pollUrl, {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              'X-Xpod-Pod-Url': podBaseUrl,
-            },
-            ...(signal ? { signal } : {}),
-          })
-          const pollPayload = await readJsonSafely(pollResponse)
-          if (signal?.aborted) throw createAbortError()
-          if (pollResponse.status === 409) {
-            throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-          }
-          if (!pollResponse.ok) {
-            const { code, message } = extractErrorDetails(pollPayload)
-            if (code === 'session_busy') {
-              throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-            }
-            throw new Error(message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`)
-          }
-
-          const job = parseMetadataRecord(pollPayload?.job)
-          if (!job) {
-            throw new Error('宿主机续聊任务状态响应缺少 job 字段。')
-          }
-
-          const jobStatus = typeof job.status === 'string' ? job.status : ''
-          if (jobStatus === 'completed') {
-            yield* yieldAssistantReply(threadId, extractReplyText(job))
-            return
-          }
-          if (jobStatus === 'busy') {
-            throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-          }
-          if (jobStatus === 'failed') {
-            const { message } = extractErrorDetails(job)
-            throw new Error(message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
-          }
-          if (jobStatus === 'expired') {
-            throw new Error('宿主机续聊请求已超时过期，请重新发送。')
-          }
-          if (jobStatus !== 'queued' && jobStatus !== 'running') {
-            throw new Error(`宿主机续聊返回未知任务状态：${jobStatus || 'unknown'}。`)
-          }
-        }
-      }
-
-      const { code, message } = extractErrorDetails(payload)
-      if (code === 'session_busy') {
-        throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-      }
-      throw new Error(message || `宿主机续聊请求失败（HTTP ${response.status}）。`)
+      const mode = takeModeOverride?.() ?? 'resume'
+      yield* executeContinuation(extractPromptText(request), mode, signal)
     },
   }
 }

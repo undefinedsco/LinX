@@ -3,11 +3,14 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import {
+  HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
   HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
   HOST_HARNESS_SESSION_BUSY_MESSAGE,
+  HostHarnessContinuationError,
   createHostHarnessConversation,
   isHideableWorkerChat,
   isHostHarnessThread,
+  isHostHarnessThreadReadOnly,
 } from './host-harness-conversation'
 
 const POD_URL = 'https://id.undefineds.cn/alice/'
@@ -103,6 +106,16 @@ describe('host-harness metadata helpers', () => {
     expect(isHostHarnessThread({ metadata: {} }, { metadata: { source: 'linx' } })).toBe(false)
     expect(isHostHarnessThread({ metadata: '{bad json' }, { metadata: null })).toBe(false)
     expect(isHostHarnessThread({ id: 'host-harness-thread-1', metadata: {} } as never)).toBe(false)
+  })
+
+  it('treats only explicit resumable: false as read-only and leaves omitted resumable enabled', () => {
+    expect(isHostHarnessThreadReadOnly({ metadata: { protocols: { hostHarness: { resumable: false } } } })).toBe(true)
+    expect(isHostHarnessThreadReadOnly({ metadata: JSON.stringify({ protocols: { hostHarness: { resumable: 'false' } } }) })).toBe(true)
+    expect(isHostHarnessThreadReadOnly({ metadata: { resumable: false } })).toBe(true)
+    expect(isHostHarnessThreadReadOnly({ metadata: { protocols: { hostHarness: { resumable: true } } } })).toBe(false)
+    expect(isHostHarnessThreadReadOnly({ metadata: { protocols: { hostHarness: { source: 'host-harness' } } } })).toBe(false)
+    expect(isHostHarnessThreadReadOnly({ metadata: {} })).toBe(false)
+    expect(isHostHarnessThreadReadOnly(null)).toBe(false)
   })
 })
 
@@ -409,5 +422,127 @@ describe('createHostHarnessConversation', () => {
       type: 'threads.custom_action',
       params: { action: { type: 'message.regenerate' } },
     }))).rejects.toThrow('文本消息')
+  })
+
+  it('emits typed HostHarnessContinuationError with prompt and supports fork mode retry', async () => {
+    const onFailure = vi.fn()
+    const onSuccess = vi.fn()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'session_busy' } }, 409))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'session_identity_conflict' } }, 422))
+      .mockResolvedValueOnce(jsonResponse({ status: 'completed', replyText: '新分支回复完成' }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      onContinuationFailure: onFailure,
+      onContinuationSuccess: onSuccess,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('继续分析')))).rejects.toBeInstanceOf(HostHarnessContinuationError)
+    expect(onFailure).toHaveBeenLastCalledWith(expect.objectContaining({
+      code: 'session_busy',
+      prompt: '继续分析',
+      canFork: true,
+      status: 409,
+    }))
+
+    await expect(collectEvents(conversation.continueWithMode('继续分析', 'resume'))).rejects.toMatchObject({
+      code: 'session_identity_conflict',
+      prompt: '继续分析',
+      canFork: true,
+      status: 422,
+      message: HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
+    })
+
+    const forkEvents = await collectEvents(conversation.continueWithMode('继续分析', 'fork'))
+    const [, forkInit] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(forkInit.body))).toEqual({
+      prompt: '继续分析',
+      mode: 'fork',
+      waitMs: 25_000,
+    })
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    const done = forkEvents[2] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('新分支回复完成')
+  })
+
+  it('maps 202 pending_handoff and 504 timeout to typed continuation errors', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'pending_handoff' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ error: { message: '网关超时' } }, 504))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('检查日志')))).rejects.toMatchObject({
+      code: 'device_offline',
+      prompt: '检查日志',
+      canFork: false,
+      status: 202,
+    })
+    await expect(collectEvents(conversation.run(makeRequest('检查日志')))).rejects.toMatchObject({
+      code: 'expired',
+      prompt: '检查日志',
+      canFork: false,
+      status: 504,
+      message: '网关超时',
+    })
+  })
+
+  it('always invokes onContinuationSettled on AbortError and network rejection', async () => {
+    const onSettled = vi.fn()
+    const controller = new AbortController()
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        throw new DOMException('aborted', 'AbortError')
+      })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      onContinuationSettled: onSettled,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('中断'), controller.signal))).rejects.toMatchObject({ name: 'AbortError' })
+    expect(onSettled).toHaveBeenCalledTimes(1)
+
+    await expect(collectEvents(conversation.run(makeRequest('断网')))).rejects.toThrow('Failed to fetch')
+    expect(onSettled).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves session_busy and expired codes on polled jobStatus failed', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'j1', pollPath: '/api/host-sessions/jobs/j1' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'failed', error: { code: 'session_busy' } } }, 200))
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'j2', pollPath: '/api/host-sessions/jobs/j2' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'failed', error: { code: 'expired' } } }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('测试 busy')))).rejects.toMatchObject({
+      code: 'session_busy',
+      canFork: true,
+    })
+    await expect(collectEvents(conversation.run(makeRequest('测试 expired')))).rejects.toMatchObject({
+      code: 'expired',
+      canFork: false,
+    })
   })
 })
