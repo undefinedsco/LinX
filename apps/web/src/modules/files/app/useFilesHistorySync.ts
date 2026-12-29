@@ -59,9 +59,11 @@ function resolveFilesNavDepth(state: {
 export function navigateFilesBack({
   compact,
   selectFile,
+  goBackFolder,
 }: {
   compact: boolean
   selectFile: (id: string | null) => void
+  goBackFolder?: () => void
 }): boolean {
   if (
     compact
@@ -70,6 +72,10 @@ export function navigateFilesBack({
   ) {
     window.history.back()
     return true
+  }
+  if (goBackFolder) {
+    goBackFolder()
+    return false
   }
   selectFile(null)
   return false

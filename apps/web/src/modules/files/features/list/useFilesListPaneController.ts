@@ -21,7 +21,12 @@ import {
   type FilesBrowserScopeId,
 } from '../../domain/list/list-view-model'
 import { resolveFilesListOpenDecision, type FilesListOpenTrigger } from '../../domain/list/list-open'
-import { projectCurrentFolderPath } from '../../domain/list/folder-history'
+import { navigateFilesBack } from '../../app/useFilesHistorySync'
+import {
+  buildFolderBreadcrumbs,
+  projectCurrentFolderPath,
+  type FolderBreadcrumbItem,
+} from '../../domain/list/folder-history'
 import { projectFilesExplorerRows } from '../../domain/list/explorer-tree-model'
 import { projectFilesAddContainerUri } from '../../domain/list/files-add-menu-model'
 import {
@@ -39,7 +44,12 @@ import {
   projectFileDetailFavoriteState,
 } from '../detail/file-detail-pane-model'
 
-export function useFilesListPaneController() {
+export function useFilesListPaneController(options?: {
+  compact?: boolean
+  podRootUri?: string | null
+}) {
+  const compact = options?.compact === true
+  const podRootUri = options?.podRootUri ?? null
   const selectFile = useFilesStore((s) => s.selectFile)
   const selectedTreeNodeId = useFilesStore((s) => s.selectedTreeNodeId)
   const searchText = useFilesStore((s) => s.searchText)
@@ -62,11 +72,18 @@ export function useFilesListPaneController() {
   const requestSidecarAction = useFilesStore((s) => s.requestSidecarAction)
   const folderHistory = useFilesStore((s) => s.folderHistory)
   const goBackFolder = useFilesStore((s) => s.goBackFolder)
+  const navigateToBreadcrumbStore = useFilesStore((s) => s.navigateToBreadcrumb)
   const enterFolder = useFilesStore((s) => s.enterFolder)
   const { data: rawEntries = [], isLoading, error, refetch: refetchEntries } = useFilesEntries(selectedTreeNodeId, entryScope)
   const { data: favorites = [] } = useFilesFavoriteList({ sourceModule: 'files' })
   const selection = useSelectedFilesLocation(selectedTreeNodeId)
   const currentPathLabel = useMemo(() => projectCurrentFolderPath(selection), [selection])
+  const breadcrumbs = useMemo(
+    () => buildFolderBreadcrumbs(selection, podRootUri),
+    [podRootUri, selection],
+  )
+  const showBreadcrumbs = breadcrumbs.length > 1 || folderHistory.length > 0
+  const canStepBack = folderHistory.length > 0 || breadcrumbs.length > 1
   const addContainerUri = useMemo(() => projectFilesAddContainerUri(selection), [selection])
 
   const baseEntries = useMemo(
@@ -121,7 +138,11 @@ export function useFilesListPaneController() {
       const decision = resolveFilesListOpenDecision(file, trigger)
       switch (decision.type) {
         case 'browse-container':
-          enterFolder({ treeNodeId: decision.treeNodeId, containerUri: file.uri })
+          enterFolder({
+            treeNodeId: decision.treeNodeId,
+            containerUri: file.uri,
+            ...(compact ? { selectContainerDetail: false } : {}),
+          })
           break
         case 'select-file':
           selectFile(decision.fileUri)
@@ -142,7 +163,7 @@ export function useFilesListPaneController() {
           break
       }
     },
-    [enterFolder, requestEditableFileInlineEdit, requestEditableFileSheetOpen, selectFile, setDetailTab],
+    [compact, enterFolder, requestEditableFileInlineEdit, requestEditableFileSheetOpen, selectFile, setDetailTab],
   )
 
   const sortList = useCallback((field: FilesListSortField) => {
@@ -197,6 +218,22 @@ export function useFilesListPaneController() {
 
   const errorState = useMemo(() => getFilesListErrorState(error), [error])
 
+  const navigateToBreadcrumb = useCallback((crumb: FolderBreadcrumbItem) => {
+    if (crumb.isCurrent) return
+    navigateToBreadcrumbStore({ treeNodeId: crumb.treeNodeId, containerUri: crumb.containerUri })
+  }, [navigateToBreadcrumbStore])
+
+  const stepBackFolder = useCallback(() => {
+    if (folderHistory.length > 0) {
+      navigateFilesBack({ compact, selectFile, goBackFolder })
+      return
+    }
+    const parent = breadcrumbs[breadcrumbs.length - 2]
+    if (parent) {
+      navigateToBreadcrumbStore({ treeNodeId: parent.treeNodeId, containerUri: parent.containerUri })
+    }
+  }, [breadcrumbs, compact, folderHistory.length, goBackFolder, navigateToBreadcrumbStore, selectFile])
+
   return {
     baseEntries,
     addContainerUri,
@@ -212,14 +249,17 @@ export function useFilesListPaneController() {
     isLoading,
     isFileFavorite,
     canFilterByTag,
-    canGoBack: folderHistory.length > 0,
+    canGoBack: canStepBack,
+    breadcrumbs,
+    showBreadcrumbs,
     currentPathLabel,
     mimeTypeFilter,
     mimeTypeOptions,
     openFile,
     openSidecar,
     retryEntries: () => { void refetchEntries() },
-    goBackFolder,
+    goBackFolder: stepBackFolder,
+    navigateToBreadcrumb,
     searchText,
     scopeControl,
     changeBrowserScope,

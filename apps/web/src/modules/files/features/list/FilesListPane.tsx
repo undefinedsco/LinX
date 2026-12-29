@@ -9,6 +9,8 @@ import {
   X,
   ListFilter,
   ChevronLeft,
+  ChevronRight,
+  FolderTree,
   RefreshCw,
 } from 'lucide-react'
 import { Input } from '@/components/ui/input'
@@ -38,6 +40,7 @@ import type {
   FilesBrowserScopeId,
 } from '../../domain/list/list-view-model'
 import type { FilesEntry } from '../../domain/resource/resource-model'
+import type { FolderBreadcrumbItem } from '../../domain/list/folder-history'
 import { FilesEmptyState } from '../../ui/FilesEmptyState'
 import { useUnconfirmedAiDraftTargets } from '../../data/queries'
 import { FILES_SEARCH_INCLUDE_SHARED_LABEL } from '../../domain/list/search-scope-model'
@@ -83,9 +86,9 @@ function ListSearchBar({
   addEntries,
   addMenuOpen,
   onAddMenuOpenChange,
-  canGoBack,
-  currentPathLabel,
-  onGoBack,
+  compact,
+  compactNavigation,
+  onOpenCompactTree,
 }: {
   toolbarChrome: FilesListToolbarChromeModel
   value: string
@@ -107,44 +110,38 @@ function ListSearchBar({
   addEntries: FilesEntry[]
   addMenuOpen: boolean
   onAddMenuOpenChange: (open: boolean) => void
-  canGoBack: boolean
-  currentPathLabel: string
-  onGoBack: () => void
+  compact?: boolean
+  compactNavigation?: React.ReactNode
+  onOpenCompactTree?: () => void
 }) {
   const currentSortLabel = sortOptions.find((option) => option.id === sortField)?.label ?? sortField
   const directionActionLabel = sortDirection === 'desc' ? '升序' : '降序'
 
   return (
-    <div aria-label={toolbarChrome.toolbarLabel} className="flex h-12 items-center gap-2 border-b border-border/50 px-3 shrink-0 max-md:h-auto max-md:min-h-12 max-md:py-1">
-      {canGoBack ? (
-        <>
-          <button
-            type="button"
-            aria-label="返回上一级文件夹"
-            title={`返回上一级：${currentPathLabel}`}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
-            onClick={onGoBack}
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <span
-            aria-label="当前文件夹路径"
-            className="max-w-28 shrink-0 truncate text-[11px] text-muted-foreground"
-            title={currentPathLabel}
-          >
-            {currentPathLabel}
-          </span>
-        </>
+    <div
+      aria-label={toolbarChrome.toolbarLabel}
+      className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-layout-list-header px-2 sm:gap-2 sm:px-3"
+    >
+      {compact && onOpenCompactTree ? (
+        <button
+          type="button"
+          onClick={onOpenCompactTree}
+          aria-label="浏览文件夹"
+          title="浏览文件夹"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
+        >
+          <FolderTree className="h-4 w-4" aria-hidden="true" />
+        </button>
       ) : null}
       <div className="relative flex-1 min-w-0">
-        <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 text-muted-foreground">
-          <Search strokeWidth={1.5} className="h-3.5 w-3.5" />
+        <div className="pointer-events-none absolute left-2.5 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground">
+          <Search strokeWidth={1.5} className="h-3.5 w-3.5" aria-hidden="true" />
         </div>
         <Input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={toolbarChrome.searchPlaceholder}
-          className="pl-8 pr-8 h-7 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 transition-colors max-md:min-h-11 max-md:pr-11"
+          className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 max-md:min-h-11 max-md:pr-11"
         />
         {value && (
           <button
@@ -235,7 +232,65 @@ function ListSearchBar({
           <DropdownMenuItem onSelect={() => onSort(sortField)}>{directionActionLabel}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {compact ? compactNavigation : null}
     </div>
+  )
+}
+
+function FolderBreadcrumbBar({
+  breadcrumbs,
+  currentPathLabel,
+  onGoBack,
+  onNavigate,
+}: {
+  breadcrumbs: readonly FolderBreadcrumbItem[]
+  currentPathLabel: string
+  onGoBack: () => void
+  onNavigate: (crumb: FolderBreadcrumbItem) => void
+}) {
+  return (
+    <nav
+      aria-label="文件夹路径"
+      data-testid="files-breadcrumb-bar"
+      className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 bg-layout-list-header/70 px-2 max-md:min-h-11 sm:px-3"
+    >
+      <button
+        type="button"
+        aria-label="返回上一级文件夹"
+        title={`返回上一级：${currentPathLabel}`}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
+        onClick={onGoBack}
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+      </button>
+      <ol className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap text-xs">
+        {breadcrumbs.map((crumb, index) => (
+          <li key={crumb.id} className="flex shrink-0 items-center gap-0.5">
+            {index > 0 ? (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+            ) : null}
+            {crumb.isCurrent ? (
+              <span
+                aria-current="page"
+                title={crumb.label}
+                className="px-1.5 py-1 font-medium text-foreground"
+              >
+                {crumb.label}
+              </span>
+            ) : (
+              <button
+                type="button"
+                title={crumb.label}
+                onClick={() => onNavigate(crumb)}
+                className="rounded-sm px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11"
+              >
+                {crumb.label}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
   )
 }
 
@@ -243,14 +298,23 @@ function ListSearchBar({
 // Main Component
 // ============================================================================
 
-export function FilesListPane(props: MicroAppPaneProps) {
+export interface FilesListPaneProps extends MicroAppPaneProps {
+  onOpenCompactTree?: () => void
+  podRootUri?: string | null
+}
+
+export function FilesListPane(props: FilesListPaneProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
-  const listPane = useFilesListPaneController()
+  const listPane = useFilesListPaneController({
+    compact: props.compact,
+    podRootUri: props.podRootUri,
+  })
   const explorer = useFilesExplorerDataController({
     entryScope: listPane.entryScope,
     rootEntries: listPane.files,
     searchText: listPane.searchText,
     groups: listPane.showGroups,
+    compact: props.compact,
     treeOnly: props.compact ? false : listPane.treeOnly,
   })
   const search = useFilesSearchController({
@@ -285,6 +349,7 @@ export function FilesListPane(props: MicroAppPaneProps) {
   const listSelection = useFilesListSelectionController({
     files: explorerEntries,
     openFile: explorer.openEntry,
+    compact: props.compact,
   })
   const listOperation = useFilesListOperationController({
     baseEntries: explorerEntries,
@@ -411,10 +476,18 @@ export function FilesListPane(props: MicroAppPaneProps) {
         addEntries={listPane.baseEntries}
         addMenuOpen={addMenuOpen}
         onAddMenuOpenChange={setAddMenuOpen}
-        canGoBack={listPane.canGoBack}
-        currentPathLabel={listPane.currentPathLabel}
-        onGoBack={listPane.goBackFolder}
+        compact={props.compact}
+        compactNavigation={props.compactNavigation}
+        onOpenCompactTree={props.onOpenCompactTree}
       />
+      {listPane.showBreadcrumbs ? (
+        <FolderBreadcrumbBar
+          breadcrumbs={listPane.breadcrumbs}
+          currentPathLabel={listPane.currentPathLabel}
+          onGoBack={listPane.goBackFolder}
+          onNavigate={listPane.navigateToBreadcrumb}
+        />
+      ) : null}
       {listPane.scopeHeader ? (
         <div className="border-b border-border/30 px-3 py-1.5 text-xs font-medium text-foreground">
           {listPane.scopeHeader.label}

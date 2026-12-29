@@ -179,8 +179,14 @@ interface FilesStore {
   // Actions: tree
   selectTreeNode: (id: string | null, detailResourceUri?: string | null) => void
   toggleTreeNode: (id: string) => void
-  enterFolder: (input: { treeNodeId: string; containerUri: string; scrollKey?: string | null }) => void
+  enterFolder: (input: {
+    treeNodeId: string
+    containerUri: string
+    scrollKey?: string | null
+    selectContainerDetail?: boolean
+  }) => void
   goBackFolder: () => void
+  navigateToBreadcrumb: (input: { treeNodeId: string; containerUri: string | null }) => void
   clearFolderHistory: () => void
 
   // Actions: file list
@@ -416,7 +422,7 @@ export const useFilesStore = create<FilesStore>((set) => ({
       else next.add(id)
       return { expandedTreeNodeIds: next }
     }),
-  enterFolder: ({ treeNodeId, containerUri, scrollKey = null }) =>
+  enterFolder: ({ treeNodeId, containerUri, scrollKey = null, selectContainerDetail = true }) =>
     set((state) => ({
       folderHistory: pushFolderHistory(state.folderHistory, {
         treeNodeId: state.selectedTreeNodeId,
@@ -424,11 +430,11 @@ export const useFilesStore = create<FilesStore>((set) => ({
         scrollKey,
       }),
       selectedTreeNodeId: treeNodeId,
-      selectedFileId: containerUri,
+      selectedFileId: selectContainerDetail ? containerUri : null,
       selectedFileIds: new Set<string>(),
       detailTab: 'preview',
       editableFileSheetOpenRequestUri: null,
-      ...structuredSelectionState(state, containerUri),
+      ...structuredSelectionState(state, selectContainerDetail ? containerUri : null),
       structuredSubjectReturnContext: null,
       structuredScrollRestoration: null,
     })),
@@ -446,6 +452,36 @@ export const useFilesStore = create<FilesStore>((set) => ({
         ...structuredSelectionState(state, back.target.selectedFileId),
         structuredSubjectReturnContext: null,
         structuredScrollRestoration: null,
+      }
+    }),
+  navigateToBreadcrumb: ({ treeNodeId, containerUri }) =>
+    set((state) => {
+      let nextHistory: FolderHistoryEntry[] = []
+      if (containerUri) {
+        for (let index = state.folderHistory.length - 1; index >= 0; index -= 1) {
+          if (state.folderHistory[index]?.treeNodeId === treeNodeId) {
+            nextHistory = state.folderHistory.slice(0, index)
+            break
+          }
+        }
+      }
+      return {
+        selectedTreeNodeId: treeNodeId,
+        selectedFileId: null,
+        selectedFileIds: new Set<string>(),
+        detailTab: 'preview',
+        editableFileSheetOpenRequestUri: null,
+        structuredViewMode: 'table',
+        structuredOpenViews: [],
+        structuredClassScope: null,
+        structuredSearchText: '',
+        structuredSortKey: null,
+        structuredSortDirection: 'asc',
+        structuredHiddenPredicates: new Set<string>(),
+        structuredKanbanGroupPredicate: null,
+        structuredSubjectReturnContext: null,
+        structuredScrollRestoration: null,
+        folderHistory: nextHistory,
       }
     }),
   clearFolderHistory: () => set({ folderHistory: [] }),
