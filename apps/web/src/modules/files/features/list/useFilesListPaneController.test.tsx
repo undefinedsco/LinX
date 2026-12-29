@@ -90,6 +90,9 @@ describe('useFilesListPaneController', () => {
   })
 
   it('enters folders and exposes the current explorer path', () => {
+    const rootHook = renderHook(() => useFilesListPaneController())
+    expect(rootHook.result.current.canGoBack).toBe(false)
+
     useFilesStore.setState({
       selectedTreeNodeId: 'container:https://pod.example/public/',
       selectedFileId: 'https://pod.example/public/report.md',
@@ -107,7 +110,8 @@ describe('useFilesListPaneController', () => {
     })
 
     const { result } = renderHook(() => useFilesListPaneController())
-    expect(result.current.canGoBack).toBe(false)
+    // Even with empty folderHistory, /public/ has parent breadcrumb 全部文件.
+    expect(result.current.canGoBack).toBe(true)
 
     act(() => result.current.openFile(folder, 'double-click'))
 
