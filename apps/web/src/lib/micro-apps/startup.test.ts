@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { readStartupView, rememberLastMicroApp, resolveStartupMicroAppId, writeStartupView } from './startup'
+import {
+  normalizeLegacyMicroAppId,
+  readStartupView,
+  rememberLastMicroApp,
+  resolveStartupMicroAppId,
+  writeStartupView,
+} from './startup'
 
-const valid = (id: string) => ['chat', 'files'].includes(id)
+const valid = (id: string) => ['chat', 'files', 'projects'].includes(id)
 
 describe('startup view', () => {
   beforeEach(() => {
@@ -15,6 +21,12 @@ describe('startup view', () => {
     expect(resolveStartupMicroAppId(valid)).toBe('files')
     writeStartupView('chat')
     expect(resolveStartupMicroAppId(valid)).toBeNull()
+  })
+
+  it('normalizes legacy overview id to projects', () => {
+    localStorage.setItem('linx-last-micro-app', 'overview')
+    expect(normalizeLegacyMicroAppId('overview')).toBe('projects')
+    expect(resolveStartupMicroAppId(valid)).toBe('projects')
   })
 
   it('ignores a remembered place that no longer exists', () => {

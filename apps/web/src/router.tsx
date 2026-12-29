@@ -8,7 +8,7 @@ import {
   MicroAppId,
   type MicroAppNavigationIntent,
 } from './modules/layout/micro-app-registry'
-import { rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
+import { normalizeLegacyMicroAppId, rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
 import { SolidLoginOverlay } from './modules/login'
 import { AppUpdateBanner } from './components/AppUpdateBanner'
 import { formatLoginErrorForUser } from './modules/login/error-messages'
@@ -264,6 +264,14 @@ const microAppRoute = createRoute({
   path: '/$microAppId',
   validateSearch: validateFilesRouteSearch,
   beforeLoad: ({ params }) => {
+    const normalized = normalizeLegacyMicroAppId(params.microAppId)
+    if (normalized !== params.microAppId && isValidMicroAppId(normalized)) {
+      throw redirect({
+        to: '/$microAppId',
+        params: { microAppId: normalized },
+        replace: true,
+      })
+    }
     if (!isValidMicroAppId(params.microAppId)) {
       throw redirect({
         to: '/$microAppId',
@@ -331,9 +339,11 @@ const prefixedMicroAppRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/app/$microAppId',
   beforeLoad: ({ params }) => {
+    const normalized = normalizeLegacyMicroAppId(params.microAppId)
     throw redirect({
       to: '/$microAppId',
-      params: { microAppId: isValidMicroAppId(params.microAppId) ? (params.microAppId as MicroAppId) : defaultMicroAppId },
+      params: { microAppId: isValidMicroAppId(normalized) ? (normalized as MicroAppId) : defaultMicroAppId },
+      replace: true,
     })
   },
   component: () => null,

@@ -2,7 +2,7 @@ import { lazy, useCallback, type ComponentType, type PropsWithChildren, type Rea
 import { useNavigate } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 import {
-  LayoutGrid,
+  FolderKanban,
   MessageSquare,
   Bell,
   Users,
@@ -17,7 +17,7 @@ import {
 
 export const microAppIds = [
   'chat',
-  'overview',
+  'projects',
   'inbox',
   'contacts',
   'files',
@@ -173,7 +173,7 @@ const FilesWorkspacePane = lazyPane(() =>
       const handleOpenProjectOverview = useCallback((workspaceUri: string) => {
         void import('@/modules/overview/app/store').then(({ useOverviewStore }) => {
           useOverviewStore.getState().selectProject(workspaceUri)
-          void navigate({ to: '/$microAppId', params: { microAppId: 'overview' } })
+          void navigate({ to: '/$microAppId', params: { microAppId: 'projects' } })
         })
       }, [navigate])
       return (
@@ -231,12 +231,12 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     ContentPane: ChatContentPane,
     LayoutConfigBridge: ChatLayoutConfigBridge,
   },
-  overview: {
-    id: 'overview',
-    label: '总览',
-    icon: LayoutGrid,
+  projects: {
+    id: 'projects',
+    label: '项目',
+    icon: FolderKanban,
     header: {
-      moduleTitle: '总览',
+      moduleTitle: '项目',
     },
     ListPane: OverviewListPane,
     ContentPane: OverviewContentPane,

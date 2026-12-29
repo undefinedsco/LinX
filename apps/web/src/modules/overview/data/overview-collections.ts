@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useLiveQuery } from '@tanstack/react-db'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -7,11 +7,17 @@ import {
   getSolidDataset,
 } from '@inrupt/solid-client'
 import type { ApprovalRow, GrantRow, SolidDatabase } from '@undefineds.co/models'
-import { autoJudgePhase, readAutoJudgeState, type AutoJudgeState } from '@linx/agent-runtime/auto-judge'
+import {
+  autoJudgePhase,
+  encodeAutoJudgeGrantTags,
+  readAutoJudgeState,
+  type AutoJudgeState,
+} from '@linx/agent-runtime/auto-judge'
 import { createPodCollection } from '@/lib/data/pod-collection'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { rebindPodCollections } from '@/lib/data/pod-collection-rebind'
 import { deleteExactRecord, updateExactRecord } from '@/lib/data/exact-records'
+import { assertInsertValuesBelongToCurrentPod } from '@/lib/data/pod-write-guard'
 import { queryClient } from '@/providers/query-provider'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
@@ -83,7 +89,45 @@ export async function initializeOverviewCollections(db: SolidDatabase | null): P
   }
 }
 
+/**
+ * Acquires live Pod subscriptions for the overview collections (project tracks,
+ * approvals, and grants) only while the Projects workspace is mounted.
+ * Ref-counted in `createPodCollection`, so concurrent mounts share one channel
+ * and booting on Chat never exhausts HTTP/1.1 sockets.
+ */
+export function useOverviewLiveSubscriptions(): void {
+  const { db } = useSolidDatabase()
+
+  useEffect(() => {
+    if (!db) return
+    let cancelled = false
+    const releases: Array<() => Promise<void> | void> = []
+
+    for (const collection of [projectTrackCollection, approvalCollection, grantCollection]) {
+      const subscribe = (collection as { subscribeToPod?: (targetDb: SolidDatabase) => Promise<() => Promise<void> | void> }).subscribeToPod
+      if (typeof subscribe !== 'function') continue
+      void subscribe(db)
+        .then((release) => {
+          if (cancelled) {
+            void release()
+            return
+          }
+          releases.push(release)
+        })
+        .catch(() => {
+          // Collection query state surfaces load errors with retry UI.
+        })
+    }
+
+    return () => {
+      cancelled = true
+      for (const release of releases) void release()
+    }
+  }, [db])
+}
+
 export function useProjectTracks(workspaceUri?: string | null) {
+  const qc = useQueryClient()
   const query = useLiveQuery(projectTrackCollection)
   const normalizedTarget = workspaceUri ? normalizeContainerUri(workspaceUri) : null
   const targetFolder = normalizedTarget ? extractProjectFolderName(normalizedTarget)?.toLocaleLowerCase() : null
@@ -100,7 +144,10 @@ export function useProjectTracks(workspaceUri?: string | null) {
     })
   }, [normalizedTarget, query.data, targetFolder])
 
-  return { ...query, data }
+  const isError = Boolean((query as { isError?: boolean }).isError)
+  const refetch = () => qc.invalidateQueries({ queryKey: ['overview', 'project-tracks'] })
+
+  return { ...query, data, isError, refetch }
 }
 
 export interface CreateProjectTrackInput {
@@ -405,11 +452,153 @@ function readApprovalReasonText(approval: ApprovalRow): string {
   }
 }
 
+export async function readPodTextFile(input: {
+  url: string
+  authFetch: typeof fetch
+}): Promise<string | null> {
+  const target = input.url.trim()
+  if (!target) return null
+  const response = await input.authFetch(target, {
+    method: 'GET',
+    headers: { Accept: 'text/markdown, text/plain, text/turtle, application/json;q=0.9, */*;q=0.5' },
+  })
+  if (response.status === 404) return null
+  if (!response.ok) {
+    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+  }
+  return response.text()
+}
+
+export async function writePodMarkdownFile(input: {
+  url: string
+  content: string
+  authFetch: typeof fetch
+  parentContainerUri?: string
+}): Promise<void> {
+  if (input.parentContainerUri) {
+    const normalizedParent = normalizeContainerUri(input.parentContainerUri)
+    try {
+      await createContainerAt(normalizedParent, { fetch: input.authFetch })
+    } catch (error) {
+      if (!isConflictError(error)) throw error
+    }
+  }
+  const response = await input.authFetch(input.url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+    body: input.content,
+  })
+  if (!response.ok) {
+    throw new Error(`保存文件失败（HTTP ${response.status}）`)
+  }
+}
+
+export interface ProjectWikiDocEntry {
+  url: string
+  name: string
+  relativePath: string
+  extension: '.md' | '.canvas' | '.ttl'
+}
+
+const WIKI_DOC_EXTENSIONS = ['.md', '.canvas', '.ttl'] as const
+
+function matchWikiDocExtension(name: string): ProjectWikiDocEntry['extension'] | null {
+  const lower = name.toLocaleLowerCase()
+  for (const ext of WIKI_DOC_EXTENSIONS) {
+    if (lower.endsWith(ext)) return ext
+  }
+  return null
+}
+
+/**
+ * Lists readable knowledge documents (`.md`, `.canvas`, `.ttl`) inside a
+ * project folder root and its optional `wiki/` sub-container.
+ */
+export async function listProjectWikiDocs(input: {
+  workspaceUri: string
+  authFetch: typeof fetch
+}): Promise<ProjectWikiDocEntry[]> {
+  const rootUri = normalizeContainerUri(input.workspaceUri)
+  if (!rootUri) return []
+  const [rootEntries, wikiEntries] = await Promise.all([
+    listPodFolderContents({ containerUri: rootUri, authFetch: input.authFetch }),
+    listPodFolderContents({ containerUri: `${rootUri}wiki/`, authFetch: input.authFetch }),
+  ])
+
+  const docs: ProjectWikiDocEntry[] = []
+  const seen = new Set<string>()
+  const pushDoc = (entry: PodContainerEntry, prefix: string) => {
+    if (entry.isContainer) return
+    const extension = matchWikiDocExtension(entry.name)
+    if (!extension || seen.has(entry.url)) return
+    seen.add(entry.url)
+    docs.push({
+      url: entry.url,
+      name: entry.name,
+      relativePath: `${prefix}${entry.name}`,
+      extension,
+    })
+  }
+
+  for (const entry of wikiEntries) pushDoc(entry, 'wiki/')
+  for (const entry of rootEntries) pushDoc(entry, '')
+
+  return docs.sort((left, right) => {
+    const leftIsWiki = left.relativePath.startsWith('wiki/') ? 0 : 1
+    const rightIsWiki = right.relativePath.startsWith('wiki/') ? 0 : 1
+    return leftIsWiki - rightIsWiki || left.relativePath.localeCompare(right.relativePath)
+  })
+}
+
+export interface CreateAutoApprovalGrantInput {
+  target: string
+  action: string
+  title: string
+  summary?: string
+  riskCeiling?: 'low' | 'medium'
+}
+
 export function useOverviewAutonomy(workspaceUri?: string | null) {
+  const { session } = useSession()
+  const { db } = useSolidDatabase()
+  const qc = useQueryClient()
   const approvalsQuery = useLiveQuery(approvalCollection)
   const grantsQuery = useLiveQuery(grantCollection)
   const autoJudgeActions = useAutoJudgeActions()
   const resolveApproval = useResolveInboxApproval()
+
+  const createGrant = useMutation({
+    mutationFn: async (input: CreateAutoApprovalGrantInput): Promise<GrantRow> => {
+      const userWebId = session.info.webId
+      if (!db || !userWebId) {
+        throw new Error('当前空间尚未准备好，暂时无法保存规则')
+      }
+      const target = input.target.trim()
+      const action = input.action.trim()
+      const title = input.title.trim()
+      if (!target || !action || !title) {
+        throw new Error('请填写完整的规则名称、范围和动作')
+      }
+      const payload = {
+        id: crypto.randomUUID(),
+        target: target.split('#', 1)[0] || target,
+        action,
+        effect: 'allow',
+        title,
+        summary: input.summary?.trim() || undefined,
+        riskCeiling: input.riskCeiling ?? 'low',
+        tags: encodeAutoJudgeGrantTags([], false),
+        decisionBy: userWebId,
+        decisionRole: 'human',
+        onBehalfOf: userWebId,
+        createdAt: new Date(),
+      }
+      assertInsertValuesBelongToCurrentPod(db, payload)
+      await grantCollection.insert(payload as GrantRow).isPersisted.promise
+      return payload as GrantRow
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox', 'grants'] }),
+  })
 
   return useMemo(() => {
     const approvals = (approvalsQuery.data ?? []) as ApprovalRow[]
@@ -463,21 +652,25 @@ export function useOverviewAutonomy(workspaceUri?: string | null) {
       grants: activeGrants,
       grantUseCounts,
       isLoading: Boolean(approvalsQuery.isLoading || grantsQuery.isLoading),
+      isError: Boolean(
+        (approvalsQuery as { isError?: boolean }).isError
+        || (grantsQuery as { isError?: boolean }).isError,
+      ),
       actions: {
         markReviewed: autoJudgeActions.markReviewed,
         revokeGrant: autoJudgeActions.revokeGrant,
         takeOver: autoJudgeActions.takeOver,
         resolveApproval,
+        createGrant,
       },
     }
   }, [
-    approvalsQuery.data,
-    approvalsQuery.isLoading,
+    approvalsQuery,
     autoJudgeActions.markReviewed,
     autoJudgeActions.revokeGrant,
     autoJudgeActions.takeOver,
-    grantsQuery.data,
-    grantsQuery.isLoading,
+    createGrant,
+    grantsQuery,
     resolveApproval,
     workspaceUri,
   ])

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOverviewStore } from '../app/store'
 
 const mockCreateProjectFolder = vi.fn()
+const mockRefetchFolders = vi.fn()
+const mockRefetchTracks = vi.fn()
 const mockUseProjectTracks = vi.fn()
 const mockUsePodProjectFolders = vi.fn()
 const mockUseOverviewAutonomy = vi.fn()
@@ -13,6 +15,7 @@ vi.mock('@/modules/chat', () => ({
 }))
 
 vi.mock('../data/overview-collections', () => ({
+  useOverviewLiveSubscriptions: () => undefined,
   useProjectTracks: () => mockUseProjectTracks(),
   usePodProjectFolders: () => mockUsePodProjectFolders(),
   useOverviewAutonomy: () => mockUseOverviewAutonomy(),
@@ -38,11 +41,15 @@ describe('OverviewListPane', () => {
         { id: 't1.ttl', workspace: `${POD}projects/trip/`, title: '定机票', trackStage: 'in_progress', status: 'active' },
       ],
       isLoading: false,
+      isError: false,
+      refetch: mockRefetchTracks,
     })
     mockUsePodProjectFolders.mockReturnValue({
       podBaseUrl: POD,
       folders: [{ uri: `${POD}projects/trip/`, name: 'trip' }],
       isLoading: false,
+      isError: false,
+      refetch: mockRefetchFolders,
       createProjectFolder: mockCreateProjectFolder,
       isCreatingFolder: false,
     })
@@ -60,10 +67,11 @@ describe('OverviewListPane', () => {
     })
   })
 
-  it('renders 64px project rows with pending badge, weak AI decision count, uncategorized row, and no device strip', () => {
+  it('renders 64px project rows under 项目 header with pending badge, weak AI decision count, uncategorized row, and no device strip', () => {
     render(<OverviewListPane />)
 
     expect(screen.getByTestId('overview-list-header')).toHaveClass('h-12')
+    expect(screen.getByTestId('overview-list-header')).toHaveTextContent('项目')
     const projectRow = screen.getByTestId('overview-project-row')
     expect(projectRow).toHaveClass('h-16')
     expect(projectRow).toHaveTextContent('trip')
@@ -89,5 +97,33 @@ describe('OverviewListPane', () => {
 
     await waitFor(() => expect(mockCreateProjectFolder).toHaveBeenCalledWith('Study'))
     expect(useOverviewStore.getState().selectedProjectUri).toBe(`${POD}projects/study/`)
+  })
+
+  it('surfaces load errors with a retry button instead of showing an empty state', () => {
+    mockUsePodProjectFolders.mockReturnValue({
+      podBaseUrl: POD,
+      folders: [],
+      isLoading: false,
+      isError: true,
+      refetch: mockRefetchFolders,
+      createProjectFolder: mockCreateProjectFolder,
+      isCreatingFolder: false,
+    })
+    mockUseProjectTracks.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: true,
+      refetch: mockRefetchTracks,
+    })
+
+    render(<OverviewListPane />)
+
+    const alert = screen.getByTestId('overview-list-error')
+    expect(alert).toHaveTextContent('没能读取项目与进度')
+    expect(screen.queryByText(/还没有项目/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(mockRefetchFolders).toHaveBeenCalledTimes(1)
+    expect(mockRefetchTracks).toHaveBeenCalledTimes(1)
   })
 })
