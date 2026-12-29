@@ -221,17 +221,28 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 <AudioLines className="h-4 w-4" aria-hidden="true" />
               </button>
               {identity?.modelLabel ? (
-                <button
-                  type="button"
-                  aria-label={`切换模型，当前 ${identity.modelLabel}`}
-                  title="切换模型与偏好"
-                  onClick={requestExecutionConditions}
-                  className="ml-auto inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:hidden"
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary/75" aria-hidden="true" />
-                  <span className="truncate">{identity.modelLabel}</span>
-                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
-                </button>
+                identity.isHostHarness ? (
+                  <span
+                    data-testid="composer-model-label"
+                    title={`当前会话模型：${identity.modelLabel}`}
+                    className="ml-auto inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground max-md:hidden"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary/75" aria-hidden="true" />
+                    <span className="truncate">{identity.modelLabel}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`切换模型，当前 ${identity.modelLabel}`}
+                    title="切换模型与偏好"
+                    onClick={requestExecutionConditions}
+                    className="ml-auto inline-flex h-8 max-w-[190px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:hidden"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary/75" aria-hidden="true" />
+                    <span className="truncate">{identity.modelLabel}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
+                )
               ) : null}
             </div>
 
@@ -325,7 +336,7 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
                 <AudioLines className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
                 <span>语音对话</span>
               </button>
-              {identity?.modelLabel ? (
+              {identity?.modelLabel && !identity.isHostHarness ? (
                 <button
                   type="button"
                   aria-label={`切换模型，当前 ${identity.modelLabel}`}

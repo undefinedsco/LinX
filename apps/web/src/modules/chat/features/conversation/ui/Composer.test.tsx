@@ -168,6 +168,25 @@ describe('Composer tools', () => {
     fireEvent.click(screen.getByLabelText('关闭联网搜索'))
     expect(tools.setWebSearch).toHaveBeenCalledWith(false)
   })
+
+  it('renders host-harness model as read-only and hides model switcher in mobile + drawer', () => {
+    render(
+      <Harness
+        identity={{
+          ...secretaryIdentity,
+          isSecretary: false,
+          isHostHarness: true,
+          modelLabel: 'gpt-5.4',
+        }}
+      />,
+    )
+    expect(screen.getByTestId('composer-model-label')).toHaveTextContent('gpt-5.4')
+    expect(screen.queryByRole('button', { name: /切换模型/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('更多功能'))
+    const panel = screen.getByTestId('composer-plus-panel')
+    expect(within(panel).queryByRole('button', { name: /切换模型/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('Composer / menu 项目记忆', () => {
