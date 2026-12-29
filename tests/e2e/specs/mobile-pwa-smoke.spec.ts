@@ -110,8 +110,9 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(page.getByRole('button', { name: '返回聊天列表' })).toBeVisible({ timeout: 15_000 })
     await expect(nav).toHaveCount(0)
     await expect(page.getByRole('button', { name: '切换对话' })).toHaveCount(0)
-    // Verify current model pill is visible in Composer and opens the model switcher dialog
-    const modelButton = page.getByRole('button', { name: /切换模型，当前/ })
+    // Verify current model switcher is reachable inside the mobile WeChat `+` drawer
+    await page.getByRole('button', { name: '更多功能' }).click()
+    const modelButton = page.getByTestId('composer-plus-panel').getByRole('button', { name: /切换模型，当前/ })
     await expect(modelButton).toBeVisible({ timeout: 15_000 })
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '03-mobile-chat-conversation.png')

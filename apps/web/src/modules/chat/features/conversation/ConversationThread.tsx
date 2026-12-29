@@ -9,6 +9,7 @@ import { TailDecisions } from './cards/TailDecisions'
 import { Composer } from './ui/Composer'
 import { AssistantMessage, SystemMessage, UserMessage } from './ui/Messages'
 import { useAskLinxIntoComposer } from './useAskLinxIntoComposer'
+import { CONVERSATION_STREAM_CLASS } from './ui/wechat-styles'
 
 /** Scrolls to a message the person jumped to from search, then lets go of the anchor. */
 function useMessageAnchor() {
@@ -95,7 +96,7 @@ export function ConversationThread({
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col bg-background" data-testid="conversation-surface">
       <ThreadPrimitive.Viewport ref={viewportRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-5">
+        <div className={CONVERSATION_STREAM_CLASS}>
           {loadingEmptyHistory ? (
             showHistorySpinner ? (
               <div role="status" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">

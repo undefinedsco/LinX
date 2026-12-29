@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive, useLocalRuntime } from '@assistant-ui/react'
 import { Composer } from './Composer'
 import { ComposerToolsContext, SLASH_COMMANDS } from './composer-tools'
@@ -85,27 +85,49 @@ describe('Composer tools', () => {
   })
 
   it('collapses secondary tools behind the mobile + panel with labeled grid actions', () => {
-    render(<Harness />)
+    render(<Harness identity={{ ...secretaryIdentity, modelLabel: 'LinX Lite' }} />)
     expect(screen.getByLabelText('添加附件')).toHaveClass('max-md:hidden')
     expect(screen.getByLabelText('生成图片')).toHaveClass('max-md:hidden')
     expect(screen.getByLabelText('联网搜索')).toHaveClass('max-md:hidden')
+    expect(screen.getByLabelText('快捷命令')).toHaveClass('max-md:hidden')
 
     const plusBtn = screen.getByLabelText('更多功能')
-    expect(plusBtn).toHaveClass('md:hidden', 'max-md:min-h-11', 'max-md:min-w-11')
+    expect(plusBtn).toHaveClass('md:hidden')
     expect(screen.queryByTestId('composer-plus-panel')).not.toBeInTheDocument()
 
     fireEvent.click(plusBtn)
     const panel = screen.getByTestId('composer-plus-panel')
     expect(panel).toHaveClass('md:hidden')
-    expect(screen.getByLabelText('附件')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('生图'))
+    expect(within(panel).getByRole('button', { name: '附件' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '联网搜索' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '快捷命令' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '语音对话' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /切换模型，当前 LinX Lite/ })).toBeInTheDocument()
+    fireEvent.click(within(panel).getByRole('button', { name: '生成图片' }))
     expect(tools.setImageGeneration).toHaveBeenCalledWith(true)
     expect(screen.queryByTestId('composer-plus-panel')).not.toBeInTheDocument()
   })
 
-  it('gives the send button a >=44px mobile touch target', () => {
+  it('swaps mobile + button for 发送 while typing and hides desktop box clutter', () => {
     render(<Harness />)
-    expect(screen.getByLabelText('发送')).toHaveClass('max-md:min-h-11', 'max-md:min-w-11')
+    const input = screen.getByLabelText('消息')
+    expect(screen.getByLabelText('更多功能')).toBeInTheDocument()
+    expect(screen.getByLabelText('发送')).toHaveClass('max-md:hidden')
+
+    fireEvent.change(input, { target: { value: '你好' } })
+    expect(screen.queryByLabelText('更多功能')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('发送')).not.toHaveClass('max-md:hidden')
+  })
+
+  it('renders WeChat single-row mobile input bar and flat borderless desktop composer', () => {
+    render(<Harness />)
+    const input = screen.getByLabelText('消息')
+    const root = input.closest('form')
+    expect(root).not.toBeNull()
+    expect(root).toHaveClass('border-t', 'bg-muted/30', 'md:bg-background')
+    expect(input).toHaveClass('rounded-md', 'border', 'max-md:bg-background', 'md:border-0', 'md:bg-transparent')
+    // Must not carry bare `bg-background` so desktop `.bg-background` border query hits root `<form>`.
+    expect(input.className.split(/\s+/u)).not.toContain('bg-background')
   })
 
   it('opens the / menu, filters it, and runs a command on Enter', () => {
@@ -137,13 +159,14 @@ describe('Composer tools', () => {
     expect(screen.queryByText('生成图片', { selector: '[cmdk-item]' })).not.toBeInTheDocument()
   })
 
-  it('renders a WeChat-style top divider and subtle input box border', () => {
-    render(<Harness />)
-    const input = screen.getByLabelText('消息')
-    const root = input.closest('form')
-    expect(root).not.toBeNull()
-    expect(root).toHaveClass('border-t')
-    expect(input).toHaveClass('rounded-lg', 'border')
+  it('shows active tool dismiss pills on mobile when imageGeneration or webSearch is enabled', () => {
+    const { rerender } = render(<Harness toolOverrides={{ imageGeneration: true }} />)
+    fireEvent.click(screen.getByLabelText('关闭生成图片'))
+    expect(tools.setImageGeneration).toHaveBeenCalledWith(false)
+
+    rerender(<Harness toolOverrides={{ webSearch: true }} />)
+    fireEvent.click(screen.getByLabelText('关闭联网搜索'))
+    expect(tools.setWebSearch).toHaveBeenCalledWith(false)
   })
 })
 

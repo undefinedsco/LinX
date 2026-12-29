@@ -56,6 +56,9 @@ describe('welcome inside the conversation', () => {
       )
     }
     render(<Secretary />)
-    expect(screen.getByTestId('welcome-intro-static').textContent).toContain('你好，我是你的助手')
+    const intro = screen.getByTestId('welcome-intro-static')
+    expect(intro.textContent).toContain('你好，我是你的助手')
+    const avatar = intro.querySelector('span[aria-hidden="true"]')
+    expect(avatar).toHaveClass('hidden', 'sm:inline-flex')
   })
 })
