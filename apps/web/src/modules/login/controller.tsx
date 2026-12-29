@@ -365,7 +365,7 @@ export function useLoginController() {
       setConnectingProvider(null)
       setError(formatLoginErrorForUser(
         callbackError.description ?? callbackError.error,
-        '登录凭据已失效（OIDC 客户端未注册），请重新登录。',
+        '登录状态已过期，请重新登录。',
       ))
       navigate({
         to: '/$microAppId',
@@ -1069,7 +1069,7 @@ export function useLoginController() {
         if (isInvalidClientError(restoreError)) {
           clearSolidClientRegistrationForAccount({ issuerUrl: storedSolidSession?.issuerUrl ?? targetStorageProviderUrl })
           clearSolidSessionForAccount({ issuerUrl: storedSolidSession?.issuerUrl ?? targetStorageProviderUrl })
-          setError(formatLoginErrorForUser(restoreError, '登录凭据已失效（OIDC 客户端未注册），请重新登录。'))
+          setError(formatLoginErrorForUser(restoreError, '登录状态已过期，请重新登录。'))
         }
         setState('idle')
       })

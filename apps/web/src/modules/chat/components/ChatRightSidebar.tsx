@@ -211,7 +211,7 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                 <InfoGroup>
                   <InfoRow label="做事的方法" value={methodSummary(agent?.instructions)} onClick={() => openAgentMethod(agentId)} />
                   <InfoRow
-                    label="执行条件"
+                    label="模型与偏好"
                     value={formatModelLabel(agent?.model as string | undefined) ?? '默认模型'}
                     onClick={requestExecutionConditions}
                     last

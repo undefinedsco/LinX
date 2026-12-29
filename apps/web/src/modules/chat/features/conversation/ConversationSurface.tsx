@@ -14,7 +14,7 @@ import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
 import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 import { usePodWorkerResults } from './usePodWorkerResults'
-import { isPodWorkerRunning, PodWorkerTasksClient } from '@/modules/tasks/pod-worker-tasks'
+import { useHasConnectedRemoteHost } from './useHasConnectedRemoteHost'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
 import { LinxConversationAgent } from './ag-ui/agent'
@@ -188,23 +188,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     threadId: props.selectedThreadId,
     threadUri,
   })
-  const [hasConnectedRemoteHost, setHasConnectedRemoteHost] = useState(false)
-  useEffect(() => {
-    if (!identity.isSecretary || !podBaseUrl || !online || isSharedRoom) {
-      setHasConnectedRemoteHost(false)
-      return undefined
-    }
-    let cancelled = false
-    const client = new PodWorkerTasksClient({ podUrl: podBaseUrl, authFetch: runtime.authFetch })
-    void client.listTargets([])
-      .then((targets) => {
-        if (!cancelled) setHasConnectedRemoteHost(targets.some((target) => isPodWorkerRunning(target) === true))
-      })
-      .catch(() => {
-        if (!cancelled) setHasConnectedRemoteHost(false)
-      })
-    return () => { cancelled = true }
-  }, [identity.isSecretary, isSharedRoom, online, podBaseUrl, runtime.authFetch])
+  const hasConnectedRemoteHost = useHasConnectedRemoteHost({ enabled: identity.isSecretary && !isSharedRoom && online, podBaseUrl, authFetch: runtime.authFetch })
   const resolvedIdentity = useMemo(
     () => ({ ...identity, hasConnectedRemoteHost: identity.hasConnectedRemoteHost ?? hasConnectedRemoteHost }),
     [hasConnectedRemoteHost, identity],
@@ -220,13 +204,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
 
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
-      <ConversationBanner
-        kind={banner}
-        runtime={runtime}
-        loadErrorMessage={loadErrorMessage}
-        onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }}
-        onSynchronize={() => synchronize(true)}
-      />
+      <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} />
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>
