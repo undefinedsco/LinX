@@ -1,167 +1,165 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import {
-  HOST_SESSION_FORK_PLACEHOLDER,
   HOST_SESSION_TAKEOVER_CONFIRM_TEXT,
-  HOST_SESSION_TAKEOVER_PLACEHOLDER,
-  HostSessionControlBar,
-  getHostSessionComposerCopy,
+  HostSessionSendChoiceCard,
+  HostSessionStatusBadge,
 } from './HostSessionControlBar'
-import type { HostHarnessControlCapabilities } from './host-harness-conversation'
+import { HostHarnessContinuationError } from './host-harness-conversation'
 
-const resumableCaps: HostHarnessControlCapabilities = {
-  isReadOnly: false,
-  resumable: true,
-  canTakeover: true,
-  canFork: true,
-  sessionStatus: 'active',
-}
+describe('HostSessionStatusBadge', () => {
+  it('renders nothing for null, muted 只读 pill for readonly, and amber 运行中 pill for active', () => {
+    const { rerender, container } = render(<HostSessionStatusBadge kind={null} />)
+    expect(container).toBeEmptyDOMElement()
 
-const readOnlyForkableCaps: HostHarnessControlCapabilities = {
-  isReadOnly: true,
-  resumable: false,
-  canTakeover: false,
-  canFork: true,
-  sessionStatus: 'completed',
-}
+    rerender(<HostSessionStatusBadge kind="readonly" />)
+    const roBadge = screen.getByTestId('host-session-status-badge')
+    expect(roBadge).toHaveAttribute('data-status', 'readonly')
+    expect(roBadge).toHaveTextContent('只读')
 
-describe('getHostSessionComposerCopy', () => {
-  it('leaves non-host conversations unlocked with default placeholder', () => {
-    expect(getHostSessionComposerCopy({
-      isHostHarness: false,
-      mode: 'view-only',
-      capabilities: readOnlyForkableCaps,
-    })).toEqual({ sendLocked: false })
-  })
-
-  it('locks view-only mode and unlocks FORK/takeover modes with clear placeholders', () => {
-    expect(getHostSessionComposerCopy({
-      isHostHarness: true,
-      mode: 'view-only',
-      capabilities: readOnlyForkableCaps,
-    })).toEqual({
-      sendLocked: true,
-      disabledReason: '此会话为只读记录，点击上方「FORK 出来」可新开分支继续',
-    })
-    expect(getHostSessionComposerCopy({
-      isHostHarness: true,
-      mode: 'fork',
-      capabilities: readOnlyForkableCaps,
-    })).toEqual({
-      sendLocked: false,
-      placeholder: HOST_SESSION_FORK_PLACEHOLDER,
-    })
-    expect(getHostSessionComposerCopy({
-      isHostHarness: true,
-      mode: 'takeover',
-      capabilities: resumableCaps,
-    })).toEqual({
-      sendLocked: false,
-      placeholder: HOST_SESSION_TAKEOVER_PLACEHOLDER,
-    })
+    rerender(<HostSessionStatusBadge kind="active" />)
+    const activeBadge = screen.getByTestId('host-session-status-badge')
+    expect(activeBadge).toHaveAttribute('data-status', 'active')
+    expect(activeBadge).toHaveTextContent('运行中')
   })
 })
 
-describe('HostSessionControlBar', () => {
-  it('shows all 3 modes on resumable sessions with inline takeover confirmation', () => {
-    const onModeChange = vi.fn()
-    const onConfirmTakeover = vi.fn()
+describe('HostSessionSendChoiceCard', () => {
+  it('shows FORK 出来 and 保持只读 for client-side readonly send interception', () => {
+    const onChooseMode = vi.fn()
+    const onKeepReadOnly = vi.fn()
+    const error = new HostHarnessContinuationError({
+      code: 'session_readonly',
+      prompt: '继续分析这个问题',
+      canFork: true,
+      canTakeover: false,
+      message: 'readonly',
+    })
 
     render(
-      <HostSessionControlBar
-        capabilities={resumableCaps}
-        mode="resume"
-        onModeChange={onModeChange}
-        onConfirmTakeover={onConfirmTakeover}
+      <HostSessionSendChoiceCard
+        error={error}
+        onChooseMode={onChooseMode}
+        onKeepReadOnly={onKeepReadOnly}
       />,
     )
 
-    expect(screen.getByText('电脑端运行中')).toBeInTheDocument()
-    const viewOnlyBtn = screen.getByRole('button', { name: '只读' })
-    const takeoverBtn = screen.getByRole('button', { name: '杀掉接过来' })
+    expect(screen.getByText('当前会话仅支持只读，无法原地续聊')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
+
     const forkBtn = screen.getByRole('button', { name: 'FORK 出来' })
-
-    expect(viewOnlyBtn.className).toContain('max-md:min-h-11')
-    expect(takeoverBtn.className).toContain('max-md:min-h-11')
+    const keepBtn = screen.getByRole('button', { name: '保持只读' })
     expect(forkBtn.className).toContain('max-md:min-h-11')
-
-    fireEvent.click(viewOnlyBtn)
-    expect(onModeChange).toHaveBeenCalledWith('view-only')
+    expect(keepBtn.className).toContain('max-md:min-h-11')
 
     fireEvent.click(forkBtn)
-    expect(onModeChange).toHaveBeenCalledWith('fork')
+    expect(onChooseMode).toHaveBeenCalledWith('fork')
+    fireEvent.click(keepBtn)
+    expect(onKeepReadOnly).toHaveBeenCalledTimes(1)
+  })
 
-    // Takeover requires 1-tap inline confirmation.
-    fireEvent.click(takeoverBtn)
-    expect(onConfirmTakeover).not.toHaveBeenCalled()
+  it('shows 3 options for 409 session_busy when canTakeover is true, with 1-tap inline confirmation', () => {
+    const onChooseMode = vi.fn()
+    const onKeepReadOnly = vi.fn()
+    const error = new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt: '继续跑测试',
+      canFork: true,
+      canTakeover: true,
+      message: 'busy',
+      status: 409,
+    })
+
+    const { rerender } = render(
+      <HostSessionSendChoiceCard
+        error={error}
+        onChooseMode={onChooseMode}
+        onKeepReadOnly={onKeepReadOnly}
+      />,
+    )
+
+    expect(screen.getByText('电脑端正在使用此会话，无法原地续聊')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
+    expect(onChooseMode).toHaveBeenCalledWith('fork')
+
+    // Inline confirmation protects takeover.
+    fireEvent.click(screen.getByRole('button', { name: '杀掉接过来' }))
+    expect(onChooseMode).toHaveBeenCalledTimes(1)
     expect(screen.getByText(HOST_SESSION_TAKEOVER_CONFIRM_TEXT)).toBeInTheDocument()
 
-    // Cancel closes confirmation without firing takeover.
+    // Cancel returns cleanly to the choice card without firing takeover or dismissing.
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
-    expect(onConfirmTakeover).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('host-session-takeover-confirm')).not.toBeInTheDocument()
+    expect(onChooseMode).toHaveBeenCalledTimes(1)
+    expect(onKeepReadOnly).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'FORK 出来' })).toBeInTheDocument()
 
-    // Confirm triggers takeover callback.
+    // Confirm fires takeover.
     fireEvent.click(screen.getByRole('button', { name: '杀掉接过来' }))
     fireEvent.click(screen.getByRole('button', { name: '确认接管' }))
-    expect(onConfirmTakeover).toHaveBeenCalledTimes(1)
-  })
+    expect(onChooseMode).toHaveBeenLastCalledWith('takeover')
 
-  it('hides 杀掉接过来 on read-only sessions and allows switching straight into FORK mode', () => {
-    const onModeChange = vi.fn()
-    const { rerender } = render(
-      <HostSessionControlBar
-        capabilities={readOnlyForkableCaps}
-        mode="view-only"
-        onModeChange={onModeChange}
-      />,
-    )
-
-    expect(screen.getByText('此会话为只读记录，仅实时同步')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '恢复续聊' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
-    expect(onModeChange).toHaveBeenCalledWith('fork')
-
+    // Loading state disables action buttons while keeping 保持只读 clickable.
     rerender(
-      <HostSessionControlBar
-        capabilities={readOnlyForkableCaps}
-        mode="fork"
-        onModeChange={onModeChange}
+      <HostSessionSendChoiceCard
+        error={error}
+        retryingMode="fork"
+        onChooseMode={onChooseMode}
+        onKeepReadOnly={onKeepReadOnly}
       />,
     )
-    expect(screen.getByTestId('host-session-fork-pill')).toHaveTextContent('FORK 模式 · 将新开可续聊分支')
-    fireEvent.click(screen.getByRole('button', { name: '退出' }))
-    expect(onModeChange).toHaveBeenLastCalledWith('view-only')
+    expect(screen.getByRole('button', { name: '正在 FORK…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '杀掉接过来' })).toBeDisabled()
+    const keepBtn = screen.getByRole('button', { name: '保持只读' })
+    expect(keepBtn).not.toBeDisabled()
+    fireEvent.click(keepBtn)
+    expect(onKeepReadOnly).toHaveBeenCalledTimes(1)
   })
 
-  it('shows 恢复续聊 when user proactively switched a resumable session into 只读 mode', () => {
-    const onModeChange = vi.fn()
+  it('hides 杀掉接过来 on session_busy when canTakeover is false', () => {
+    const error = new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt: '继续',
+      canFork: true,
+      canTakeover: false,
+      message: 'busy',
+      status: 409,
+    })
+
     render(
-      <HostSessionControlBar
-        capabilities={resumableCaps}
-        mode="view-only"
-        onModeChange={onModeChange}
+      <HostSessionSendChoiceCard
+        error={error}
+        onChooseMode={vi.fn()}
+        onKeepReadOnly={vi.fn()}
       />,
     )
 
-    expect(screen.getByText('只读模式 · 仅实时同步，不影响电脑端')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '恢复续聊' }))
-    expect(onModeChange).toHaveBeenCalledWith('resume')
+    expect(screen.getByRole('button', { name: 'FORK 出来' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保持只读' })).toBeInTheDocument()
   })
 
-  it('shows armed takeover pill and cancels back to resume', () => {
-    const onModeChange = vi.fn()
+  it('renders retry option for device_offline', () => {
+    const onChooseMode = vi.fn()
+    const error = new HostHarnessContinuationError({
+      code: 'device_offline',
+      prompt: '重试这条',
+      canFork: false,
+      canTakeover: false,
+      message: 'offline',
+      status: 202,
+    })
+
     render(
-      <HostSessionControlBar
-        capabilities={resumableCaps}
-        mode="takeover"
-        onModeChange={onModeChange}
+      <HostSessionSendChoiceCard
+        error={error}
+        onChooseMode={onChooseMode}
+        onKeepReadOnly={vi.fn()}
       />,
     )
 
-    expect(screen.getByTestId('host-session-takeover-pill')).toHaveTextContent('接管模式 · 下条消息将结束电脑端进程并接管')
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
-    expect(onModeChange).toHaveBeenCalledWith('resume')
+    expect(screen.getByText('宿主机未在线，暂时无法续聊')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试发送' }))
+    expect(onChooseMode).toHaveBeenCalledWith('resume')
   })
 })

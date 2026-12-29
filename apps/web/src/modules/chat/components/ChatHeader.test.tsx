@@ -380,6 +380,47 @@ describe('ChatHeader', () => {
     expect(mockSelectChat).not.toHaveBeenCalled()
   })
 
+  it('shows declarative 运行中 / 只读 status badge in header and omits it for idle resumable sessions', () => {
+    const setupSession = (hostHarness: Record<string, unknown>) => {
+      mockUseChatList.mockReturnValue({
+        data: [{
+          id: 'hch_worker',
+          title: 'Worker Surface',
+          metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+        }],
+      })
+      mockUseThreadList.mockReturnValue({
+        data: [{
+          id: 'hs_1',
+          title: '会话标题',
+          metadata: { protocols: { hostHarness } },
+        }],
+      })
+      mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+        selectedChatId: 'hch_worker',
+        selectedThreadId: 'hs_1',
+        selectChat: mockSelectChat,
+        selectThread: mockSelectThread,
+        showRightSidebar: false,
+        toggleRightSidebar: mockToggleRightSidebar,
+        requestInviteLinks: mockRequestInviteLinks,
+        executionConditionsRequest: conditionsRequest,
+      }))
+    }
+
+    setupSession({ status: 'active', resumable: true })
+    const { rerender } = render(<ChatHeader />)
+    expect(screen.getByTestId('host-session-status-badge')).toHaveTextContent('运行中')
+
+    setupSession({ status: 'completed', resumable: false })
+    rerender(<ChatHeader />)
+    expect(screen.getByTestId('host-session-status-badge')).toHaveTextContent('只读')
+
+    setupSession({ status: 'completed', resumable: true })
+    rerender(<ChatHeader />)
+    expect(screen.queryByTestId('host-session-status-badge')).not.toBeInTheDocument()
+  })
+
   it('shows the back-to-list button on the default LinX assistant chat for WeChat-style two-level mobile navigation', () => {
     mockUseChatList.mockReturnValue({
       data: [

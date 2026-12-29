@@ -32,11 +32,17 @@ export interface HostHarnessControlCapabilities {
 }
 
 export type HostHarnessContinuationErrorCode =
+  | 'session_readonly'
   | 'session_busy'
   | 'device_offline'
   | 'session_identity_conflict'
   | 'execution_failed'
   | 'expired'
+
+export type HostHarnessStatusBadgeKind = 'readonly' | 'active' | null
+
+export const HOST_HARNESS_READONLY_SEND_MESSAGE =
+  '当前会话仅支持只读，无法原地续聊'
 
 export class HostHarnessContinuationError extends Error {
   public readonly code: HostHarnessContinuationErrorCode
@@ -77,6 +83,8 @@ export interface HostHarnessConversationOptions {
   pollIntervalMs?: number
   pollTimeoutMs?: number
   waitMs?: number
+  isReadOnly?: boolean
+  canFork?: boolean
   takeModeOverride?: () => HostHarnessContinuationMode | undefined
   onContinuationFailure?: (error: HostHarnessContinuationError) => void
   onContinuationSuccess?: () => void
@@ -195,6 +203,17 @@ export function getHostHarnessControlCapabilities(
     ['sessionStatus', 'status'],
   )
   return { isReadOnly, resumable, canTakeover, canFork, sessionStatus }
+}
+
+export function getHostHarnessStatusBadgeKind(
+  capabilities: HostHarnessControlCapabilities,
+): HostHarnessStatusBadgeKind {
+  if (capabilities.isReadOnly) return 'readonly'
+  const status = capabilities.sessionStatus?.toLowerCase()
+  if (status === 'active' || status === 'running' || status === 'in_progress' || status === 'working') {
+    return 'active'
+  }
+  return null
 }
 
 function safeOrigin(url: string | null | undefined): string | null {
@@ -459,6 +478,8 @@ export function createHostHarnessConversation(
     pollIntervalMs = DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS,
     pollTimeoutMs = DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS,
     waitMs = DEFAULT_HOST_HARNESS_WAIT_MS,
+    isReadOnly = false,
+    canFork: defaultCanFork = true,
     takeModeOverride,
     onContinuationFailure,
     onContinuationSuccess,
@@ -478,6 +499,16 @@ export function createHostHarnessConversation(
     const fail = (error: HostHarnessContinuationError): never => {
       onContinuationFailure?.(error)
       throw error
+    }
+
+    if (mode === 'resume' && isReadOnly) {
+      fail(new HostHarnessContinuationError({
+        code: 'session_readonly',
+        prompt,
+        canFork: defaultCanFork,
+        canTakeover: false,
+        message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+      }))
     }
 
     const gatewayOrigin = resolveGatewayOrigin({

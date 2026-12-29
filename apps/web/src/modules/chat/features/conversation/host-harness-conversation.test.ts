@@ -5,10 +5,12 @@ import type { LocalConversationApi } from '../../services/chatkit-local/fetch-ha
 import {
   HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
   HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
   HOST_HARNESS_SESSION_BUSY_MESSAGE,
   HostHarnessContinuationError,
   createHostHarnessConversation,
   getHostHarnessControlCapabilities,
+  getHostHarnessStatusBadgeKind,
   isHideableWorkerChat,
   isHostHarnessThread,
   isHostHarnessThreadReadOnly,
@@ -166,6 +168,10 @@ describe('host-harness metadata helpers', () => {
       canFork: false,
       sessionStatus: null,
     })
+
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: true, resumable: false, canTakeover: false, canFork: true, sessionStatus: 'active' })).toBe('readonly')
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'active' })).toBe('active')
+    expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'completed' })).toBeNull()
   })
 })
 
@@ -685,5 +691,39 @@ describe('createHostHarnessConversation', () => {
       'hs_fork_2',
       'https://id.undefineds.cn/alice/.data/chat/c1/index.ttl#hs_fork_2',
     )
+  })
+
+  it('intercepts resume send on read-only sessions client-side with zero fetch calls while still allowing fork', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ status: 'completed', replyText: 'FORK 成功' }, 200))
+    const onFailure = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      isReadOnly: true,
+      canFork: true,
+      onContinuationFailure: onFailure,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('尝试原地续聊')))).rejects.toMatchObject({
+      code: 'session_readonly',
+      prompt: '尝试原地续聊',
+      canFork: true,
+      canTakeover: false,
+      message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({
+      code: 'session_readonly',
+      prompt: '尝试原地续聊',
+      canFork: true,
+      canTakeover: false,
+    }))
+
+    const events = await collectEvents(conversation.continueWithMode('尝试 FORK', 'fork'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const done = events[2] as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('FORK 成功')
   })
 })

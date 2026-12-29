@@ -15,13 +15,13 @@ import { useLiveQuery } from '@tanstack/react-db'
 import { chatCollection } from '../../collections'
 import { isSharedRoomChatRow, sharedRoomReferenceForSelection } from '../../data/shared-room-runtime'
 import {
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
+  HostHarnessContinuationError,
   createHostHarnessConversation,
   getHostHarnessControlCapabilities,
   isHostHarnessThread,
-  type HostHarnessContinuationError,
   type HostHarnessContinuationMode,
 } from './host-harness-conversation'
-import type { HostSessionControlMode } from './HostSessionControlBar'
 import { useChatStore } from '../../store'
 import {
   createSharedRoomConversation,
@@ -89,9 +89,7 @@ export function useLocalChatRuntime({
   const [isAuthorizingMatrix, setIsAuthorizingMatrix] = useState(false)
   const [hostSessionContinuationError, setHostSessionContinuationError] = useState<HostHarnessContinuationError | null>(null)
   const [retryingHostSessionMode, setRetryingHostSessionMode] = useState<HostHarnessContinuationMode | null>(null)
-  const [hostSessionControlOverride, setHostSessionControlOverride] = useState<HostSessionControlMode | null>(null)
   const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
-  const hostSessionControlModeRef = useRef<HostSessionControlMode>('resume')
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
   const selectedChatRow = (chatQuery.data ?? []).find(
@@ -108,9 +106,6 @@ export function useLocalChatRuntime({
     [selectedChatRow, selectedThreadRow],
   )
   const hostSessionReadOnly = Boolean(isHostHarness && hostSessionCapabilities.isReadOnly)
-  const hostSessionControlMode: HostSessionControlMode =
-    hostSessionControlOverride ?? (hostSessionReadOnly ? 'view-only' : 'resume')
-  hostSessionControlModeRef.current = hostSessionControlMode
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
   knownThreadsRef.current = threadsQuery.data
@@ -292,10 +287,7 @@ export function useLocalChatRuntime({
   const takeContinuationModeOverride = useCallback(() => {
     const pending = pendingContinuationModeRef.current
     pendingContinuationModeRef.current = null
-    if (pending) return pending
-    const armed = hostSessionControlModeRef.current
-    if (armed === 'fork' || armed === 'takeover') return armed
-    return undefined
+    return pending ?? undefined
   }, [])
   const handleContinuationSettled = useCallback(() => {
     setRetryingHostSessionMode(null)
@@ -312,7 +304,6 @@ export function useLocalChatRuntime({
   const handleContinuationSuccess = useCallback(() => {
     setHostSessionContinuationError(null)
     setRetryingHostSessionMode(null)
-    setHostSessionControlOverride(null)
   }, [])
   const handleForkedThreadCreated = useCallback((forkedThreadId: string, forkedThreadIri?: string) => {
     if (onForkedThreadCreated) {
@@ -322,6 +313,17 @@ export function useLocalChatRuntime({
     if (!forkedThreadId) return
     useChatStore.getState().selectThread(forkedThreadId)
   }, [onForkedThreadCreated])
+  const requestReadOnlyHostSessionFork = useCallback((prompt: string) => {
+    const trimmed = prompt.trim()
+    if (!trimmed) return
+    setHostSessionContinuationError(new HostHarnessContinuationError({
+      code: 'session_readonly',
+      prompt: trimmed,
+      canFork: hostSessionCapabilities.canFork,
+      canTakeover: false,
+      message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+    }))
+  }, [hostSessionCapabilities.canFork])
   const dismissHostSessionContinuationError = useCallback(() => {
     setHostSessionContinuationError(null)
     setRetryingHostSessionMode(null)
@@ -337,7 +339,6 @@ export function useLocalChatRuntime({
   useEffect(() => {
     setHostSessionContinuationError(null)
     setRetryingHostSessionMode(null)
-    setHostSessionControlOverride(null)
     pendingContinuationModeRef.current = null
   }, [selectedChatId, selectedThreadId])
 
@@ -348,6 +349,8 @@ export function useLocalChatRuntime({
       session: liveSession,
       threadId: selectedThreadId,
       podBaseUrl,
+      isReadOnly: hostSessionReadOnly,
+      canFork: hostSessionCapabilities.canFork,
       matrixAccess: stableMatrixAccess,
       takeModeOverride: takeContinuationModeOverride,
       onContinuationFailure: handleContinuationFailure,
@@ -355,7 +358,7 @@ export function useLocalChatRuntime({
       onContinuationSettled: handleContinuationSettled,
       onForkedThreadCreated: handleForkedThreadCreated,
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -458,8 +461,7 @@ export function useLocalChatRuntime({
     isHostHarness,
     hostSessionCapabilities,
     hostSessionReadOnly,
-    hostSessionControlMode,
-    setHostSessionControlMode: setHostSessionControlOverride,
+    requestReadOnlyHostSessionFork,
     hostSessionContinuationError,
     retryingHostSessionMode,
     dismissHostSessionContinuationError,

@@ -7,7 +7,7 @@ import { AssistantRuntimeProvider, WebSpeechDictationAdapter, type ThreadHistory
 import { useLinxConversationRuntime } from './ag-ui/runtime'
 import { selectConversationBanner } from './conversation-banner'
 import { ConversationBanner } from './ConversationBanner'
-import { HostSessionControlBar, getHostSessionComposerCopy } from './HostSessionControlBar'
+import { HostSessionSendChoiceCard } from './HostSessionControlBar'
 import type { HostHarnessContinuationMode } from './host-harness-conversation'
 import { describeConversationLoadError } from '../../domain/conversation-load-error'
 import { useToast } from '@/components/ui/use-toast'
@@ -188,7 +188,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   const identity = useResolveConversationIdentity({ chatId: props.selectedChatId, threadId: props.selectedThreadId, threadUri })
   const hasConnectedRemoteHost = useHasConnectedRemoteHost({ enabled: identity.isSecretary && !isSharedRoom && online, podBaseUrl, authFetch: runtime.authFetch })
   const resolvedIdentity = useMemo(() => ({ ...identity, hasConnectedRemoteHost: identity.hasConnectedRemoteHost ?? hasConnectedRemoteHost }), [hasConnectedRemoteHost, identity])
-  const banner = selectConversationBanner({ serviceAccessRequired: runtime.serviceAccessRequired, matrixAuthorizationRequired: runtime.matrixAuthorizationRequired, online, loadError, hostSessionContinuationError: Boolean(runtime.hostSessionContinuationError), hostSessionReadOnly: false, reconnectStatus: runtime.reconnectStatus })
+  const banner = selectConversationBanner({ serviceAccessRequired: runtime.serviceAccessRequired, matrixAuthorizationRequired: runtime.matrixAuthorizationRequired, online, loadError, hostSessionContinuationError: false, hostSessionReadOnly: false, reconnectStatus: runtime.reconnectStatus })
   const retryHostContinuation = useCallback((mode: HostHarnessContinuationMode) => {
     const append = (runtimeRef.current as unknown as { thread?: { append?: (text: string) => void } } | null)?.thread?.append
     if (typeof append !== 'function') return
@@ -196,20 +196,18 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     if (!prompt) return
     try { append(prompt) } catch { runtime.rollbackHostSessionContinuationRetry?.(); toast({ variant: 'destructive', description: '暂时无法重试续聊，请稍后重试。' }) }
   }, [runtime, toast])
-  const hostComposer = getHostSessionComposerCopy({ isHostHarness: runtime.isHostHarness, mode: runtime.hostSessionControlMode, capabilities: runtime.hostSessionCapabilities })
-  const effectiveSendDisabled = props.sendDisabled || hostComposer.sendLocked
-  const showHostControlBar = runtime.isHostHarness && banner !== 'host-session-continuation'
+  const composerTopSlot = runtime.hostSessionContinuationError ? <HostSessionSendChoiceCard error={runtime.hostSessionContinuationError} retryingMode={runtime.retryingHostSessionMode} onChooseMode={retryHostContinuation} onKeepReadOnly={() => runtime.dismissHostSessionContinuationError?.()} /> : null
+  const onInterceptSend = runtime.isHostHarness && runtime.hostSessionReadOnly ? runtime.requestReadOnlyHostSessionFork : undefined
 
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
       <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} onRetryHostSessionContinuation={retryHostContinuation} />
-      {showHostControlBar ? <HostSessionControlBar capabilities={runtime.hostSessionCapabilities} mode={runtime.hostSessionControlMode} retryingMode={runtime.retryingHostSessionMode} onModeChange={runtime.setHostSessionControlMode} /> : null}
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>
           <ComposerToolsContext.Provider value={composerTools}>
           <AssistantRuntimeProvider runtime={assistantRuntime}>
-            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={effectiveSendDisabled} disabledReason={hostComposer.disabledReason} placeholder={hostComposer.placeholder} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
+            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
             <ConversationDialogs
               session={props.session}
               db={runtime.db}

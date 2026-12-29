@@ -122,7 +122,6 @@ import {
   type HostHarnessContinuationMode,
   type HostHarnessControlCapabilities,
 } from './host-harness-conversation'
-import type { HostSessionControlMode } from './HostSessionControlBar'
 
 const defaultHostCaps: HostHarnessControlCapabilities = {
   isReadOnly: false,
@@ -140,8 +139,7 @@ const localRuntimeMock = {
   isHostHarness: false,
   hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
-  hostSessionControlMode: 'resume' as HostSessionControlMode,
-  setHostSessionControlMode: vi.fn(),
+  requestReadOnlyHostSessionFork: vi.fn(),
   hostSessionContinuationError: null as HostHarnessContinuationError | null,
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
   dismissHostSessionContinuationError: vi.fn(),
@@ -193,8 +191,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     localRuntimeMock.isHostHarness = false
     localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
-    localRuntimeMock.hostSessionControlMode = 'resume'
-    localRuntimeMock.setHostSessionControlMode.mockReset()
+    localRuntimeMock.requestReadOnlyHostSessionFork.mockReset()
     localRuntimeMock.hostSessionContinuationError = null
     localRuntimeMock.retryingHostSessionMode = null
     localRuntimeMock.dismissHostSessionContinuationError.mockReset()
@@ -389,7 +386,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     expect(backendLoadSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('renders control bar on read-only host sessions and unlocks composer when switching to FORK mode', () => {
+  it('keeps composer unlocked on read-only host sessions, intercepts send client-side without toast, and shows choice card above composer', () => {
     localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionReadOnly = true
     localRuntimeMock.hostSessionCapabilities = {
@@ -399,7 +396,6 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       canFork: true,
       sessionStatus: 'completed',
     }
-    localRuntimeMock.hostSessionControlMode = 'view-only'
 
     const { rerender } = render(
       <ConversationSurface
@@ -413,16 +409,27 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       />,
     )
 
-    expect(screen.getByTestId('host-session-control-bar')).toHaveTextContent('此会话为只读记录，仅实时同步')
-    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
+    // Zero persistent top bar.
+    expect(screen.queryByTestId('host-session-readonly-banner')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('host-session-control-bar')).not.toBeInTheDocument()
+
+    // Composer stays unlocked & typeable; hitting Send intercepts client-side without backend run or toast.
     const input = screen.getByLabelText('消息')
-    expect(input).toBeDisabled()
-    expect(input).toHaveAttribute('placeholder', '此会话为只读记录，点击上方「FORK 出来」可新开分支继续')
+    expect(input).not.toBeDisabled()
+    fireEvent.change(input, { target: { value: '带着上下文继续' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    expect(localRuntimeMock.requestReadOnlyHostSessionFork).toHaveBeenCalledWith('带着上下文继续')
+    expect(runRequests).toHaveLength(0)
+    expect(toastMock).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
-    expect(localRuntimeMock.setHostSessionControlMode).toHaveBeenCalledWith('fork')
-
-    localRuntimeMock.hostSessionControlMode = 'fork'
+    // Choice card pops directly above the composer (no top banner duplicate).
+    localRuntimeMock.hostSessionContinuationError = new HostHarnessContinuationError({
+      code: 'session_readonly',
+      prompt: '带着上下文继续',
+      canFork: true,
+      canTakeover: false,
+      message: 'readonly',
+    })
     rerender(
       <ConversationSurface
         session={fakeSession}
@@ -434,12 +441,14 @@ describe('ConversationSurface persistent tools & inline errors', () => {
         sendDisabled={false}
       />,
     )
-    expect(screen.getByTestId('host-session-fork-pill')).toHaveTextContent('FORK 模式 · 将新开可续聊分支')
-    expect(screen.getByLabelText('消息')).not.toBeDisabled()
-    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '输入消息，带着当前上下文 FORK 出新会话…')
+    expect(screen.queryByTestId('host-session-continuation-banner')).not.toBeInTheDocument()
+    const card = screen.getByTestId('host-session-send-choice-card')
+    expect(card).toHaveTextContent('当前会话仅支持只读，无法原地续聊')
+    expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保持只读' })).toBeInTheDocument()
   })
 
-  it('triggers fork continuation retry and takeover confirmation from the session_busy banner', async () => {
+  it('shows 409 session_busy choice card directly above composer with FORK and takeover confirmation (no duplicate top banner)', async () => {
     localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionContinuationError = new HostHarnessContinuationError({
       code: 'session_busy',
@@ -462,6 +471,9 @@ describe('ConversationSurface persistent tools & inline errors', () => {
         sendDisabled={false}
       />,
     )
+
+    expect(screen.queryByTestId('host-session-continuation-banner')).not.toBeInTheDocument()
+    expect(screen.getByTestId('host-session-send-choice-card')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
     expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('fork')

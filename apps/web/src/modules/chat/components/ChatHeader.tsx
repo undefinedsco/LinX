@@ -37,6 +37,8 @@ import { useEntity } from '@/lib/data/use-entity'
 import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, avatarTextFor, displayAssistantName } from '../domain/chat-list-model'
 import { hasMemberRoles } from '../domain/chat-identity'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
+import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
+import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { isSharedRoomChatRow } from '../data/shared-room-runtime'
@@ -146,11 +148,18 @@ export function ChatHeader() {
     () => resolveIsMultiSessionWorkerChat(chat, threads, { isSecretary: isSecretaryChat }),
     [chat, isSecretaryChat, threads],
   )
-  const activeHostSessionMeta = useMemo(() => {
+  const activeHostSessionThread = useMemo(() => {
     if (!isMultiSessionWorker || !selectedThreadId) return null
-    const matched = threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId))
-    return matched ? parseHostSessionThreadMeta(matched) : null
+    return threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null
   }, [isMultiSessionWorker, selectedThreadId, threads])
+  const activeHostSessionMeta = useMemo(
+    () => (activeHostSessionThread ? parseHostSessionThreadMeta(activeHostSessionThread) : null),
+    [activeHostSessionThread],
+  )
+  const activeHostSessionBadge = useMemo(
+    () => (activeHostSessionThread ? getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(activeHostSessionThread, chat)) : null),
+    [activeHostSessionThread, chat],
+  )
   const backToSessionList = isMultiSessionWorker && Boolean(selectedThreadId)
 
   const participantList = useMemo(
@@ -427,6 +436,10 @@ export function ChatHeader() {
                   {headerDisplayTitle}
                 </span>
               </button>
+
+              {activeHostSessionBadge ? (
+                <HostSessionStatusBadge kind={activeHostSessionBadge} className="ml-1.5" />
+              ) : null}
 
               {activeHostSessionMeta?.starred ? (
                 <Star
