@@ -50,15 +50,19 @@ test('mobile secretary receives out-of-order Pod replies across a reload without
     await assistant.click()
     const input = page.getByRole('textbox', { name: '消息' })
     const send = page.getByRole('button', { name: '发送', exact: true })
+    const moreActions = page.getByTestId('conversation-surface').getByRole('button', { name: '更多功能', exact: true })
     const commands = ['/codex 对话 第一问', '/codex 对话 第二问']
     const docs: string[] = []
     for (const command of commands) {
       await input.fill(command)
+      await expect(send).toBeVisible({ timeout: 15_000 })
       const saved = page.waitForResponse(r => r.request().method() === 'PATCH' && r.ok()
         && new URL(r.url()).pathname.endsWith('/messages.ttl'))
       await send.click()
       docs.push((await saved).url())
-      await expect(send).toBeVisible({ timeout: 15_000 })
+      // Under the WeChat mobile composer, clearing the input and returning to idle restores `+` (更多功能).
+      await expect(moreActions).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
     }
     await expect(page.getByText('对话已保存到当前空间，等待中继回复。', { exact: true }).first()).toBeVisible()
     const answers = ['第一问的回复', '第二问的回复']

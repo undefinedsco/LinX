@@ -111,7 +111,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(nav).toHaveCount(0)
     await expect(page.getByRole('button', { name: '切换对话' })).toHaveCount(0)
     // Verify current model switcher is reachable inside the mobile WeChat `+` drawer
-    await page.getByRole('button', { name: '更多功能' }).click()
+    await page.getByTestId('conversation-surface').getByRole('button', { name: '更多功能', exact: true }).click()
     const modelButton = page.getByTestId('composer-plus-panel').getByRole('button', { name: /切换模型，当前/ })
     await expect(modelButton).toBeVisible({ timeout: 15_000 })
     await expectNoHorizontalOverflow(page)
