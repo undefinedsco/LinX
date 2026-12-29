@@ -12,6 +12,7 @@ import { MessageToolbar } from './MessageToolbar'
 import { ProcessLine } from './ProcessLine'
 import { SourcesLine } from './SourcesLine'
 import { useSpeakerName } from './speaker'
+import { ASSISTANT_CONTENT_WRAPPER_CLASS } from './wechat-styles'
 
 function Avatar({ name, assistant, compact = false, className }: { name: string; assistant: boolean; compact?: boolean; className?: string }) {
   // Assistants always show “AI” (W5: only the avatar tells people and assistants apart).
@@ -226,7 +227,7 @@ export function AssistantMessage() {
       <Avatar name={identity?.agentName ?? 'AI'} assistant className="hidden sm:inline-flex" />
       <MessageActionsBoundary role="assistant">
       <div
-        className="flex w-full min-w-0 max-w-full flex-col items-start gap-1.5 sm:w-auto sm:max-w-[72%]"
+        className={ASSISTANT_CONTENT_WRAPPER_CLASS}
         onClick={(event) => {
           if (shouldToggleToolbarFromTap(event)) setToolbarOpen((open) => !open)
         }}
