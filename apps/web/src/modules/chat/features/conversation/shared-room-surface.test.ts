@@ -150,7 +150,7 @@ describe('shared room surface integration (network boundary faked)', () => {
     const surface = mountSurface(conversation)
     await vi.advanceTimersByTimeAsync(35)
     expect(onError).toHaveBeenCalledWith(error)
-    expect(describeConversationLoadError(error)).toContain('HTTP 403')
+    expect(describeConversationLoadError(error)).toBe('没有读取这个聊天的权限。')
     expect(describeConversationLoadError(error)).not.toMatch(/登录|logout/iu)
     surface.stop()
     conversation.dispose()

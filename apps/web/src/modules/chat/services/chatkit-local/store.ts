@@ -1769,7 +1769,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       }
     } catch (error) {
       console.error('[LocalStore] Failed to load thread items:', error)
-      return { data: [], has_more: false }
+      throw error
     } finally {
       resolveCompleteLoad?.()
       if (
