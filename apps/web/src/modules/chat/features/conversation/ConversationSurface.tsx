@@ -204,9 +204,12 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     reconnectStatus: runtime.reconnectStatus,
   })
   const retryHostContinuation = useCallback((mode: 'resume' | 'fork') => {
+    const append = (runtimeRef.current as unknown as { thread?: { append?: (text: string) => void } } | null)?.thread?.append
+    if (typeof append !== 'function') return
     const prompt = runtime.prepareHostSessionContinuationRetry?.(mode)
-    if (prompt) (runtimeRef.current as unknown as { thread?: { append?: (text: string) => void } } | null)?.thread?.append?.(prompt)
-  }, [runtime])
+    if (!prompt) return
+    try { append(prompt) } catch { runtime.rollbackHostSessionContinuationRetry?.(); toast({ variant: 'destructive', description: '暂时无法重试续聊，请稍后重试。' }) }
+  }, [runtime, toast])
   const effectiveSendDisabled = props.sendDisabled || Boolean(runtime.hostSessionReadOnly)
 
   return (

@@ -494,4 +494,55 @@ describe('createHostHarnessConversation', () => {
       message: '网关超时',
     })
   })
+
+  it('always invokes onContinuationSettled on AbortError and network rejection', async () => {
+    const onSettled = vi.fn()
+    const controller = new AbortController()
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        throw new DOMException('aborted', 'AbortError')
+      })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      onContinuationSettled: onSettled,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('中断'), controller.signal))).rejects.toMatchObject({ name: 'AbortError' })
+    expect(onSettled).toHaveBeenCalledTimes(1)
+
+    await expect(collectEvents(conversation.run(makeRequest('断网')))).rejects.toThrow('Failed to fetch')
+    expect(onSettled).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves session_busy and expired codes on polled jobStatus failed', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'j1', pollPath: '/api/host-sessions/jobs/j1' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'failed', error: { code: 'session_busy' } } }, 200))
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'j2', pollPath: '/api/host-sessions/jobs/j2' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'failed', error: { code: 'expired' } } }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('测试 busy')))).rejects.toMatchObject({
+      code: 'session_busy',
+      canFork: true,
+    })
+    await expect(collectEvents(conversation.run(makeRequest('测试 expired')))).rejects.toMatchObject({
+      code: 'expired',
+      canFork: false,
+    })
+  })
 })

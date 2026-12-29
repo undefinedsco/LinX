@@ -281,6 +281,14 @@ export function useLocalChatRuntime({
     pendingContinuationModeRef.current = null
     return mode ?? undefined
   }, [])
+  const handleContinuationSettled = useCallback(() => {
+    setRetryingHostSessionMode(null)
+    pendingContinuationModeRef.current = null
+  }, [])
+  const rollbackHostSessionContinuationRetry = useCallback(() => {
+    setRetryingHostSessionMode(null)
+    pendingContinuationModeRef.current = null
+  }, [])
   const handleContinuationFailure = useCallback((error: HostHarnessContinuationError) => {
     setHostSessionContinuationError(error)
     setRetryingHostSessionMode(null)
@@ -318,8 +326,9 @@ export function useLocalChatRuntime({
       takeModeOverride: takeContinuationModeOverride,
       onContinuationFailure: handleContinuationFailure,
       onContinuationSuccess: handleContinuationSuccess,
+      onContinuationSettled: handleContinuationSettled,
     })
-  }, [handleContinuationFailure, handleContinuationSuccess, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -425,6 +434,7 @@ export function useLocalChatRuntime({
     retryingHostSessionMode,
     dismissHostSessionContinuationError,
     prepareHostSessionContinuationRetry,
+    rollbackHostSessionContinuationRetry,
     authFetch,
     threadAttachments,
     setThreadAttachments,

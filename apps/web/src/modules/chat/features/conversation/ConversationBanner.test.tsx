@@ -86,7 +86,7 @@ describe('ConversationBanner flow layout', () => {
     rerender(
       <ConversationBanner
         kind="host-session-continuation"
-        runtime={{ ...runtime, hostSessionContinuationError: error, retryingHostSessionMode: 'fork' }}
+        runtime={{ ...runtime, hostSessionContinuationError: error, retryingHostSessionMode: 'fork', dismissHostSessionContinuationError: onDismiss }}
         loadErrorMessage={null}
         onRetryLoad={() => undefined}
         onSynchronize={async () => undefined}
@@ -94,6 +94,10 @@ describe('ConversationBanner flow layout', () => {
       />,
     )
     expect(screen.getByRole('button', { name: '正在新分支续聊…' })).toBeDisabled()
+    const dismissBtn = screen.getByRole('button', { name: '关闭' })
+    expect(dismissBtn).not.toBeDisabled()
+    fireEvent.click(dismissBtn)
+    expect(onDismiss).toHaveBeenCalledTimes(2)
   })
 
   it('renders device_offline banner with 重试发送 and hides fork button', () => {

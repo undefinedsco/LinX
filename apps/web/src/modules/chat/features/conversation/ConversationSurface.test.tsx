@@ -130,6 +130,7 @@ const localRuntimeMock = {
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
   dismissHostSessionContinuationError: vi.fn(),
   prepareHostSessionContinuationRetry: vi.fn((_mode: HostHarnessContinuationMode) => null as string | null),
+  rollbackHostSessionContinuationRetry: vi.fn(),
   authFetch: vi.fn(),
   threadAttachments: [],
   setThreadAttachments: vi.fn(),
@@ -179,6 +180,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     localRuntimeMock.dismissHostSessionContinuationError.mockReset()
     localRuntimeMock.prepareHostSessionContinuationRetry.mockReset()
     localRuntimeMock.prepareHostSessionContinuationRetry.mockReturnValue(null)
+    localRuntimeMock.rollbackHostSessionContinuationRetry.mockReset()
     runRequests.length = 0
     let seq = 0
     nextStreamEvents = () => {
@@ -416,5 +418,73 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       type: 'threads.add_user_message',
       params: { input: { content: [{ type: 'input_text', text: '继续刚才的分析' }] } },
     })
+  })
+
+  it('does not leak retrying mode when thread.append is absent and rolls back on synchronous throw', async () => {
+    const runtimeMod = await import('./ag-ui/runtime')
+    const realUseRuntime = runtimeMod.useLinxConversationRuntime
+    localRuntimeMock.hostSessionContinuationError = new HostHarnessContinuationError({
+      code: 'session_busy',
+      prompt: '继续刚才的分析',
+      canFork: true,
+      message: 'busy',
+      status: 409,
+    })
+    localRuntimeMock.prepareHostSessionContinuationRetry.mockReturnValue('继续刚才的分析')
+
+    let overrideAppend: unknown = undefined
+    const spy = vi.spyOn(runtimeMod, 'useLinxConversationRuntime').mockImplementation((...args) => {
+      const real = realUseRuntime(...args)
+      return new Proxy(real, {
+        get(target, prop, receiver) {
+          if (prop === 'thread') {
+            return new Proxy(target.thread, {
+              get(tTarget, tProp, tReceiver) {
+                if (tProp === 'append') return overrideAppend
+                return Reflect.get(tTarget, tProp, tReceiver)
+              },
+            })
+          }
+          return Reflect.get(target, prop, receiver)
+        },
+      })
+    })
+
+    try {
+      const view = render(
+        <ConversationSurface
+          session={fakeSession}
+          selectedThreadId="hs_busy"
+          selectedChatId="hch_worker"
+          mergeChatThreads={false}
+          pendingComposerDraft={null}
+          onComposerDraftApplied={() => undefined}
+          sendDisabled={false}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+      expect(localRuntimeMock.prepareHostSessionContinuationRetry).not.toHaveBeenCalled()
+      view.unmount()
+
+      const boom = new Error('sync append failure')
+      overrideAppend = () => { throw boom }
+      render(
+        <ConversationSurface
+          session={fakeSession}
+          selectedThreadId="hs_busy"
+          selectedChatId="hch_worker"
+          mergeChatThreads={false}
+          pendingComposerDraft={null}
+          onComposerDraftApplied={() => undefined}
+          sendDisabled={false}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: '新分支续聊' }))
+      expect(localRuntimeMock.prepareHostSessionContinuationRetry).toHaveBeenCalledWith('fork')
+      expect(localRuntimeMock.rollbackHostSessionContinuationRetry).toHaveBeenCalledTimes(1)
+      expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', description: '暂时无法重试续聊，请稍后重试。' })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

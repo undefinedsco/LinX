@@ -69,6 +69,7 @@ export interface HostHarnessConversationOptions {
   takeModeOverride?: () => HostHarnessContinuationMode | undefined
   onContinuationFailure?: (error: HostHarnessContinuationError) => void
   onContinuationSuccess?: () => void
+  onContinuationSettled?: () => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -355,6 +356,7 @@ export function createHostHarnessConversation(
     takeModeOverride,
     onContinuationFailure,
     onContinuationSuccess,
+    onContinuationSettled,
   } = options
 
   async function* executeContinuation(
@@ -365,6 +367,7 @@ export function createHostHarnessConversation(
     if (!prompt) return
     if (signal?.aborted) throw createAbortError()
 
+    try {
     const fail = (error: HostHarnessContinuationError): never => {
       onContinuationFailure?.(error)
       throw error
@@ -462,11 +465,16 @@ export function createHostHarnessConversation(
         }
         if (jobStatus === 'failed') {
           const { code, message } = extractErrorDetails(job)
+          const preservedCode = code === 'session_identity_conflict' || code === 'session_busy' || code === 'busy' || code === 'expired'
+            ? code
+            : 'execution_failed'
           fail(createContinuationError({
             prompt,
-            code: code === 'session_identity_conflict' ? code : 'execution_failed',
+            code: preservedCode,
             message,
-            fallbackMessage: message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。',
+            fallbackMessage: preservedCode === 'execution_failed'
+              ? (message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
+              : undefined,
           }))
         }
         if (jobStatus === 'expired') {
@@ -480,6 +488,9 @@ export function createHostHarnessConversation(
 
     const { code, message } = extractErrorDetails(payload)
     fail(createContinuationError({ prompt, status: response.status, code, message }))
+    } finally {
+      onContinuationSettled?.()
+    }
   }
 
   return {

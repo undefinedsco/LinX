@@ -131,7 +131,6 @@ export function ConversationBanner({
             size="sm"
             variant="ghost"
             className="max-md:min-h-11 max-md:px-3"
-            disabled={busy}
             onClick={() => runtime.dismissHostSessionContinuationError?.()}
           >
             关闭
