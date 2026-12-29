@@ -79,7 +79,7 @@ jobs:
           npx tsc -p .
           node --test test/*.test.cjs
       - name: Release script tests
-        run: node --test scripts/release-candidate.test.mjs scripts/rc-provider-seed.test.mjs scripts/xpod-rc-provider-patch.test.mjs scripts/rc-shared-group-contract.test.mjs scripts/rc-provider-runtime.test.mjs scripts/rc-public-evidence-cleanup.test.mjs scripts/rc-browser-results.test.mjs
+        run: node --test scripts/release-candidate.test.mjs scripts/rc-provider-seed.test.mjs scripts/xpod-rc-provider-patch.test.mjs scripts/rc-shared-group-contract.test.mjs scripts/rc-provider-runtime.test.mjs scripts/rc-provider-read.test.mjs scripts/rc-public-evidence-cleanup.test.mjs scripts/rc-browser-results.test.mjs
 
   # LinX against a real (seeded, SQLite) xpod started from its npm package: sign-in, chat,
   # files, citations, withdrawal, every main surface. Covers the local/standalone space mode
@@ -357,8 +357,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          kubectl -n "$NAMESPACE" get deployment xpod-rc -o json > "$RUNNER_TEMP/xpod-runtime-deployment.json"
-          kubectl -n "$NAMESPACE" get pods -l app=xpod-rc -o json > "$RUNNER_TEMP/xpod-runtime-pods.json"
+          node scripts/rc-provider-read.mjs deployment "$RUNNER_TEMP/xpod-runtime-deployment.json"
+          node scripts/rc-provider-read.mjs pods "$RUNNER_TEMP/xpod-runtime-pods.json"
           provider_image="$(node -e 'const d=require(process.argv[1]);process.stdout.write(d.spec.template.spec.containers.find(c=>c.name==="xpod").image)' "$RUNNER_TEMP/xpod-runtime-deployment.json")"
           [[ "$provider_image" =~ ^ghcr\.io/undefinedsco/xpod@sha256:[0-9a-f]{64}$ ]] || { echo '::error::xpod provider must use an immutable candidate digest'; exit 1; }
           docker buildx imagetools inspect "$provider_image" --raw > "$RUNNER_TEMP/xpod-runtime-manifest.json"
@@ -414,8 +414,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          kubectl -n "$NAMESPACE" get deployment xpod-rc -o json > "$RUNNER_TEMP/xpod-runtime-deployment.json"
-          kubectl -n "$NAMESPACE" get pods -l app=xpod-rc -o json > "$RUNNER_TEMP/xpod-runtime-pods.json"
+          node scripts/rc-provider-read.mjs deployment "$RUNNER_TEMP/xpod-runtime-deployment.json"
+          node scripts/rc-provider-read.mjs pods "$RUNNER_TEMP/xpod-runtime-pods.json"
           node scripts/rc-provider-runtime.mjs observe "$RUNNER_TEMP/xpod-runtime-deployment.json" \
             "$RUNNER_TEMP/xpod-runtime-pods.json" "$RUNNER_TEMP/xpod-runtime-manifest.json" "$RUNNER_TEMP/xpod-runtime-after.json"
           node scripts/rc-provider-runtime.mjs compare "$RUNNER_TEMP/xpod-runtime-before.json" "$RUNNER_TEMP/xpod-runtime-after.json"
