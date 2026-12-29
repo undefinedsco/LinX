@@ -4,6 +4,7 @@ import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@as
 import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paperclip, Plus, Quote, Send, Sparkles, Square, X } from 'lucide-react'
 import { Command, CommandEmpty, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
+import { isNativeVoiceBridgeAvailable } from '@/lib/pwa/native-voice-bridge'
 import { useThreadList } from '../../../collections'
 import { useChatStore } from '../../../store'
 import { useOptionalConversationIdentity } from '../ConversationContext'
@@ -202,7 +203,18 @@ export function Composer({ disabled, disabledReason, citation }: { disabled?: bo
               >
                 /
               </button>
-              {dictating ? (
+              {isNativeVoiceBridgeAvailable() ? (
+                <button
+                  type="button"
+                  aria-label="语音输入"
+                  title="打开手机/耳机语音对话"
+                  disabled={disabled}
+                  onClick={() => openDialog('voice')}
+                  className="order-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground/80 hover:bg-muted disabled:opacity-50 md:order-none md:h-8 md:w-8 md:rounded-md md:text-muted-foreground"
+                >
+                  <Mic className="h-5 w-5 md:h-4 md:w-4" aria-hidden="true" />
+                </button>
+              ) : dictating ? (
                 <ComposerPrimitive.StopDictation
                   aria-label="结束语音输入"
                   className="order-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive md:order-none md:h-8 md:w-8 md:rounded-md"
