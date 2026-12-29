@@ -224,6 +224,16 @@ export function ChatListPane(props: ChatListPaneProps) {
     void navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
   }
 
+  const handleToggleSuperAgent = useCallback(async (threadId: string, isSuperAgent: boolean) => {
+    if (!selectedChatId) return
+    try {
+      await mutations.setThreadSuperAgent.mutateAsync({ threadId, chatId: selectedChatId, isSuperAgent })
+    } catch (error) {
+      console.error('Update SuperAgent mark failed:', error)
+      toast({ description: '没能保存标记，请稍后再试。', variant: 'destructive' })
+    }
+  }, [mutations.setThreadSuperAgent, selectedChatId, toast])
+
   if (isActiveMultiSessionWorker && selectedChatId) {
     const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
     const level2AvatarKind = activeEntry?.kind ?? 'assistant'
@@ -237,6 +247,9 @@ export function ChatListPane(props: ChatListPaneProps) {
         threads={threadsQuery.data ?? []}
         selectedThreadId={selectedThreadId}
         isLoading={Boolean(threadsQuery.isLoading)}
+        isCompact={isCompact}
+        compactNavigation={props.compactNavigation}
+        searchInputRef={searchInputRef}
         onBack={() => {
           navigateChatBack({
             isCompact: props.compact ?? readIsCompactViewport(),
@@ -245,6 +258,9 @@ export function ChatListPane(props: ChatListPaneProps) {
           })
         }}
         onSelectThread={selectThread}
+        onToggleSuperAgent={(threadId, nextValue) => {
+          void handleToggleSuperAgent(threadId, nextValue)
+        }}
       />
     )
   }

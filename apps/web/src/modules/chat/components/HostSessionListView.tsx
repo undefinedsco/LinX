@@ -7,11 +7,22 @@
  * until the user clicks into a specific session thread.
  */
 import { useCallback, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
-import { ChevronLeft, Loader2, MessageSquare, Search, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
+import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Search, Sparkles, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type { ChatIdentityKind } from '../domain/chat-list-model'
 import {
@@ -24,8 +35,6 @@ import {
 } from '../domain/host-session-chat'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { IdentityAvatar } from '../ui/IdentityAvatar'
-
-const SEARCH_THRESHOLD = 8
 
 const STATUS_DOT_CLASSES: Partial<Record<HostSessionStatus, string>> = {
   active: 'bg-emerald-500',
@@ -40,8 +49,12 @@ export interface HostSessionListViewProps {
   threads: ReadonlyArray<HostSessionMetadataCandidate>
   selectedThreadId?: string | null
   isLoading?: boolean
+  isCompact?: boolean
+  compactNavigation?: ReactNode
+  searchInputRef?: RefObject<HTMLInputElement | null>
   onBack: () => void
   onSelectThread: (threadId: string) => void
+  onToggleSuperAgent?: (threadId: string, nextValue: boolean) => void
 }
 
 export function HostSessionListView({
@@ -52,16 +65,21 @@ export function HostSessionListView({
   threads,
   selectedThreadId = null,
   isLoading = false,
+  isCompact = false,
+  compactNavigation = null,
+  searchInputRef,
   onBack,
   onSelectThread,
+  onToggleSuperAgent,
 }: HostSessionListViewProps) {
   const [query, setQuery] = useState('')
+  const localSearchInputRef = useRef<HTMLInputElement | null>(null)
+  const resolvedSearchInputRef = searchInputRef ?? localSearchInputRef
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
   const sessions = useMemo(() => listHostSessionThreads(threads), [threads])
-  const showSearch = sessions.length > SEARCH_THRESHOLD
   const filtered = useMemo(
-    () => (showSearch ? filterHostSessionThreads(sessions, query) : sessions),
-    [query, sessions, showSearch],
+    () => filterHostSessionThreads(sessions, query),
+    [query, sessions],
   )
   const selectedIndex = filtered.findIndex((session) => (
     selectedThreadId ? chatThreadRefsMatch(session.id, selectedThreadId) : false
@@ -87,56 +105,63 @@ export function HostSessionListView({
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item"
     >
       <div
-        data-testid="host-session-list-header"
-        className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3"
+        data-testid="host-session-search-header"
+        className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-layout-list-header px-2 sm:gap-2 sm:px-3"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="返回聊天列表"
-          onClick={onBack}
-          className="h-8 w-8 shrink-0 rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:h-11 max-md:w-11"
-        >
-          <ChevronLeft strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-          {displayTitle}
-        </span>
+        <div className="relative min-w-0 flex-1">
+          <Search
+            strokeWidth={1.5}
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            ref={resolvedSearchInputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
+            placeholder="搜索会话"
+            aria-label="搜索会话"
+            className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 sm:pr-14"
+          />
+          {query ? (
+            <button
+              type="button"
+              aria-label="清除会话搜索"
+              onClick={() => setQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center max-md:hover:bg-transparent"
+            >
+              <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
+            </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded bg-background/70 px-1 text-[10px] text-muted-foreground sm:inline-block">⌘K</kbd>
+          )}
+        </div>
+        {isCompact ? compactNavigation : null}
+      </div>
+
+      <div
+        data-testid="host-session-list-header"
+        className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 bg-layout-list-header/70 px-3"
+      >
+        <div data-testid="host-session-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="返回聊天列表"
+            onClick={onBack}
+            className="-ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:h-9 max-md:px-1.5"
+          >
+            <ChevronLeft strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>聊天</span>
+          </button>
+          <span className="shrink-0 text-xs text-muted-foreground/50" aria-hidden="true">/</span>
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+            {displayTitle}
+          </span>
+        </div>
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-label={`共 ${sessions.length} 个会话`}>
           {sessions.length}
         </span>
       </div>
-
-      {showSearch ? (
-        <div className="shrink-0 border-b border-border/60 bg-layout-list-header px-3 py-2">
-          <div className="relative min-w-0">
-            <Search
-              strokeWidth={1.5}
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
-              placeholder="搜索会话"
-              aria-label="搜索会话"
-              className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 max-md:h-11 max-md:pr-11 max-md:text-sm"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="清除会话搜索"
-                onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center"
-              >
-                <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
 
       <ScrollArea className="min-h-0 flex-1">
         {isLoading && sessions.length === 0 ? (
@@ -170,8 +195,9 @@ export function HostSessionListView({
               const relativeTime = formatHostSessionRelativeTime(session.updatedAt)
               const locationSubtitle = [session.folderName, session.gitBranch].filter(Boolean).join(' · ')
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
+              const toggleLabel = session.isSuperAgent ? '取消 SuperAgent 标记' : '标记为 SuperAgent'
 
-              return (
+              const row = (
                 <div
                   key={session.id}
                   ref={(node) => { optionRefs.current[index] = node }}
@@ -181,6 +207,7 @@ export function HostSessionListView({
                   tabIndex={tabbable ? 0 : -1}
                   data-testid="host-session-row"
                   data-thread-id={session.id}
+                  data-superagent={session.isSuperAgent ? 'true' : undefined}
                   onClick={() => onSelectThread(session.id)}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return
@@ -192,7 +219,7 @@ export function HostSessionListView({
                     onItemKeyDown(index, event)
                   }}
                   className={cn(
-                    'relative flex h-16 cursor-pointer select-none items-center gap-2.5 px-3 outline-none transition-colors duration-150',
+                    'group relative flex h-16 cursor-pointer select-none items-center gap-2.5 px-3 outline-none transition-colors duration-150',
                     'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
                     isActive
                       ? 'bg-layout-list-selected shadow-[inset_2px_0_0_hsl(var(--primary))]'
@@ -201,10 +228,18 @@ export function HostSessionListView({
                 >
                   <IdentityAvatar kind={avatarKind} text={avatarText} avatarUrl={avatarUrl} size="list" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
+                    <div className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                         {session.title}
                       </span>
+                      {session.isSuperAgent ? (
+                        <span
+                          data-testid="superagent-badge"
+                          className="inline-flex shrink-0 items-center rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary"
+                        >
+                          SuperAgent
+                        </span>
+                      ) : null}
                       {relativeTime ? (
                         <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                           {relativeTime}
@@ -236,9 +271,48 @@ export function HostSessionListView({
                           <span>{HOST_SESSION_STATUS_LABELS[session.status]}</span>
                         </span>
                       ) : null}
+                      {onToggleSuperAgent ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="更多操作"
+                              onClick={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => event.stopPropagation()}
+                              className="shrink-0 rounded-sm p-1 text-muted-foreground transition-opacity hover:bg-muted/80 hover:text-foreground max-md:flex max-md:h-8 max-md:w-8 max-md:items-center max-md:justify-center max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100"
+                            >
+                              <MoreHorizontal strokeWidth={1.75} className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            className="w-48"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <DropdownMenuItem onSelect={() => onToggleSuperAgent(session.id, !session.isSuperAgent)}>
+                              <Sparkles className={cn('mr-2 h-4 w-4', session.isSuperAgent && 'text-primary')} aria-hidden="true" />
+                              <span>{toggleLabel}</span>
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
                     </div>
                   </div>
                 </div>
+              )
+
+              if (!onToggleSuperAgent) return row
+
+              return (
+                <ContextMenu key={session.id}>
+                  <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+                  <ContextMenuContent className="w-48">
+                    <ContextMenuItem onSelect={() => onToggleSuperAgent(session.id, !session.isSuperAgent)}>
+                      <Sparkles className={cn('mr-2 h-4 w-4', session.isSuperAgent && 'text-primary')} aria-hidden="true" />
+                      <span>{toggleLabel}</span>
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
               )
             })}
           </div>

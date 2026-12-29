@@ -71,6 +71,7 @@ import {
   writeAgentAiRuntimeLocationMetadata,
   writeAgentReasoningEffortMetadata,
 } from '../domain/agent-runtime-location'
+import { withThreadSuperAgentMetadata } from '../domain/host-session-chat'
 
 // ============================================================================
 // Database Getter
@@ -2146,10 +2147,15 @@ export const chatOps = {
   /**
    * Update a thread
    */
-  async updateThread(id: string, data: Partial<ThreadRow>): Promise<void> {
+  async updateThread(
+    id: string,
+    data: Partial<ThreadRow>,
+    options?: { preserveUpdatedAt?: boolean },
+  ): Promise<void> {
     const db = getDb()
-    const updatedAt = new Date()
-    const payload = { ...data, updatedAt }
+    const payload: Partial<ThreadRow> = options?.preserveUpdatedAt
+      ? { ...data }
+      : { ...data, updatedAt: data.updatedAt ?? new Date() }
 
     if (db) {
       const target = await resolveThreadMutationTarget(db, id)
@@ -2166,6 +2172,22 @@ export const chatOps = {
       Object.assign(draft, payload)
     })
     await tx.isPersisted.promise
+  },
+
+  /**
+   * Mark or unmark a thread as a SuperAgent session without disturbing its
+   * existing metadata (e.g. `protocols.hostHarness`) or `updatedAt`.
+   */
+  async setThreadSuperAgent(threadId: string, chatId: string, isSuperAgent: boolean): Promise<void> {
+    const db = getDb()
+    const current = threadCollection.get(threadId)
+      ?? (db ? await ensureThreadStateRow(db, threadId) : null)
+    if (!current) {
+      throw new Error(`Thread ${threadId} was not found; refusing to overwrite metadata.`)
+    }
+    const nextMetadata = withThreadSuperAgentMetadata(current.metadata, isSuperAgent)
+    await this.updateThread(threadId, { metadata: nextMetadata }, { preserveUpdatedAt: true })
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.threads(chatId) })
   },
 
   /**
@@ -2862,6 +2884,11 @@ export function useChatMutations() {
       chatOps.updateThread(id, data),
   })
 
+  const setThreadSuperAgent = useMutation({
+    mutationFn: ({ threadId, chatId, isSuperAgent }: { threadId: string; chatId: string; isSuperAgent: boolean }) =>
+      chatOps.setThreadSuperAgent(threadId, chatId, isSuperAgent),
+  })
+
   const deleteThread = useMutation({
     mutationFn: ({ id, chatId }: { id: string; chatId: string }) => 
       chatOps.deleteThread(id, chatId),
@@ -2894,6 +2921,7 @@ export function useChatMutations() {
     createThread,
     ensureThreadWorkspace,
     updateThread,
+    setThreadSuperAgent,
     deleteThread,
     deleteMessage,
     updateAgentProfile,

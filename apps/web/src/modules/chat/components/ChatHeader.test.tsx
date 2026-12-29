@@ -616,4 +616,38 @@ describe('ChatHeader', () => {
       }))
     })
   })
+
+  it('shows the SuperAgent badge next to the title for marked host-session threads', () => {
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_sa',
+        title: '常驻调度',
+        metadata: {
+          protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
+          linx: { role: 'superagent' },
+        },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: 'hs_sa',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    render(<ChatHeader />)
+
+    expect(screen.getByText('常驻调度')).toBeInTheDocument()
+    expect(screen.getByTestId('superagent-badge')).toHaveTextContent('SuperAgent')
+  })
 })

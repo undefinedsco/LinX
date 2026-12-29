@@ -27,24 +27,33 @@ function makeSession(index: number, overrides: Partial<HostSessionMetadataCandid
 }
 
 describe('HostSessionListView', () => {
-  it('renders an empty state and Level 2 back header when there are no sessions', () => {
+  it('places the search bar in the top h-12 slot above the breadcrumb even when empty', () => {
     const onBack = vi.fn()
     render(
       <HostSessionListView
         chatTitle="Worker Surface"
         threads={[]}
+        isCompact
+        compactNavigation={<button type="button" aria-label="收件箱">铃铛</button>}
         onBack={onBack}
         onSelectThread={vi.fn()}
       />,
     )
-    expect(screen.getByTestId('host-session-list-header')).toHaveClass('h-12')
+    const searchHeader = screen.getByTestId('host-session-search-header')
+    const breadcrumbHeader = screen.getByTestId('host-session-list-header')
+    expect(searchHeader).toHaveClass('h-12')
+    expect(searchHeader).toContainElement(screen.getByLabelText('搜索会话'))
+    expect(searchHeader).toContainElement(screen.getByRole('button', { name: '收件箱' }))
+    expect(breadcrumbHeader).toHaveClass('h-9')
+    expect(searchHeader.compareDocumentPosition(breadcrumbHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('host-session-breadcrumb')).toHaveTextContent('聊天')
+    expect(screen.getByTestId('host-session-breadcrumb')).toHaveTextContent('Worker Surface')
     expect(screen.getByTestId('host-session-list-empty')).toBeInTheDocument()
     expect(screen.getByText('暂无会话记录')).toBeInTheDocument()
     expect(screen.getByText('电脑上的对话同步后会显示在这里')).toBeInTheDocument()
-    expect(screen.queryByLabelText('搜索会话')).not.toBeInTheDocument()
 
     const backButton = screen.getByRole('button', { name: '返回聊天列表' })
-    expect(backButton).toHaveClass('max-md:h-11', 'max-md:w-11')
+    expect(backButton).toHaveClass('max-md:h-9')
     fireEvent.click(backButton)
     expect(onBack).toHaveBeenCalledTimes(1)
   })
@@ -110,8 +119,8 @@ describe('HostSessionListView', () => {
     expect(rows[1].querySelector('.text-muted-foreground\\/60')?.textContent).toContain('main')
     expect(rows[1]).not.toHaveTextContent('已完成')
     expect(rows[1]).toHaveAttribute('aria-selected', 'true')
-    // Search stays hidden when count <= 8.
-    expect(screen.queryByLabelText('搜索会话')).not.toBeInTheDocument()
+    // Search is always visible even when count <= 8.
+    expect(screen.getByLabelText('搜索会话')).toBeInTheDocument()
 
     fireEvent.click(rows[0])
     expect(onSelectThread).toHaveBeenCalledTimes(1)
@@ -121,7 +130,7 @@ describe('HostSessionListView', () => {
     expect(onSelectThread).toHaveBeenLastCalledWith('hs_older')
   })
 
-  it('shows client-side search when more than 8 sessions exist and filters by title/folder/branch', () => {
+  it('filters client-side by title/folder/branch and clears on Escape', () => {
     const threads = Array.from({ length: 10 }, (_, idx) => makeSession(idx + 1))
     render(
       <HostSessionListView
@@ -142,5 +151,65 @@ describe('HostSessionListView', () => {
 
     fireEvent.change(searchInput, { target: { value: 'non-existent-session' } })
     expect(screen.getByText('没有匹配的会话')).toBeInTheDocument()
+
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(screen.getAllByTestId('host-session-row')).toHaveLength(10)
+  })
+
+  it('pins SuperAgent sessions, renders badge, filters by "superagent", and toggles via context menu and action button', async () => {
+    const onSelectThread = vi.fn()
+    const onToggleSuperAgent = vi.fn()
+    const threads: HostSessionMetadataCandidate[] = [
+      makeSession(1, {
+        id: 'hs_marked',
+        title: '常驻调度',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        metadata: {
+          protocols: { hostHarness: { source: 'host-harness', updatedAt: '2026-12-10T00:00:00.000Z' } },
+          linx: { role: 'superagent' },
+        },
+      }),
+      makeSession(2, {
+        id: 'hs_normal',
+        title: '普通会话',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      }),
+    ]
+
+    render(
+      <HostSessionListView
+        chatTitle="Worker Surface"
+        threads={threads}
+        onBack={vi.fn()}
+        onSelectThread={onSelectThread}
+        onToggleSuperAgent={onToggleSuperAgent}
+      />,
+    )
+
+    const rows = screen.getAllByTestId('host-session-row')
+    expect(rows.map((row) => row.getAttribute('data-thread-id'))).toEqual(['hs_marked', 'hs_normal'])
+    expect(rows[0]).toHaveAttribute('data-superagent', 'true')
+    expect(screen.getByTestId('superagent-badge')).toHaveTextContent('SuperAgent')
+
+    // Search "superagent" matches marked session.
+    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: 'superagent' } })
+    expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
+    expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_marked')
+    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '' } })
+
+    const refreshedRows = screen.getAllByTestId('host-session-row')
+    // Desktop right-click ContextMenu toggles SuperAgent on normal row.
+    fireEvent.contextMenu(refreshedRows[1])
+    fireEvent.click(await screen.findByText('标记为 SuperAgent'))
+    expect(onToggleSuperAgent).toHaveBeenCalledWith('hs_normal', true)
+
+    // Mobile/hover MoreHorizontal DropdownMenu toggles without selecting the row.
+    const moreButtons = screen.getAllByRole('button', { name: '更多操作' })
+    fireEvent.click(moreButtons[0])
+    expect(onSelectThread).not.toHaveBeenCalled()
+    fireEvent.pointerDown(moreButtons[0], { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText('取消 SuperAgent 标记'))
+    expect(onToggleSuperAgent).toHaveBeenCalledWith('hs_marked', false)
+    expect(onSelectThread).not.toHaveBeenCalled()
   })
 })
