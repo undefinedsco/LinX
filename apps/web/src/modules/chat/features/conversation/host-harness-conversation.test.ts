@@ -11,6 +11,7 @@ import {
   isHideableWorkerChat,
   isHostHarnessThread,
   isHostHarnessThreadReadOnly,
+  resolveHostHarnessIconUrl,
 } from './host-harness-conversation'
 
 const POD_URL = 'https://id.undefineds.cn/alice/'
@@ -116,6 +117,27 @@ describe('host-harness metadata helpers', () => {
     expect(isHostHarnessThreadReadOnly({ metadata: { protocols: { hostHarness: { source: 'host-harness' } } } })).toBe(false)
     expect(isHostHarnessThreadReadOnly({ metadata: {} })).toBe(false)
     expect(isHostHarnessThreadReadOnly(null)).toBe(false)
+  })
+
+  it('resolves declarative harness SVG icons from structured metadata first, then exact normalized title', () => {
+    expect(resolveHostHarnessIconUrl({
+      metadata: { protocols: { hostHarness: { harnessId: 'codex' } } },
+      title: 'Custom Title',
+    })).toBe('/icons/harness-codex.svg')
+    expect(resolveHostHarnessIconUrl({
+      metadata: JSON.stringify({ harnessName: 'Claude Code' }),
+      title: 'Other',
+    })).toBe('/icons/harness-claude-code.svg')
+    expect(resolveHostHarnessIconUrl({
+      metadata: { hostHarness: { harness: 'ANTIGRAVITY' } },
+      title: 'Worker',
+    })).toBe('/icons/harness-antigravity.svg')
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Codex' })).toBe('/icons/harness-codex.svg')
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Claude Code' })).toBe('/icons/harness-claude-code.svg')
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Antigravity' })).toBe('/icons/harness-antigravity.svg')
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'My Codex Notes' })).toBeNull()
+    expect(resolveHostHarnessIconUrl({ metadata: {}, title: 'Unknown Tool' })).toBeNull()
+    expect(resolveHostHarnessIconUrl(null)).toBeNull()
   })
 })
 

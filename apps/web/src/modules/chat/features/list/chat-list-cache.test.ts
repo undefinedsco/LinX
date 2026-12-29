@@ -104,6 +104,37 @@ describe('chat-list-cache', () => {
     expect(loaded?.[1]?.avatarUrl).toBe('/linx-logo.png')
   })
 
+  it('upgrades cached harness entries with null avatarUrl to declarative harness SVG icons', () => {
+    const webId = 'https://alice.example/profile/card#me'
+    const workerCodex = makeEntry('chats/codex', 'Codex', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: null,
+    })
+    const workerClaude = makeEntry('chats/claude', 'Claude Code', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: null,
+    })
+    const workerAntigravity = makeEntry('chats/ag', 'Antigravity', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: null,
+    })
+    const regularAssistant = makeEntry('chats/regular', 'Codex', {
+      kind: 'assistant',
+      isMultiSessionWorker: false,
+      avatarUrl: null,
+    })
+
+    writeChatListCache(webId, [workerCodex, workerClaude, workerAntigravity, regularAssistant], 1_000)
+    const loaded = readChatListCache(webId, 2_000)
+    expect(loaded?.[0]?.avatarUrl).toBe('/icons/harness-codex.svg')
+    expect(loaded?.[1]?.avatarUrl).toBe('/icons/harness-claude-code.svg')
+    expect(loaded?.[2]?.avatarUrl).toBe('/icons/harness-antigravity.svg')
+    expect(loaded?.[3]?.avatarUrl).toBeNull()
+  })
+
   it('clears a single account without touching others', () => {
     const alice = 'https://alice.example/#me'
     const bob = 'https://bob.example/#me'
