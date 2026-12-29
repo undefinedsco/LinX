@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useInboxReadState } from './query-state'
 import { useSession } from '@/providers/solid-session-context'
 import { useLiveQuery } from '@tanstack/react-db'
 import { useMutation } from '@tanstack/react-query'
@@ -69,7 +70,22 @@ export function refreshInboxRequests() {
 }
 
 export function setInboxDatabaseGetter(getter: () => SolidDatabase | null) {
+  const previous = getDb()
   dbGetter = getter
+  if (previous === getDb()) return
+  // Cancel before clearing so a superseded fetch cannot restore the old cache.
+  // No new reads here: chat/auth boots keep their existing lazy-read contract.
+  void queryClient.cancelQueries({ queryKey: ['inbox'] })
+  for (const collection of [approvalCollection, auditCollection, grantCollection, inboxNotificationCollection, inputRequestCollection]) {
+    if (collection.isReady()) {
+      const keys = Array.from(collection.keys())
+      if (keys.length) collection.utils.writeDelete(keys)
+    }
+  }
+}
+
+export function isInboxDatabaseCurrent(db: SolidDatabase | null): boolean {
+  return db !== null && db === getDb()
 }
 
 function getDb(): SolidDatabase | null {
@@ -829,11 +845,15 @@ function useApprovalClock(approvals: readonly ApprovalRow[] | undefined, enabled
 }
 
 export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?: boolean }) {
+  const { db } = useSolidDatabase()
+  const readState = useInboxReadState()
   const approvals = useLiveQuery(approvalCollection)
   const audits = useLiveQuery(auditCollection)
   const notifications = useLiveQuery(inboxNotificationCollection)
   const inputRequests = useLiveQuery(inputRequestCollection)
-  const enabled = options?.enabled ?? true
+  // During the provider's render-before-binding interval, never project the
+  // previous account's cache under the new identity. Binding clears it first.
+  const enabled = (options?.enabled ?? true) && isInboxDatabaseCurrent(db)
   const now = useApprovalClock(approvals.data as ApprovalRow[] | undefined, enabled)
   const data = useMemo(() => {
     if (!enabled) return []
@@ -849,7 +869,7 @@ export function useInboxItems(filter: InboxFilter = 'all', options?: { enabled?:
   return {
     data,
     isLoading: enabled && [approvals, audits, notifications, inputRequests].some((query) => query.isLoading),
-    isError: [approvals, audits, notifications, inputRequests].some((query) => query.isError),
+    isError: enabled && (readState.isError || [approvals, audits, notifications, inputRequests].some((query) => query.isError)),
     error: null,
   }
 }

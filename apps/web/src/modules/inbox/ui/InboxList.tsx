@@ -20,6 +20,10 @@ export interface InboxListProps {
   selectItem: (id: string | null) => void
   items: InboxListItemView[]
   isLoading: boolean
+  isError?: boolean
+  liveUnavailable?: boolean
+  isRefreshing?: boolean
+  onRefresh?: () => void
   summary: { total: number; pending: number; audit: number; autoWaiting: number; autoApproved: number }
   autoWaiting: InboxAutoWaitingView[]
   onApproveWaiting: (id: string) => void
@@ -39,7 +43,7 @@ export interface InboxListProps {
 }
 
 const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
-  pending: { title: '没有要决定的事', hint: '需要你决定、回答或登录时会出现在这里' },
+  pending: { title: '没有要决定的事', hint: '需要你决定、回答或登录时会出现在这里；过期的登录请求可在“已处理”查看' },
   done: { title: '还没有处理过的事', hint: '已处理的会保留 30 天' },
   audit: { title: '还没有活动记录' },
   review: { title: 'LinX 还没有替你批过什么', hint: '它按你的授权自动通过的事会出现在这里' },
@@ -98,6 +102,10 @@ export function InboxList({
   selectItem,
   items,
   isLoading,
+  isError = false,
+  liveUnavailable = false,
+  isRefreshing = false,
+  onRefresh,
   summary,
   autoWaiting,
   onApproveWaiting,
@@ -134,6 +142,12 @@ export function InboxList({
               {isAutonomy ? 'AI 已代决与放权规则' : isReview ? 'LinX 自动通过的' : '活动记录'}
             </h2>
             {compactNavigation}
+            {onRefresh ? (
+              <button type="button" aria-label="刷新收件箱" aria-busy={isRefreshing} onClick={onRefresh}
+                className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-layout-list-hover max-md:min-h-11 max-md:min-w-11">
+                {isRefreshing ? '刷新中…' : '刷新'}
+              </button>
+            ) : null}
           </>
         ) : (
           <>
@@ -155,6 +169,11 @@ export function InboxList({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {onRefresh ? (
+                  <DropdownMenuItem aria-label="刷新收件箱" aria-busy={isRefreshing} onSelect={onRefresh}>
+                    {isRefreshing ? '刷新中…' : '刷新收件箱'}
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem onSelect={() => setFilter('audit')}>
                   活动记录
                 </DropdownMenuItem>
@@ -173,6 +192,10 @@ export function InboxList({
         )}
       </div>
 
+      {isError ? <div role="alert" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+        {liveUnavailable ? '实时更新暂不可用，请刷新收件箱获取最新内容。' : '收件箱读取失败，显示的内容可能不是最新的。'}
+        <button type="button" onClick={onRefresh} className="ml-2 text-primary max-md:min-h-11 max-md:min-w-11">重试</button>
+      </div> : null}
       {offline ? (
         <p role="status" className="shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
           没有网络，恢复后才能处理
@@ -191,7 +214,7 @@ export function InboxList({
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">正在读取…</p>
           )}
 
-          {!isLoading && items.length === 0 && (
+          {!isLoading && !isError && items.length === 0 && (
             <div className="px-4 py-10 text-center">
               <p className="text-sm text-foreground">{empty.title}</p>
               {empty.hint ? <p className="mt-1 text-xs text-muted-foreground">{empty.hint}</p> : null}
