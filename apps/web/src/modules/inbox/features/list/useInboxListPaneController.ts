@@ -4,6 +4,7 @@ import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useInboxStore } from '../../app/store'
 import { useInboxItems, useInboxSummary, useResolveInboxApproval } from '../../data/collections'
+import { useInboxVisibility } from '../../data/use-inbox-visibility'
 import { useAutoJudgeActions } from '../../data/auto-judge'
 import { useInboxAutoJudgeSweep } from '../../app/auto-judge-sweep'
 import {
@@ -34,7 +35,8 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
   const setFilter = useInboxStore((state) => state.setFilter)
   const selectedItemId = useInboxStore((state) => state.selectedItemId)
   const selectItem = useInboxStore((state) => state.selectItem)
-  const { data: items = [], isLoading } = useInboxItems(filter)
+  const { data: items = [], isLoading, isError } = useInboxItems(filter)
+  const visibility = useInboxVisibility()
   const summary = useInboxSummary()
   const { data: allItems = [] } = useInboxItems('all')
   const resolveApproval = useResolveInboxApproval()
@@ -161,6 +163,8 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     selectItem,
     items: listItems,
     isLoading,
+    ...visibility,
+    isError: isError || visibility.isError,
     offline: !online,
     summary,
     autoWaiting,

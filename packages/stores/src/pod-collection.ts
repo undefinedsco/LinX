@@ -186,7 +186,9 @@ export function createPodCollection<
         throw error
       }
     }
+    if (db !== getDb()) throw new Error('Pod database changed during collection read.')
     if (transformRows) rows = await transformRows(rows, db)
+    if (db !== getDb()) throw new Error('Pod database changed during collection read.')
     for (const row of rows) requireRowResourceId(row, 'Pod collection row')
     return rows
   }
@@ -222,39 +224,64 @@ export function createPodCollection<
     return rows
   }
 
+  // Preserve writes delivered after a snapshot began. Each journal belongs to
+  // one read only; completed/failed reads cannot replay changes into later reads.
+  const activeReads = new Set<{ db: SolidDatabase<any>; changes: Map<string, TData | null> }>()
+  const recordConcurrentWrite = (key: string, row: TData | null) => {
+    for (const read of activeReads) {
+      if (read.db === getDb()) read.changes.set(key, row)
+    }
+  }
+
   const fetchRows = async () => {
     const db = getDb()
     if (!db) return []
-    let rows = await executeLogicalWindow(db)
+    const read = { db, changes: new Map<string, TData | null>() }
+    activeReads.add(read)
+    try {
+      let rows = await executeLogicalWindow(db)
+      if (db !== getDb()) throw new Error('Pod database changed during collection read.')
 
-    if (!didSeed && rows.length === 0 && seed) {
-      const seedRows = typeof seed === 'function' ? seed() : seed
-      if (seedRows.length > 0) {
-        const ensured = seedRows.map((row) => ensureId(row, 'seed'))
-        await db.insert(resource).values(ensured as any).execute()
-        didSeed = true
-        rows = await executeLogicalWindow(db)
-      } else {
-        didSeed = true
+      if (!didSeed && rows.length === 0 && seed) {
+        const seedRows = typeof seed === 'function' ? seed() : seed
+        if (seedRows.length > 0) {
+          const ensured = seedRows.map((row) => ensureId(row, 'seed'))
+          await db.insert(resource).values(ensured as any).execute()
+          didSeed = true
+          rows = await executeLogicalWindow(db)
+        } else {
+          didSeed = true
+        }
       }
-    }
 
-    if (windowPolicy && windowState) {
-      const orderedRows = windowPolicy.sort(rows)
-      const limit = windowPolicy.options.limit
-      windowState.hasNextPage = orderedRows.length > limit
-      rows = orderedRows.slice(0, limit)
-      windowState.residentPages = rows.length > 0 ? 1 : 0
-      nextCursor = rows.length > 0 ? windowPolicy.cursorFor(rows[rows.length - 1]) : null
-      residentWindowPages = rows.length > 0 ? [{
-        id: `page-${++pageSequence}`,
-        rows,
-        lastAccessed: ++pageAccessSequence,
-        pinned: true,
-      }] : []
-    }
+      if (db !== getDb()) throw new Error('Pod database changed during collection read.')
+      if (read.changes.size > 0) {
+        const merged = new Map(rows.map(row => [getKey(row), row]))
+        for (const [key, row] of read.changes) {
+          if (row === null) merged.delete(key)
+          else merged.set(key, row)
+        }
+        rows = [...merged.values()]
+      }
+      if (windowPolicy && windowState) {
+        const orderedRows = windowPolicy.sort(rows)
+        const limit = windowPolicy.options.limit
+        windowState.hasNextPage = orderedRows.length > limit
+        rows = orderedRows.slice(0, limit)
+        windowState.residentPages = rows.length > 0 ? 1 : 0
+        nextCursor = rows.length > 0 ? windowPolicy.cursorFor(rows[rows.length - 1]) : null
+        residentWindowPages = rows.length > 0 ? [{
+          id: `page-${++pageSequence}`,
+          rows,
+          lastAccessed: ++pageAccessSequence,
+          pinned: true,
+        }] : []
+      }
 
-    return rows
+      return rows
+    } finally {
+      activeReads.delete(read)
+    }
   }
 
   // 1. Create the base collection
@@ -363,9 +390,11 @@ export function createPodCollection<
   )
 
   const writeUpsert = (row: TData) => {
+    recordConcurrentWrite(getKey(row), row)
     ;(collection.utils as { writeUpsert?: (value: TData) => void }).writeUpsert?.(row)
   }
   const writeDelete = (key: string) => {
+    recordConcurrentWrite(key, null)
     ;(collection.utils as { writeDelete?: (key: string) => void }).writeDelete?.(key)
   }
   type WindowWriteSink = {
@@ -427,6 +456,7 @@ export function createPodCollection<
       if (backfill) candidates.push(backfill)
     }
 
+    if (db !== getDb()) return
     const nextRows = windowPolicy.sort(candidates).slice(0, originalRows.length)
     const nextKeys = new Set(nextRows.map(getKey))
     let offset = 0
@@ -450,7 +480,9 @@ export function createPodCollection<
     key: string,
     sink: WindowWriteSink = immediateWriteSink,
     writeWhenWindowIsNotResident = true,
+    isCurrent: () => boolean = () => db === getDb(),
   ): Promise<void> => {
+    if (!isCurrent()) return
     if (!windowPolicy || residentWindowPages.length === 0) {
       if (writeWhenWindowIsNotResident) sink.delete(key)
       return
@@ -462,6 +494,7 @@ export function createPodCollection<
     if (!originalRows.some((row) => getKey(row) === key)) return
     const remaining = windowPolicy.sort(originalRows.filter((row) => getKey(row) !== key))
     const backfill = await firstBackfillAfter(db, remaining, new Set(remaining.map(getKey)))
+    if (!isCurrent()) return
     const nextRows = windowPolicy.sort(backfill ? [...remaining, backfill] : remaining).slice(0, originalRows.length)
     let offset = 0
     residentWindowPages = residentWindowPages.map((page, index) => {
@@ -476,6 +509,7 @@ export function createPodCollection<
     db: SolidDatabase<any>,
     incomingRows: TData[],
     sink: WindowWriteSink,
+    isCurrent: () => boolean = () => db === getDb(),
   ): Promise<void> => {
     if (!windowPolicy || residentWindowPages.length === 0) {
       for (const row of incomingRows) sink.upsert(row)
@@ -502,6 +536,7 @@ export function createPodCollection<
       }
     }
 
+    if (!isCurrent()) return
     const nextRows = windowPolicy.sort(candidates).slice(0, originalRows.length)
     const nextKeys = new Set(nextRows.map(getKey))
     let offset = 0
@@ -530,6 +565,7 @@ export function createPodCollection<
       windowState.isLoadingNextPage = true
       try {
         const fetched = windowPolicy.sort(await executeLogicalWindow(db, nextCursor))
+        if (db !== getDb()) throw new Error('Pod database changed during collection read.')
         const retained = fetched.slice(0, window.limit)
         windowState.hasNextPage = fetched.length > window.limit
         for (const row of retained) {
@@ -593,13 +629,22 @@ export function createPodCollection<
 
   type SharedSubscription = {
     references: number
-    unsubscribePromise: Promise<() => void>
+    unsubscribePromise: Promise<{ unsubscribe: () => void; available: boolean }>
+    available: boolean | null
+    connecting: boolean
+    generation: number
+    listeners: Set<(available: boolean) => void>
   }
   const sharedSubscriptions = new WeakMap<object, SharedSubscription>()
 
-  const connectToPod = async (db: SolidDatabase<any>) => {
+  const connectToPod = async (
+    db: SolidDatabase<any>,
+    reportAvailability: (available: boolean) => void,
+    isCurrent: () => boolean,
+  ) => {
     if (typeof (db as any).subscribe !== 'function') {
-      return () => {}
+      reportAvailability(false)
+      return { unsubscribe: () => {}, available: false }
     }
 
     try {
@@ -638,11 +683,13 @@ export function createPodCollection<
         while (pendingRemoteRows.size > 0) {
           const rows = [...pendingRemoteRows.values()]
           pendingRemoteRows.clear()
-          await reconcileResidentWindowBatch(db, rows, sink)
+          if (!isCurrent()) return
+          await reconcileResidentWindowBatch(db, rows, sink, isCurrent)
         }
 
         const writeBatch = (collection.utils as { writeBatch?: (callback: () => void) => void }).writeBatch
         const commit = () => {
+          if (!isCurrent()) return
           for (const operation of operations) {
             if (operation.type === 'upsert') writeUpsert(operation.row)
             else writeDelete(operation.key)
@@ -705,6 +752,7 @@ export function createPodCollection<
         }
       }
       const applyRemoteUpsert = async (activity: any) => {
+        if (!isCurrent()) return
         const identity = activityObjectIdentity(activity)
         if (identity) {
           const inFlight = inFlightRemoteUpserts.get(identity)
@@ -716,8 +764,10 @@ export function createPodCollection<
         const operation = (async () => {
           try {
             const row = await resolveActivityRow(activity)
+            if (!isCurrent()) return
             if (row) {
               const [projectedRow] = transformRows ? await transformRows([row], db) : [row]
+              if (!isCurrent()) return
               if (!projectedRow) {
                 await invalidateOnce()
                 return
@@ -727,7 +777,7 @@ export function createPodCollection<
               await invalidateOnce()
             }
           } catch {
-            await invalidateOnce()
+            if (isCurrent()) await invalidateOnce()
           }
         })()
 
@@ -744,68 +794,125 @@ export function createPodCollection<
         }
       }
       const sub = await (db as any).subscribe(resource, {
+        onError: () => reportAvailability(false),
+        onClose: () => reportAvailability(false),
         onCreate: async (activity: any) => {
+          if (!isCurrent()) return
+          reportAvailability(true)
           debugPodCollection(`[PodCollection] onCreate: ${activity.object}`)
           await applyRemoteUpsert(activity)
         },
         onUpdate: async (activity: any) => {
+          if (!isCurrent()) return
+          reportAvailability(true)
           debugPodCollection(`[PodCollection] onUpdate: ${activity.object}`)
           await applyRemoteUpsert(activity)
         },
         onDelete: async (activity: any) => {
+          if (!isCurrent()) return
+          reportAvailability(true)
           debugPodCollection(`[PodCollection] onDelete: ${activity.object}`)
           const key = resolveActivityKey(activity)
           if (key) {
             try {
-              await reconcileActiveWindowDelete(db, key)
+              await reconcileActiveWindowDelete(db, key, immediateWriteSink, true, isCurrent)
               return
             } catch {
               // Fall through to a full refresh when local sync state cannot accept the delete.
             }
           }
-          queryClient.invalidateQueries({ queryKey })
+          if (isCurrent()) queryClient.invalidateQueries({ queryKey })
         }
       })
       
       debugPodCollection(`[PodCollection] Subscribed to ${queryKey.join('/')}`)
-      return () => sub.unsubscribe()
+      const available = sub.active !== false
+      reportAvailability(available)
+      return { unsubscribe: () => sub.unsubscribe(), available }
     } catch (error) {
       console.error(`[PodCollection] Subscription failed`, error)
-      return () => {}
+      reportAvailability(false)
+      return { unsubscribe: () => {}, available: false }
     }
   }
 
+  const startConnection = (db: SolidDatabase<any>, shared: SharedSubscription, replace: boolean) => {
+    const previous = shared.unsubscribePromise
+    const generation = ++shared.generation
+    shared.connecting = true
+    const isCurrent = () => shared.generation === generation && shared.references > 0 && db === getDb()
+    const reportAvailability = (available: boolean) => {
+      if (!isCurrent() || shared.available === available) return
+      shared.available = available
+      for (const listener of shared.listeners) listener(available)
+    }
+    const connect = async () => {
+      // Retire the old physical channel before opening its replacement. Existing
+      // consumers retain their logical reference to this same shared record.
+      if (replace) (await previous).unsubscribe()
+      if (!isCurrent()) return { unsubscribe: () => {}, available: false }
+      return connectToPod(db, reportAvailability, isCurrent)
+    }
+    shared.unsubscribePromise = connect().finally(() => {
+      if (shared.generation === generation) shared.connecting = false
+    })
+    return shared.unsubscribePromise
+  }
+
   // Concurrent consumers share one physical Pod channel per collection and database.
-  const subscribeToPod = async (db: SolidDatabase<any>) => {
+  const subscribeToPod = async (
+    db: SolidDatabase<any>,
+    options: { onStatusChange?: (available: boolean) => void } = {},
+  ) => {
     const key = db as object
     let shared = sharedSubscriptions.get(key)
+    const isNew = !shared
     if (!shared) {
       shared = {
         references: 0,
-        unsubscribePromise: connectToPod(db),
+        unsubscribePromise: Promise.resolve({ unsubscribe: () => {}, available: false }),
+        available: null,
+        connecting: false,
+        generation: 0,
+        listeners: new Set(),
       }
       sharedSubscriptions.set(key, shared)
-      void shared.unsubscribePromise.catch(() => {
-        if (sharedSubscriptions.get(key) === shared) {
-          sharedSubscriptions.delete(key)
-        }
-      })
     }
     shared.references += 1
+    const listener = options.onStatusChange
+    if (listener) {
+      shared.listeners.add(listener)
+      if (shared.available !== null) listener(shared.available)
+    }
+    if (isNew) startConnection(db, shared, false)
 
     let released = false
-    return async () => {
+    const isAvailable = () => shared.available === true
+    const ready = () => shared.unsubscribePromise.then(isAvailable)
+    const retry = async (): Promise<boolean> => {
+      if (released || db !== getDb()) return false
+      if (shared.available === true) return true
+      // Concurrent retries join one attempt, including a failed attempt. Never
+      // turn another caller's failure into an automatic reconnect loop.
+      if (!shared.connecting) startConnection(db, shared, true)
+      await shared.unsubscribePromise
+      return !released && db === getDb() && isAvailable()
+    }
+    const release = async () => {
       if (released) return
       released = true
+      if (listener) shared.listeners.delete(listener)
       shared.references -= 1
       if (shared.references > 0) return
-      const unsubscribe = await shared.unsubscribePromise
-      if (shared.references > 0) return
-      if (sharedSubscriptions.get(key) === shared) {
-        sharedSubscriptions.delete(key)
-      }
+      const generation = shared.generation
+      const { unsubscribe } = await shared.unsubscribePromise
+      if (shared.references > 0 || shared.generation !== generation) return
+      if (sharedSubscriptions.get(key) === shared) sharedSubscriptions.delete(key)
       unsubscribe()
     }
+    // ready describes this acquisition's handshake. Ongoing availability is
+    // reported by onStatusChange; retry replaces only an unavailable channel.
+    return Object.assign(release, { ready: ready(), retry })
   }
 
   // Extend the collection object with helper methods
