@@ -158,6 +158,22 @@ describe('PodCollectionsBootstrap', () => {
     }
   })
 
+  it('subscribes Symphony control collections when booting directly on /projects', async () => {
+    const db = { id: 'db' }
+    useSolidDatabaseMock.mockReturnValue({ db })
+    window.history.replaceState({}, '', '/projects')
+
+    const { unmount } = render(<PodCollectionsBootstrap><div>projects app</div></PodCollectionsBootstrap>)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(db)
+    expect(subscribeSymphonyControlToPodMock).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
   it('keeps mobile compact viewports on the chat list instead of auto-selecting the default secretary', async () => {
     const previousMatchMedia = window.matchMedia
     Object.defineProperty(window, 'matchMedia', {

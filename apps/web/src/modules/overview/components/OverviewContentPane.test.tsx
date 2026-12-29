@@ -7,6 +7,7 @@ const mockAssignReviewerSession = vi.fn()
 const mockUpdateTrack = vi.fn()
 const mockCreateTrack = vi.fn()
 const mockDeleteTrack = vi.fn()
+const mockMigrateLegacyTracks = vi.fn()
 const mockMarkReviewed = vi.fn()
 const mockRevokeGrant = vi.fn()
 const mockResolveApproval = vi.fn()
@@ -56,6 +57,7 @@ vi.mock('../data/overview-collections', () => ({
     rotateOwnerSession: { mutateAsync: mockRotateOwnerSession, isPending: false },
     assignReviewerSession: { mutateAsync: mockAssignReviewerSession, isPending: false },
     deleteTrack: { mutate: mockDeleteTrack, isPending: false },
+    migrateLegacyTracks: { mutateAsync: mockMigrateLegacyTracks, isPending: false },
   }),
 }))
 
@@ -126,6 +128,8 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     })
     mockUseProjectTracks.mockReturnValue({
       data: [TRACK],
+      canonicalCount: 1,
+      legacyItems: [],
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
@@ -361,5 +365,33 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法保存进度项')
+  })
+
+  it('shows a non-destructive migration banner for legacy project-tracks and preserves ROADMAP.md preview', async () => {
+    const legacyItem = {
+      ...TRACK,
+      id: 'legacy-1.ttl',
+      title: '旧版进度条目',
+      source: 'legacy_track' as const,
+    }
+    mockMigrateLegacyTracks.mockResolvedValue([legacyItem])
+    useOverviewStore.setState({ selectedTrackId: null, compactLevel: 'project', projectSubTab: 'roadmap' })
+    mockUseProjectTracks.mockReturnValue({
+      data: [legacyItem],
+      canonicalCount: 0,
+      legacyItems: [legacyItem],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    render(<OverviewContentPane />)
+
+    expect(screen.getByTestId('overview-legacy-migration-banner')).toHaveTextContent('检测到 1 条旧版进度记录')
+    expect(screen.getByText('旧记录')).toBeInTheDocument()
+    expect(await screen.findByTestId('overview-roadmap-markdown-card')).toHaveTextContent('完成硬装选材')
+
+    fireEvent.click(screen.getByRole('button', { name: '一键迁移' }))
+    await waitFor(() => expect(mockMigrateLegacyTracks).toHaveBeenCalledWith([legacyItem]))
   })
 })

@@ -65,3 +65,19 @@ export {
   type UncategorizedWorkBucket,
   type GroupedProjectWork,
 } from './domain/overview-model'
+export {
+  buildRoadmapTaskMetadata,
+  extractResourceKey,
+  issueTaskToStageAndStatus,
+  mergeCanonicalAndLegacyRoadmapItems,
+  normalizeTrackStage,
+  projectIssueTaskToRoadmapItem,
+  projectLegacyTrackToRoadmapItem,
+  projectOrphanTaskToRoadmapItem,
+  readRoadmapTaskMetadata,
+  stageAndStatusToIssueTaskStatus,
+  type MergedRoadmapResult,
+  type RoadmapItem,
+  type RoadmapItemSource,
+  type RoadmapTaskMetadata,
+} from './domain/roadmap-issue-model'

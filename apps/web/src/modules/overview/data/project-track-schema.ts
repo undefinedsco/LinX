@@ -98,7 +98,7 @@ function parseTrackMetadata(value: unknown): ProjectTrackMetadata {
   return {}
 }
 
-export function readTrackHistorySessions(track: Pick<ProjectTrackRow, 'metadata'>): TrackHistorySessionEntry[] {
+export function readTrackHistorySessions(track: { metadata?: unknown }): TrackHistorySessionEntry[] {
   const metadata = parseTrackMetadata(track.metadata)
   if (!Array.isArray(metadata.historySessions)) return []
   return metadata.historySessions.filter((entry): entry is TrackHistorySessionEntry => (
@@ -106,7 +106,7 @@ export function readTrackHistorySessions(track: Pick<ProjectTrackRow, 'metadata'
   ))
 }
 
-export function readTrackChecklist(track: Pick<ProjectTrackRow, 'metadata'>): Array<{ id: string; text: string; done: boolean }> {
+export function readTrackChecklist(track: { metadata?: unknown }): Array<{ id: string; text: string; done: boolean }> {
   const metadata = parseTrackMetadata(track.metadata)
   if (!Array.isArray(metadata.checklist)) return []
   return metadata.checklist.filter((item): item is { id: string; text: string; done: boolean } => (
@@ -114,7 +114,7 @@ export function readTrackChecklist(track: Pick<ProjectTrackRow, 'metadata'>): Ar
   ))
 }
 
-export function readTrackStageLabels(track: Pick<ProjectTrackRow, 'metadata'>): Partial<Record<ProjectTrackStage, string>> {
+export function readTrackStageLabels(track: { metadata?: unknown }): Partial<Record<ProjectTrackStage, string>> {
   const metadata = parseTrackMetadata(track.metadata)
   if (!metadata.stageLabels || typeof metadata.stageLabels !== 'object' || Array.isArray(metadata.stageLabels)) {
     return {}
@@ -154,10 +154,14 @@ export interface RotateOwnerSessionInput {
  * the previous owner conversation into `metadata.historySessions` (capped at 50).
  */
 export function rotateProjectTrackOwnerSession(
-  track: Pick<
-    ProjectTrackRow,
-    'ownerSessionRef' | 'ownerSessionLabel' | 'ownerSessionHealth' | 'reviewerSessionRef' | 'handoffSummary' | 'metadata'
-  >,
+  track: {
+    ownerSessionRef?: string | null
+    ownerSessionLabel?: string | null
+    ownerSessionHealth?: string | null
+    reviewerSessionRef?: string | null
+    handoffSummary?: string | null
+    metadata?: unknown
+  },
   input: RotateOwnerSessionInput,
 ): Partial<ProjectTrackUpdate> {
   const nextRef = normalizeSessionRef(input.nextSessionRef, '新的跟进对话')
@@ -215,7 +219,12 @@ export interface AssignReviewerSessionInput {
  * reviewer into `metadata.historySessions` (capped at 50).
  */
 export function assignProjectTrackReviewerSession(
-  track: Pick<ProjectTrackRow, 'ownerSessionRef' | 'reviewerSessionRef' | 'reviewerSessionLabel' | 'metadata'>,
+  track: {
+    ownerSessionRef?: string | null
+    reviewerSessionRef?: string | null
+    reviewerSessionLabel?: string | null
+    metadata?: unknown
+  },
   input: AssignReviewerSessionInput,
 ): Partial<ProjectTrackUpdate> {
   const nextRef = normalizeSessionRef(input.reviewerSessionRef, '独立把关对话')
