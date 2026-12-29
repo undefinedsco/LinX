@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSession } from '@/providers/solid-session-context'
 import { useAskLinx } from '@/lib/ask-linx'
-import { Bot, UserPlus } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { Button } from '@/components/ui/button'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
@@ -22,11 +22,9 @@ import { ConversationSurface } from '../features/conversation/ConversationSurfac
 import { InlineWelcomeHost, WelcomeConversation, type InlineWelcome } from '../features/conversation/welcome/WelcomeConversation'
 import { useSecretaryChatController } from '../features/secretary/useSecretaryChatController'
 import { isSharedRoomChatRow, sharedRoomReferenceFromChatRow } from '../data/shared-room-runtime'
-import { readMatrixRoomId } from '../data/matrix-service'
-import { hasMemberRoles } from '../domain/chat-identity'
-import { toStringArray } from '@/lib/utils'
 import { hasChatHistoryCache } from '../features/conversation/chat-history-cache'
 import { InviteJoinBanner } from '../features/invite/InviteJoinBanner'
+import { SoloGroupInviteBanner } from '../features/invite/SoloGroupInviteBanner'
 import { threadRepository } from '@undefineds.co/models'
 
 export { chatThreadRefsMatch, readActiveBranchSelections } from '../domain/thread-selection'
@@ -86,7 +84,6 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   } = useSolidDatabase()
   const { isReady } = useChatInit()
   const selectChat = useChatStore((state) => state.selectChat)
-  const requestInviteLinks = useChatStore((state) => state.requestInviteLinks)
   // 问 LinX from elsewhere: open the LinX 助手 chat; its composer takes the prompt.
   const hasPendingAsk = useAskLinx((state) => state.pending !== null)
   useEffect(() => {
@@ -362,17 +359,6 @@ export function ChatContentPane(props: ChatContentPaneProps) {
     />
   )
 
-  const activeParticipants = activeChat
-    ? Array.from(new Set(toStringArray(activeChat.participants)))
-    : []
-  const showOwnerInviteCta = Boolean(
-    activeChat
-    && !isSharedRoomChat
-    && readMatrixRoomId(activeChat.metadata)
-    && (hasMemberRoles(activeChat.metadata) || activeParticipants.length <= 1)
-    && activeParticipants.filter((participant) => participant && participant !== session.info.webId).length === 0,
-  )
-
   return (
     <div className="flex h-full flex-1 overflow-hidden bg-background">
       <div data-testid="chat-workspace-surface" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -382,25 +368,11 @@ export function ChatContentPane(props: ChatContentPaneProps) {
           workspaceUri={activeThread?.workspace}
         />
         <InviteJoinBanner chatId={selectedChatId} />
-        {showOwnerInviteCta ? (
-          <div
-            data-testid="solo-group-invite-cta"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/15 bg-primary/5 px-4 py-2.5 text-xs"
-          >
-            <p className="min-w-0 flex-1 leading-relaxed text-foreground">
-              当前只有你一人，生成邀请链接或二维码即可拉人进群（无账号也能注册加入）。
-            </p>
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 shrink-0 gap-1.5 text-xs max-md:min-h-11 max-md:px-3"
-              onClick={requestInviteLinks}
-            >
-              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              邀请进群
-            </Button>
-          </div>
-        ) : null}
+        <SoloGroupInviteBanner
+          chat={activeChat}
+          isSharedRoomChat={isSharedRoomChat}
+          selfWebId={session.info.webId}
+        />
         {readyWarning ? (
           <div role="alert" className="flex items-center justify-between gap-3 border-b border-warning/20 bg-warning/5 px-4 py-3">
             <div className="min-w-0">
