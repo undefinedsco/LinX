@@ -54,6 +54,13 @@ const MAX_CACHED_MESSAGE_ROW_IDS = 1000
 const CHAT_BATCH_PAGE_SIZE = 250
 const CHAT_BATCH_MAX_PAGES = 40
 const THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS = 5_000
+
+/** An explicit remote writer read, with the caller's current-scope guard. */
+export interface ThreadItemRefreshOptions {
+  readFromPod?: boolean
+  signal?: AbortSignal
+  isCurrent?: () => boolean
+}
 const ABSOLUTE_IRI = /^[a-zA-Z][a-zA-Z\d+.-]*:/
 const SINGLE_SEGMENT_CHAT_ID_RE = /^[A-Za-z0-9._-]+$/u
 
@@ -1716,11 +1723,12 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     limit: number,
     order: string,
     _context: StoreContext,
+    readFromPod?: () => boolean,
   ): Promise<Page<ThreadItem>> {
     let resolveCompleteLoad: (() => void) | undefined
     let completeLoadPromise: Promise<void> | undefined
     try {
-      const cachedPage = this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
+      const cachedPage = readFromPod ? null : this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
       if (cachedPage) {
         this.emitThreadAttachments(cachedPage.data)
         return cachedPage
@@ -1730,7 +1738,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         const pendingLoad = this.completeThreadItemLoadPromises.get(threadId)
         if (pendingLoad) {
           await pendingLoad
-          const coalescedPage = this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
+          const coalescedPage = readFromPod ? null : this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
           if (coalescedPage) {
             this.emitThreadAttachments(coalescedPage.data)
             return coalescedPage
@@ -1742,10 +1750,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         this.completeThreadItemLoadPromises.set(threadId, completeLoadPromise)
       }
 
+      const previousItems = this.threadItemsCache.get(threadId)
+      const preserveLocalItems = readFromPod && this.locallyMutatedThreadIds.has(threadId)
+      const assertCurrentRead = () => {
+        if (readFromPod && (!readFromPod() || this.threadItemsCache.get(threadId) !== previousItems)) {
+          throw new DOMException('Thread refresh was cancelled or superseded', 'AbortError')
+        }
+      }
+      assertCurrentRead()
       const { rows, hasMore } = await this.selectMessagePageForThread(threadId, after, limit, order)
       const data = rows.map((message: any) => {
         const item = messageRecordToItem(message, threadId)
-        this.cacheMessageRow(item.id, message)
+        if (!readFromPod) this.cacheMessageRow(item.id, message)
         return item
       })
       const hydratedPage = (await Promise.all(data.map(async (item) => {
@@ -1755,7 +1771,17 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
           ? [hydratedItem, await this.hydrateItemAttachments(generatedImage)]
           : [hydratedItem]
       }))).flat()
-      this.mergeCachedThreadItems(threadId, hydratedPage)
+      assertCurrentRead()
+      // Keep local versions and in-flight writes. A delayed external read may
+      // add new IDs, but must not overwrite the local version of an existing ID.
+      const localIds = preserveLocalItems ? new Set(previousItems?.map((item) => item.id)) : null
+      if (readFromPod) {
+        for (let index = 0; index < rows.length; index += 1) {
+          if (!localIds?.has(data[index].id)) this.cacheMessageRow(data[index].id, rows[index])
+        }
+        if (hasMore) this.completeThreadItemCaches.delete(threadId)
+      }
+      this.mergeCachedThreadItems(threadId, localIds ? hydratedPage.filter((item) => !localIds.has(item.id)) : hydratedPage)
       this.threadItemsLoadedAt.set(threadId, Date.now())
       if (!after && !hasMore) {
         this.completeThreadItemCaches.add(threadId)
@@ -1769,7 +1795,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       }
     } catch (error) {
       console.error('[LocalStore] Failed to load thread items:', error)
-      return { data: [], has_more: false }
+      throw error
     } finally {
       resolveCompleteLoad?.()
       if (
@@ -1805,8 +1831,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     return true
   }
 
-  async refreshThreadItems(threadId: string, context: StoreContext): Promise<void> {
+  async refreshThreadItems(threadId: string, context: StoreContext, options: ThreadItemRefreshOptions = {}): Promise<void> {
     await this.completeThreadItemLoadPromises.get(threadId)
+    if (options.readFromPod) {
+      // A completed first-page cache never expires, and the ordinary 5s dedup
+      // can return it unchanged. Accepted host jobs require a real Pod read.
+      // Keep the good snapshot until a successful, still-current merge; errors
+      // and cancelled/overlapping reads must not erase it or consume local writes.
+      await this.loadThreadItems(threadId, undefined, 100, 'desc', context, () => (
+        !options.signal?.aborted && (options.isCurrent?.() ?? true)
+      ))
+      return
+    }
     // Every local write updates the in-memory item cache synchronously. ChatKit
     // requests an immediate refresh after those writes; querying the whole RDF
     // graph again here adds no freshness and can exceed a minute on managed

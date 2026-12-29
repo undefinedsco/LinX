@@ -2,8 +2,9 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
+import { isConversationPermissionError } from '../../domain/conversation-load-error'
 import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
-import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
+import type { LocalChatKitFetch, LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 
 export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
   '该会话正在宿主机活跃写入中，请稍候重试或在宿主机使用 fork 模式续聊'
@@ -21,6 +22,7 @@ export interface HostHarnessMetadataCandidate {
 
 export interface HostHarnessConversationOptions {
   baseConversation: LocalConversationApi
+  refreshThreadItems?: LocalChatKitFetch['refreshThreadItems']
   session: Session
   threadId: string
   podBaseUrl: string
@@ -236,8 +238,248 @@ export function createHostHarnessConversation(
     waitMs = DEFAULT_HOST_HARNESS_WAIT_MS,
   } = options
 
+
+  // An accepted job can outlive its transport. This state belongs only to this
+  // selected host conversation, and never causes another continuation POST.
+  type PendingJob = {
+    pollUrl: string
+    jobId?: string
+    deadline: number
+    retryable: boolean
+    completed?: Record<string, unknown>
+    notifying: boolean
+    signal?: AbortSignal
+    onAbort?: () => void
+  }
+  const ownerWebId = session.info?.webId
+  let authorizationBlocked = false
+  const pendingJobs = new Set<PendingJob>()
+  const listeners = new Set<() => void>()
+  let recoveryController: AbortController | null = null
+  let recoveringJob: PendingJob | null = null
+  let recoveryDeadlineTimer: ReturnType<typeof setTimeout> | null = null
+  let recoveryLoad: ReturnType<LocalConversationApi['load']> | null = null
+  const foreground = () => typeof document !== 'undefined' && document.visibilityState === 'visible' && listeners.size > 0 && session.info?.webId === ownerWebId
+  const forget = (job: PendingJob) => {
+    pendingJobs.delete(job)
+    if (job.onAbort) job.signal?.removeEventListener('abort', job.onAbort)
+  }
+
+  const readJob = async (pending: PendingJob, signal?: AbortSignal) => {
+    pending.retryable = false
+    let pollResponse: Response
+    try {
+      pollResponse = await session.fetch(pending.pollUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json', 'X-Xpod-Pod-Url': podBaseUrl },
+        ...(signal ? { signal } : {}),
+      })
+    } catch (error) {
+      pending.retryable = !signal?.aborted
+      throw error
+    }
+    const pollPayload = await readJsonSafely(pollResponse)
+    if (signal?.aborted) throw createAbortError()
+    if (pollResponse.status === 409) {
+      throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
+    }
+    if (!pollResponse.ok) {
+      if (pollResponse.status === 401 || pollResponse.status === 403) {
+        authorizationBlocked = true
+        stopRecovery()
+      }
+      const { code, message } = extractErrorDetails(pollPayload)
+      if (code === 'session_busy') {
+        throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
+      }
+      throw new Error(message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`)
+    }
+
+    const job = parseMetadataRecord(pollPayload?.job)
+    if (!job) {
+      throw new Error('宿主机续聊任务状态响应缺少 job 字段。')
+    }
+
+    if (pending.jobId && typeof job.jobId === 'string' && job.jobId !== pending.jobId) {
+      throw new Error('宿主机续聊任务状态与原请求不匹配。')
+    }
+    const jobStatus = typeof job.status === 'string' ? job.status : ''
+    if (jobStatus === 'completed') return job
+    if (jobStatus === 'busy') {
+      throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
+    }
+    if (jobStatus === 'failed') {
+      const { message } = extractErrorDetails(job)
+      throw new Error(message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
+    }
+    if (jobStatus === 'expired') {
+      throw new Error('宿主机续聊请求已超时过期，请重新发送。')
+    }
+    if (jobStatus !== 'queued' && jobStatus !== 'running') {
+      throw new Error(`宿主机续聊返回未知任务状态：${jobStatus || 'unknown'}。`)
+    }
+    return null
+  }
+
+  const waitForJob = async (pending: PendingJob, signal?: AbortSignal, foregroundOnly = false) => {
+    while (Date.now() < pending.deadline) {
+      await sleepWithAbort(Math.min(pollIntervalMs, pending.deadline - Date.now()), signal)
+      if (Date.now() >= pending.deadline) break
+      if (foregroundOnly && !foreground()) throw createAbortError()
+      const job = await readJob(pending, signal)
+      if (job) return job
+    }
+    throw new Error('等待宿主机续聊回复超时，请稍后刷新查看会话记录。')
+  }
+
+  const stopRecovery = () => {
+    recoveryController?.abort()
+    recoveryController = null
+    recoveringJob = null
+    if (recoveryDeadlineTimer !== null) clearTimeout(recoveryDeadlineTimer)
+    recoveryDeadlineTimer = null
+    for (const pending of pendingJobs) pending.notifying = false
+  }
+  const recover = () => {
+    if (!foreground() || authorizationBlocked || recoveryController) return
+    for (const pending of pendingJobs) {
+      if (pending.signal?.aborted || Date.now() >= pending.deadline) forget(pending)
+    }
+    const pending = pendingJobs.values().next().value as PendingJob | undefined
+    if (!pending) return
+    const controller = new AbortController()
+    recoveryController = controller
+    recoveringJob = pending
+    const timeout = setTimeout(() => {
+      forget(pending)
+      if (recoveryController === controller) {
+        stopRecovery()
+        recover() // Only this job expired; the next accepted job retains its own budget.
+      } else controller.abort()
+    }, Math.max(0, pending.deadline - Date.now()))
+    recoveryDeadlineTimer = timeout
+    void (async () => {
+      try {
+        while (!controller.signal.aborted && pendingJobs.has(pending)) {
+          if (!pending.completed) {
+            try {
+              pending.completed = await waitForJob(pending, controller.signal, true)
+            } catch {
+              if (controller.signal.aborted) return
+              if (pending.retryable && Date.now() < pending.deadline) continue
+              forget(pending) // HTTP/auth errors, malformed replies and terminal jobs are not retried.
+              return
+            }
+          }
+          if (controller.signal.aborted || !foreground()) return
+          if (!pending.notifying) {
+            pending.notifying = true
+            for (const listener of [...listeners]) {
+              const failed = () => {
+                listeners.delete(listener)
+                if (listeners.size === 0) stopRecovery()
+              }
+              try {
+                void Promise.resolve(listener()).catch(failed)
+              } catch {
+                failed()
+              }
+            }
+            if (controller.signal.aborted) return
+          }
+          // Reuse the job's interval and original budget while its persisted row
+          // is becoming readable. load() acknowledges the exact receipt URI.
+          await sleepWithAbort(Math.min(pollIntervalMs, Math.max(0, pending.deadline - Date.now())), controller.signal)
+        }
+      } catch {
+        // Hiding/unmounting cancels this foreground-only read loop.
+      } finally {
+        clearTimeout(timeout)
+        if (recoveryController === controller) {
+          recoveryController = null
+          recoveringJob = null
+          recoveryDeadlineTimer = null
+          recover()
+        }
+      }
+    })()
+  }
+  const onVisibility = () => { if (foreground()) recover(); else stopRecovery() }
+  const loadBase = async (requestedThreadId: string, chatId?: string, refreshOptions?: Parameters<LocalChatKitFetch['refreshThreadItems']>[1]) => {
+    try {
+      if (refreshOptions) await options.refreshThreadItems?.(requestedThreadId, refreshOptions)
+      const loaded = await baseConversation.load(requestedThreadId, chatId)
+      if (requestedThreadId === threadId && authorizationBlocked && foreground()) {
+        authorizationBlocked = false
+        recover() // A successful explicit retry re-enables this scope; visible alone does not.
+      }
+      return loaded
+    } catch (error) {
+      const status = error as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } } | null
+      if (requestedThreadId === threadId && (
+        [status?.status, status?.statusCode, status?.response?.status].some((value) => value === 401 || value === 403)
+        || isConversationPermissionError(error)
+      )) {
+        authorizationBlocked = true
+        stopRecovery()
+      }
+      throw error
+    }
+  }
+
   return {
-    load: (requestedThreadId, chatId) => baseConversation.load(requestedThreadId, chatId),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      if (listeners.size === 1 && typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+      recover()
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+          stopRecovery()
+        }
+      }
+    },
+    load: (requestedThreadId, chatId) => {
+      const completed = requestedThreadId === threadId ? [...pendingJobs].filter((pending) => pending.completed) : []
+      if (!completed.length) return loadBase(requestedThreadId, chatId)
+      if (recoveryLoad) return recoveryLoad
+      const readingRecovery = recoveryController
+      const ensureCurrent = () => {
+        if (readingRecovery?.signal.aborted || !foreground() || completed.some((pending) => pending.signal?.aborted)) throw createAbortError()
+        if (completed.some((pending) => Date.now() >= pending.deadline)) {
+          throw new Error('等待宿主机续聊回复超时，请稍后刷新查看会话记录。')
+        }
+      }
+      const loading = (async () => {
+        try {
+          ensureCurrent()
+          const loaded = await loadBase(requestedThreadId, chatId, {
+            readFromPod: true,
+            signal: readingRecovery?.signal,
+            isCurrent: () => !readingRecovery?.signal.aborted && foreground() && completed.every((pending) => !pending.signal?.aborted && Date.now() < pending.deadline),
+          })
+          ensureCurrent()
+          for (const pending of completed) {
+            const result = parseMetadataRecord(pending.completed?.result)
+            if (typeof result?.threadIri === 'string' && result.threadIri !== loaded.threadUri) {
+              forget(pending)
+              throw new Error('宿主机续聊结果与当前会话不匹配。')
+            }
+            const receiptUri = result?.assistantMessageIri
+            if (typeof receiptUri === 'string' && receiptUri && !loaded.items.some(({ uri }) => uri === receiptUri)) {
+              throw new Error('宿主机回复已完成，正在等待会话记录同步。请稍后重试。')
+            }
+          }
+          for (const pending of completed) forget(pending)
+          return loaded
+        } finally {
+          for (const pending of completed) pending.notifying = false
+        }
+      })()
+      recoveryLoad = loading.finally(() => { recoveryLoad = null })
+      return recoveryLoad
+    },
     resolveItemUri: (itemId) => baseConversation.resolveItemUri(itemId),
     uploadAttachment: async () => {
       throw new Error('宿主机直连续聊暂不支持附件上传。')
@@ -294,58 +536,24 @@ export function createHostHarnessConversation(
         const deadline = Date.now() + pollTimeoutMs
         yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
 
-        while (true) {
-          if (Date.now() >= deadline) {
-            throw new Error('等待宿主机续聊回复超时，请稍后刷新查看会话记录。')
-          }
-          const remainingMs = Math.max(0, deadline - Date.now())
-          await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
-
-          const pollResponse = await session.fetch(pollUrl, {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              'X-Xpod-Pod-Url': podBaseUrl,
-            },
-            ...(signal ? { signal } : {}),
-          })
-          const pollPayload = await readJsonSafely(pollResponse)
-          if (signal?.aborted) throw createAbortError()
-          if (pollResponse.status === 409) {
-            throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-          }
-          if (!pollResponse.ok) {
-            const { code, message } = extractErrorDetails(pollPayload)
-            if (code === 'session_busy') {
-              throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
+        const pending: PendingJob = { pollUrl, jobId: typeof payload?.jobId === 'string' ? payload.jobId : undefined, deadline, retryable: false, notifying: false, signal }
+        try {
+          const job = await waitForJob(pending, signal)
+          yield* yieldAssistantReply(threadId, extractReplyText(job))
+        } catch (error) {
+          if (pending.retryable && !signal?.aborted && Date.now() < deadline) {
+            pending.onAbort = () => {
+              forget(pending)
+              if (recoveringJob === pending) stopRecovery()
+              recover() // User cancellation of one job must not strand another accepted turn.
             }
-            throw new Error(message || `查询宿主机续聊任务状态失败（HTTP ${pollResponse.status}）。`)
+            signal?.addEventListener('abort', pending.onAbort, { once: true })
+            pendingJobs.add(pending)
+            recover()
           }
-
-          const job = parseMetadataRecord(pollPayload?.job)
-          if (!job) {
-            throw new Error('宿主机续聊任务状态响应缺少 job 字段。')
-          }
-
-          const jobStatus = typeof job.status === 'string' ? job.status : ''
-          if (jobStatus === 'completed') {
-            yield* yieldAssistantReply(threadId, extractReplyText(job))
-            return
-          }
-          if (jobStatus === 'busy') {
-            throw new Error(HOST_HARNESS_SESSION_BUSY_MESSAGE)
-          }
-          if (jobStatus === 'failed') {
-            const { message } = extractErrorDetails(job)
-            throw new Error(message ? `宿主机续聊执行失败：${message}` : '宿主机续聊执行失败，请稍后重试。')
-          }
-          if (jobStatus === 'expired') {
-            throw new Error('宿主机续聊请求已超时过期，请重新发送。')
-          }
-          if (jobStatus !== 'queued' && jobStatus !== 'running') {
-            throw new Error(`宿主机续聊返回未知任务状态：${jobStatus || 'unknown'}。`)
-          }
+          throw error
         }
+        return
       }
 
       const { code, message } = extractErrorDetails(payload)

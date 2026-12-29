@@ -36,7 +36,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: yarn
+          # Persistent Mac runners keep their local Yarn cache; skip remote cache transfer.
+          cache: ${{ (runner.os != 'macOS' || runner.environment != 'self-hosted') && 'yarn' || '' }}
+          package-manager-cache: ${{ runner.os != 'macOS' || runner.environment != 'self-hosted' }}
 
       - name: Install dependencies
         timeout-minutes: 20
