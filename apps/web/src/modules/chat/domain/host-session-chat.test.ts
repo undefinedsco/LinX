@@ -4,10 +4,8 @@ import {
   filterHostSessionThreads,
   formatHostSessionRelativeTime,
   isMultiSessionWorkerChat,
-  isSuperAgentThreadMetadata,
   listHostSessionThreads,
   parseHostSessionThreadMeta,
-  withThreadSuperAgentMetadata,
 } from './host-session-chat'
 
 describe('host-session-chat domain helpers', () => {
@@ -79,7 +77,7 @@ describe('host-session-chat domain helpers', () => {
       updatedAt: Date.parse('2026-12-28T06:30:00.000Z'),
       messageCount: 14,
       lastMessagePreview: '需要确认回调地址配置',
-      isSuperAgent: false,
+      starred: false,
     })
 
     const stringMeta = parseHostSessionThreadMeta({
@@ -108,7 +106,7 @@ describe('host-session-chat domain helpers', () => {
       updatedAt: 1_700_000_000_000,
       messageCount: 3,
       lastMessagePreview: '正在跑测试',
-      isSuperAgent: false,
+      starred: false,
     })
   })
 
@@ -150,46 +148,17 @@ describe('host-session-chat domain helpers', () => {
     expect(formatHostSessionRelativeTime(0, now)).toBe('')
   })
 
-  it('reads, updates, pins, and searches SuperAgent marks without clobbering host metadata', () => {
-    const existing = {
-      protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-      linx: { customFlag: true },
-    }
-    const marked = withThreadSuperAgentMetadata(existing, true)
-    expect(marked).toEqual({
-      protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-      linx: { customFlag: true, role: 'superagent' },
-    })
-    expect(isSuperAgentThreadMetadata(marked)).toBe(true)
-
-    // Supports JSON string metadata and legacy isSuperAgent boolean fallback.
-    expect(isSuperAgentThreadMetadata(JSON.stringify({ linx: JSON.stringify({ isSuperAgent: true }) }))).toBe(true)
-
-    // Unmarking removes role/isSuperAgent while preserving unrelated linx keys and protocols.hostHarness.
-    const unmarked = withThreadSuperAgentMetadata({
-      ...marked,
-      linx: { customFlag: true, role: 'superagent', isSuperAgent: true },
-    }, false)
-    expect(unmarked).toEqual({
-      protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-      linx: { customFlag: true },
-    })
-    expect(isSuperAgentThreadMetadata(unmarked)).toBe(false)
-
-    // Removes empty linx object completely after unmarking.
-    const cleared = withThreadSuperAgentMetadata({ linx: { role: 'superagent' } }, false)
-    expect(cleared).toEqual({})
-
-    // Preserves unrelated non-superagent role.
-    const otherRole = withThreadSuperAgentMetadata({ linx: { role: 'secretary', isSuperAgent: true } }, false)
-    expect(otherRole).toEqual({ linx: { role: 'secretary' } })
-
-    // Pinned SuperAgent session sorts above newer unmarked sessions and matches "superagent" query.
+  it('pins starred sessions first and matches 收藏 / 标星 in search', () => {
     const sorted = listHostSessionThreads([
-      { id: 'newest', title: 'Latest regular', updatedAt: '2026-12-29T09:00:00.000Z', metadata: {} },
-      { id: 'older-sa', title: 'Pinned agent', updatedAt: '2026-12-20T09:00:00.000Z', metadata: marked },
+      { id: 'newest', title: 'Latest regular', updatedAt: '2026-12-29T09:00:00.000Z', starred: false, metadata: {} },
+      { id: 'older-star', title: 'Pinned favorite', updatedAt: '2026-12-20T09:00:00.000Z', starred: true, metadata: {} },
+      { id: 'string-star', title: 'String favorite', updatedAt: '2026-12-19T09:00:00.000Z', starred: 'true', metadata: {} },
     ])
-    expect(sorted.map((item) => item.id)).toEqual(['older-sa', 'newest'])
-    expect(filterHostSessionThreads(sorted, 'superagent').map((item) => item.id)).toEqual(['older-sa'])
+    expect(sorted.map((item) => item.id)).toEqual(['older-star', 'string-star', 'newest'])
+    expect(sorted[0].starred).toBe(true)
+    expect(sorted[1].starred).toBe(true)
+    expect(sorted[2].starred).toBe(false)
+    expect(filterHostSessionThreads(sorted, '收藏').map((item) => item.id)).toEqual(['older-star', 'string-star'])
+    expect(filterHostSessionThreads(sorted, '标星').map((item) => item.id)).toEqual(['older-star', 'string-star'])
   })
 })

@@ -71,7 +71,6 @@ import {
   writeAgentAiRuntimeLocationMetadata,
   writeAgentReasoningEffortMetadata,
 } from '../domain/agent-runtime-location'
-import { withThreadSuperAgentMetadata } from '../domain/host-session-chat'
 
 // ============================================================================
 // Database Getter
@@ -95,7 +94,33 @@ let linxWelcomeRun: LinxWelcomeRun | null = null
 // A timed-out write still owns its database, including across A -> B -> A.
 const linxWelcomeRuns = new WeakMap<SolidDatabase, LinxWelcomeRun>()
 const confirmedSecretaryChats = new WeakSet<SolidDatabase>()
+const completedChatListFetches = new WeakSet<SolidDatabase>()
+const chatListFetchListeners = new Set<() => void>()
 const linxWelcomeListeners = new Set<() => void>()
+
+function markChatListFetchedFromPod(db: SolidDatabase): void {
+  if (completedChatListFetches.has(db)) return
+  completedChatListFetches.add(db)
+  chatListFetchListeners.forEach((listener) => {
+    try {
+      listener()
+    } catch (error) {
+      console.warn('[chatOps] Chat list fetch listener failed:', error)
+    }
+  })
+}
+
+function subscribeChatListFetch(listener: () => void): () => void {
+  chatListFetchListeners.add(listener)
+  return () => {
+    chatListFetchListeners.delete(listener)
+  }
+}
+
+export function hasChatListFetchedFromPod(): boolean {
+  const db = getDb()
+  return db ? completedChatListFetches.has(db) : false
+}
 let stagedDefaultSecretaryRows: {
   agent: AgentRow
   contact: ContactRow
@@ -1572,6 +1597,7 @@ export const chatCollection = createPodCollection<typeof chatResource, ChatRow, 
       ) ?? undefined,
     })), true)
     const hydratedRows = await hydrateChatRows(db, rows)
+    markChatListFetchedFromPod(db)
     return mergeChatRows(getStagedSecretaryChatRows(), hydratedRows)
   },
   getKey: (item) => {
@@ -2175,27 +2201,22 @@ export const chatOps = {
   },
 
   /**
-   * Mark or unmark a thread as a SuperAgent session without disturbing its
-   * existing metadata (e.g. `protocols.hostHarness`) or `updatedAt`.
-   */
-  async setThreadSuperAgent(threadId: string, chatId: string, isSuperAgent: boolean): Promise<void> {
-    const db = getDb()
-    const current = threadCollection.get(threadId)
-      ?? (db ? await ensureThreadStateRow(db, threadId) : null)
-    if (!current) {
-      throw new Error(`Thread ${threadId} was not found; refusing to overwrite metadata.`)
-    }
-    const nextMetadata = withThreadSuperAgentMetadata(current.metadata, isSuperAgent)
-    await this.updateThread(threadId, { metadata: nextMetadata }, { preserveUpdatedAt: true })
-    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.threads(chatId) })
-  },
-
-  /**
-   * Toggle thread starred status
+   * Toggle thread starred status without changing `updatedAt`, and keep the
+   * favorites hub in sync via `sourceModule: 'thread'`.
    */
   async toggleThreadStar(id: string, chatId: string, currentStarred: boolean): Promise<void> {
-    await this.updateThread(id, { starred: !currentStarred })
-    queryClient.invalidateQueries({ queryKey: ['chats', chatId, 'threads'] })
+    const newStarred = !currentStarred
+    await this.updateThread(id, { starred: newStarred }, { preserveUpdatedAt: true })
+    const thread = threadCollection.get(id)
+    const chat = this.getById(chatId)
+    void Promise.resolve(favoriteHooks.onStarredChange('thread', id, newStarred, {
+      title: thread?.title ?? id,
+      searchText: thread?.title ?? undefined,
+      chatId,
+      chatTitle: chat?.title ?? undefined,
+      threadId: id,
+    })).catch((error) => console.warn('[chat] Failed to sync thread star to favorites:', error))
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.threads(chatId) })
   },
 
   /**
@@ -2704,6 +2725,11 @@ export function buildMessageListQueryKey(scopeKey: string, chatId: string, threa
  */
 export function useChatList(filters?: { search?: string }) {
   const query = useLiveQuery(chatCollection)
+  const hasFetchedFromPod = useSyncExternalStore(
+    subscribeChatListFetch,
+    hasChatListFetchedFromPod,
+    () => false,
+  )
   const data = useMemo(() => {
     const rows = (query.data ?? []) as ChatRow[]
     const term = filters?.search?.trim().toLocaleLowerCase()
@@ -2711,7 +2737,7 @@ export function useChatList(filters?: { search?: string }) {
     return rows.filter((row) => [row.title, row.lastMessagePreview]
       .some((value) => value?.toLocaleLowerCase().includes(term)))
   }, [filters?.search, query.data])
-  return { ...query, data, error: null, refetch: () => chatCollection.fetch({ refetch: true }) }
+  return { ...query, data, hasFetchedFromPod, error: null, refetch: () => chatCollection.fetch({ refetch: true }) }
 }
 
 /**
@@ -2884,9 +2910,9 @@ export function useChatMutations() {
       chatOps.updateThread(id, data),
   })
 
-  const setThreadSuperAgent = useMutation({
-    mutationFn: ({ threadId, chatId, isSuperAgent }: { threadId: string; chatId: string; isSuperAgent: boolean }) =>
-      chatOps.setThreadSuperAgent(threadId, chatId, isSuperAgent),
+  const toggleThreadStar = useMutation({
+    mutationFn: ({ id, chatId, currentStarred }: { id: string; chatId: string; currentStarred: boolean }) =>
+      chatOps.toggleThreadStar(id, chatId, currentStarred),
   })
 
   const deleteThread = useMutation({
@@ -2921,7 +2947,7 @@ export function useChatMutations() {
     createThread,
     ensureThreadWorkspace,
     updateThread,
-    setThreadSuperAgent,
+    toggleThreadStar,
     deleteThread,
     deleteMessage,
     updateAgentProfile,

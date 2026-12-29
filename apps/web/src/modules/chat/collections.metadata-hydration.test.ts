@@ -218,7 +218,7 @@ describe('chat metadata hydration', () => {
     expect(getSolidDatasetSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('persists SuperAgent mark in metadata.linx while preserving protocols.hostHarness and updatedAt', async () => {
+  it('toggles thread starred status via udfs:favorite while preserving updatedAt and metadata', async () => {
     const originalUpdatedAt = new Date('2026-12-20T08:00:00.000Z')
     const threadId = 'c-host/index.ttl#hs_1'
     const updateById = vi.fn(async () => null)
@@ -235,28 +235,23 @@ describe('chat metadata hydration', () => {
       parent: `${POD_URL}.data/chat/c-host/index.ttl#this`,
       title: '调度会话',
       status: 'active',
+      starred: false,
       updatedAt: originalUpdatedAt,
       metadata: {
         protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-        linx: { keepMe: 'yes' },
       },
     })
 
-    await chatOps.setThreadSuperAgent(threadId, 'c-host/index.ttl#this', true)
+    await chatOps.toggleThreadStar(threadId, 'c-host/index.ttl#this', false)
 
     expect(updateById).toHaveBeenCalledTimes(1)
     const updatePayload = (updateById.mock.calls[0] as unknown[])[2] as Record<string, unknown>
-    expect(updatePayload).toEqual({
-      metadata: {
-        protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-        linx: { keepMe: 'yes', role: 'superagent' },
-      },
-    })
+    expect(updatePayload).toEqual({ starred: true })
     expect('updatedAt' in updatePayload).toBe(false)
     expect(threadCollection.get(threadId)?.updatedAt).toEqual(originalUpdatedAt)
+    expect(threadCollection.get(threadId)?.starred).toBe(true)
     expect(threadCollection.get(threadId)?.metadata).toEqual({
       protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
-      linx: { keepMe: 'yes', role: 'superagent' },
     })
   })
 })

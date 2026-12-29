@@ -52,7 +52,15 @@ export function useChatListEntries(): ChatListEntriesResult {
   const liveRows = (chatQuery.data ?? []) as ChatRow[]
   const hasLiveRows = liveRows.length > 0
   const isCollectionReady = Boolean((chatQuery as { isReady?: boolean }).isReady)
-  const isWaitingForInitialPodSync = !hasLiveRows && (dbStatus !== 'ready' || Boolean(chatQuery.isLoading))
+  const hasExplicitFetchedFlag = typeof (chatQuery as { hasFetchedFromPod?: unknown }).hasFetchedFromPod === 'boolean'
+  const hasFetchedFromPod = hasExplicitFetchedFlag
+    ? Boolean((chatQuery as { hasFetchedFromPod?: boolean }).hasFetchedFromPod)
+    : (!chatQuery.isLoading && isCollectionReady)
+  const hasOnlyPlaceholderSecretary = hasLiveRows && liveRows.every((row) => isSecretaryChat(row))
+  const isWaitingForInitialPodSync = dbStatus !== 'ready'
+    || Boolean(chatQuery.isLoading)
+    || (!hasFetchedFromPod && (!hasLiveRows || hasOnlyPlaceholderSecretary))
+    || (!hasLiveRows && !isCollectionReady)
 
   const liveEntries = useMemo(() => {
     const threadsByChat = new Map<string, ThreadRow[]>()
@@ -118,9 +126,10 @@ export function useChatListEntries(): ChatListEntriesResult {
 
   useEffect(() => {
     if (!selfWebId || dbStatus !== 'ready' || chatQuery.isLoading || chatQuery.isError) return
+    if (!hasFetchedFromPod) return
     if (!hasLiveRows && !isCollectionReady) return
     writeChatListCache(selfWebId, liveEntries)
-  }, [chatQuery.isError, chatQuery.isLoading, dbStatus, hasLiveRows, isCollectionReady, liveEntries, selfWebId])
+  }, [chatQuery.isError, chatQuery.isLoading, dbStatus, hasFetchedFromPod, hasLiveRows, isCollectionReady, liveEntries, selfWebId])
 
   return {
     entries,

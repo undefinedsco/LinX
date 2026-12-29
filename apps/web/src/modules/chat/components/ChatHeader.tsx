@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from '@/providers/solid-session-context'
-import { Bot, ChevronLeft } from 'lucide-react'
+import { Bot, ChevronLeft, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
@@ -417,13 +417,12 @@ export function ChatHeader() {
                 </span>
               </button>
 
-              {activeHostSessionMeta?.isSuperAgent ? (
-                <span
-                  data-testid="superagent-badge"
-                  className="ml-1.5 inline-flex shrink-0 items-center rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary"
-                >
-                  SuperAgent
-                </span>
+              {activeHostSessionMeta?.starred ? (
+                <Star
+                  data-testid="starred-session-indicator"
+                  aria-label="已收藏"
+                  className="ml-1.5 h-3.5 w-3.5 shrink-0 fill-primary text-primary"
+                />
               ) : null}
 
               {activeHostSessionMeta?.folderName ? (

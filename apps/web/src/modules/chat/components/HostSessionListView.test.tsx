@@ -156,22 +156,23 @@ describe('HostSessionListView', () => {
     expect(screen.getAllByTestId('host-session-row')).toHaveLength(10)
   })
 
-  it('pins SuperAgent sessions, renders badge, filters by "superagent", and toggles via context menu and action button', async () => {
+  it('pins starred sessions, renders star indicator, filters by "收藏"/"标星", and toggles via context menu and action button', async () => {
     const onSelectThread = vi.fn()
-    const onToggleSuperAgent = vi.fn()
+    const onToggleStar = vi.fn()
     const threads: HostSessionMetadataCandidate[] = [
       makeSession(1, {
-        id: 'hs_marked',
+        id: 'hs_starred',
         title: '常驻调度',
+        starred: true,
         updatedAt: '2026-12-10T00:00:00.000Z',
         metadata: {
           protocols: { hostHarness: { source: 'host-harness', updatedAt: '2026-12-10T00:00:00.000Z' } },
-          linx: { role: 'superagent' },
         },
       }),
       makeSession(2, {
         id: 'hs_normal',
         title: '普通会话',
+        starred: false,
         updatedAt: '2026-12-28T00:00:00.000Z',
       }),
     ]
@@ -182,34 +183,37 @@ describe('HostSessionListView', () => {
         threads={threads}
         onBack={vi.fn()}
         onSelectThread={onSelectThread}
-        onToggleSuperAgent={onToggleSuperAgent}
+        onToggleStar={onToggleStar}
       />,
     )
 
     const rows = screen.getAllByTestId('host-session-row')
-    expect(rows.map((row) => row.getAttribute('data-thread-id'))).toEqual(['hs_marked', 'hs_normal'])
-    expect(rows[0]).toHaveAttribute('data-superagent', 'true')
-    expect(screen.getByTestId('superagent-badge')).toHaveTextContent('SuperAgent')
+    expect(rows.map((row) => row.getAttribute('data-thread-id'))).toEqual(['hs_starred', 'hs_normal'])
+    expect(rows[0]).toHaveAttribute('data-starred', 'true')
+    expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
 
-    // Search "superagent" matches marked session.
-    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: 'superagent' } })
+    // Search "收藏" and "标星" match starred session.
+    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '收藏' } })
     expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
-    expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_marked')
+    expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_starred')
+    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '标星' } })
+    expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
+    expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_starred')
     fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '' } })
 
     const refreshedRows = screen.getAllByTestId('host-session-row')
-    // Desktop right-click ContextMenu toggles SuperAgent on normal row.
+    // Desktop right-click ContextMenu toggles star on normal row.
     fireEvent.contextMenu(refreshedRows[1])
-    fireEvent.click(await screen.findByText('标记为 SuperAgent'))
-    expect(onToggleSuperAgent).toHaveBeenCalledWith('hs_normal', true)
+    fireEvent.click(await screen.findByText('收藏'))
+    expect(onToggleStar).toHaveBeenCalledWith('hs_normal', false)
 
     // Mobile/hover MoreHorizontal DropdownMenu toggles without selecting the row.
     const moreButtons = screen.getAllByRole('button', { name: '更多操作' })
     fireEvent.click(moreButtons[0])
     expect(onSelectThread).not.toHaveBeenCalled()
     fireEvent.pointerDown(moreButtons[0], { button: 0, ctrlKey: false })
-    fireEvent.click(await screen.findByText('取消 SuperAgent 标记'))
-    expect(onToggleSuperAgent).toHaveBeenCalledWith('hs_marked', false)
+    fireEvent.click(await screen.findByText('取消收藏'))
+    expect(onToggleStar).toHaveBeenCalledWith('hs_starred', true)
     expect(onSelectThread).not.toHaveBeenCalled()
   })
 })
