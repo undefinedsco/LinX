@@ -273,12 +273,13 @@ export function useLocalChatRuntime({
     if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
     return createHostHarnessConversation({
       baseConversation: localFetch.conversation,
+      refreshThreadItems: localFetch.refreshThreadItems,
       session: liveSession,
       threadId: selectedThreadId,
       podBaseUrl,
       matrixAccess: stableMatrixAccess,
     })
-  }, [isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess])
+  }, [isHostHarness, liveSession, localFetch.conversation, localFetch.refreshThreadItems, podBaseUrl, selectedThreadId, stableMatrixAccess])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
