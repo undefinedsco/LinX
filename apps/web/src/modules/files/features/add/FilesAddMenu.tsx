@@ -2,6 +2,7 @@ import {
   FilePlus2,
   FolderPlus,
   FolderUp,
+  LayoutGrid,
   Table2,
   Globe2,
   Plus,
@@ -34,6 +35,7 @@ import { useFilesAddMenuController } from './useFilesAddMenuController'
 const actionIcons = {
   document: FilePlus2,
   table: Table2,
+  whiteboard: LayoutGrid,
   folder: FolderPlus,
   'upload-file': Upload,
   'upload-folder': FolderUp,
@@ -95,7 +97,7 @@ export function FilesAddMenu({
             const Icon = actionIcons[action.iconKind]
             return (
               <div key={action.id}>
-                {(index === 3 || index === 5) ? <DropdownMenuSeparator /> : null}
+                {(index === 4 || index === 6) ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem
                   disabled={action.disabled || (addMenu.folderUpload.uploadPending && addMenu.isUploadAction(action.id))}
                   onSelect={() => addMenu.runAction(action.id)}

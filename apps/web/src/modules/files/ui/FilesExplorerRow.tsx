@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, CircleAlert, FileText, FolderClosed, MoreHorizontal, Star } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleAlert, FileText, FolderClosed, LayoutGrid, MoreHorizontal, Star } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -15,7 +15,7 @@ import type { FilesExplorerRowOpenTrigger } from './files-explorer-row-types'
 export interface FilesExplorerRowProps {
   uri: string
   name: string
-  iconKind: 'folder' | 'document'
+  iconKind: 'folder' | 'document' | 'whiteboard'
   depth: number
   expandable: boolean
   expanded: boolean
@@ -64,7 +64,7 @@ export function FilesExplorerRow({
   renderContextMenu,
   renderActionsMenu,
 }: FilesExplorerRowProps) {
-  const Icon = iconKind === 'folder' ? FolderClosed : FileText
+  const Icon = iconKind === 'folder' ? FolderClosed : iconKind === 'whiteboard' ? LayoutGrid : FileText
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
