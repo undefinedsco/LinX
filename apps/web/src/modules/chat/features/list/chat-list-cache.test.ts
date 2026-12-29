@@ -84,6 +84,26 @@ describe('chat-list-cache', () => {
     expect(readChatListCache(webId, 2_000)).toBeNull()
   })
 
+  it('normalizes legacy cached protected linx-logo.png avatarUrl to the vector SVG default', () => {
+    const webId = 'https://alice.example/profile/card#me'
+    const legacyProtected = makeEntry('chats/__secretary__', 'LinX 助手', {
+      kind: 'assistant',
+      isProtected: true,
+      starred: true,
+      avatarUrl: '/linx-logo.png',
+    })
+    const regularPerson = makeEntry('chats/bob', 'Bob', {
+      kind: 'person',
+      isProtected: false,
+      avatarUrl: '/linx-logo.png',
+    })
+
+    writeChatListCache(webId, [legacyProtected, regularPerson], 1_000)
+    const loaded = readChatListCache(webId, 2_000)
+    expect(loaded?.[0]?.avatarUrl).toBe('/linx-logo.svg')
+    expect(loaded?.[1]?.avatarUrl).toBe('/linx-logo.png')
+  })
+
   it('clears a single account without touching others', () => {
     const alice = 'https://alice.example/#me'
     const bob = 'https://bob.example/#me'

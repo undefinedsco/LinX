@@ -1,4 +1,4 @@
-import type { ChatListEntry } from '../../domain/chat-list-model'
+import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, type ChatListEntry } from '../../domain/chat-list-model'
 
 const STORAGE_KEY = 'linx:chat-list-cache:v1'
 const MAX_ACCOUNTS = 4
@@ -82,13 +82,22 @@ export function readChatListCache(
 
   const valid = snapshot.entries
     .filter(isValidEntry)
-    .map((entry) => ({
-      ...entry,
-      hideableAsWorker: Boolean(entry.hideableAsWorker),
-      isMultiSessionWorker: typeof entry.isMultiSessionWorker === 'boolean'
-        ? entry.isMultiSessionWorker
-        : undefined,
-    }))
+    .map((entry) => {
+      const normalizedAvatarUrl = entry.isProtected && (
+        entry.avatarUrl === 'linx-logo.png'
+        || entry.avatarUrl?.endsWith('/linx-logo.png')
+      )
+        ? LINX_ASSISTANT_DEFAULT_AVATAR_URL
+        : entry.avatarUrl
+      return {
+        ...entry,
+        ...(normalizedAvatarUrl !== undefined ? { avatarUrl: normalizedAvatarUrl } : {}),
+        hideableAsWorker: Boolean(entry.hideableAsWorker),
+        isMultiSessionWorker: typeof entry.isMultiSessionWorker === 'boolean'
+          ? entry.isMultiSessionWorker
+          : undefined,
+      }
+    })
   return valid.length > 0 ? valid : null
 }
 

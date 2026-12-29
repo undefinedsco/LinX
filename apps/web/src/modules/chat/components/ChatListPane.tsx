@@ -37,7 +37,7 @@ import {
   useThreadList,
 } from '../collections'
 import { resolveThreadChatId } from '@/lib/data/resource-identity'
-import { avatarTextFor, deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
+import { deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { useHostSessionThreads } from '../features/host-sessions/direct-chat-threads'
 import { useChatListEntries } from '../features/list/useChatListEntries'
@@ -248,14 +248,9 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   if (isActiveMultiSessionWorker && selectedChatId) {
     const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
-    const level2AvatarKind = activeEntry?.kind ?? 'assistant'
-    const level2AvatarText = activeEntry?.avatarText ?? avatarTextFor(level2AvatarKind, level2Title)
     return (
       <HostSessionListView
         chatTitle={level2Title}
-        avatarKind={level2AvatarKind}
-        avatarText={level2AvatarText}
-        avatarUrl={activeEntry?.avatarUrl ?? null}
         threads={hostSessionThreads.threads}
         selectedThreadId={selectedThreadId}
         isLoading={hostSessionThreads.isLoading}

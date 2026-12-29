@@ -108,6 +108,7 @@ describe('HostSessionListView', () => {
     const rows = screen.getAllByTestId('host-session-row')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveClass('h-16')
+    expect(rows[0].querySelector('img')).toBeNull()
     expect(rows[0]).toHaveTextContent('新会话')
     expect(rows[0]).toHaveTextContent('等待确认下一步操作')
     expect(rows[0]).toHaveTextContent('待输入')
