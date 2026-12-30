@@ -1,5 +1,5 @@
-import { FileText, FolderOpen, Search, X } from 'lucide-react'
-import { Input } from '@/components/ui/input'
+import { FileText, FolderOpen } from 'lucide-react'
+import { ListPaneSearchHeader } from '@/components/layout/ListPaneSearchHeader'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
@@ -10,61 +10,6 @@ import { FilesAddMenu } from '../add/FilesAddMenu'
 import { FilesExplorerRow } from '../../ui/FilesExplorerRow'
 import { FilesBodySearchSection } from '../search/FilesBodySearchSection'
 import { useFilesBodySearch } from '../search/useFilesBodySearch'
-
-function TreeSearchHeader({
-  searchText,
-  searchPlaceholder,
-  clearSearchLabel,
-  onSearchTextChange,
-  addContainerUri,
-  addEntries,
-  addMenuOpen,
-  onAddMenuOpenChange,
-}: {
-  searchText: string
-  searchPlaceholder: string
-  clearSearchLabel: string
-  onSearchTextChange: (value: string) => void
-  addContainerUri: string | null
-  addEntries: FilesEntry[]
-  addMenuOpen: boolean
-  onAddMenuOpenChange: (open: boolean) => void
-}) {
-  return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3">
-      <div className="relative min-w-0 flex-1">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-        <Input
-          value={searchText}
-          onChange={(event) => onSearchTextChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') onSearchTextChange('')
-          }}
-          placeholder={searchPlaceholder}
-          aria-label={searchPlaceholder}
-          className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus-visible:bg-background focus-visible:ring-1"
-        />
-        {searchText ? (
-          <button
-            type="button"
-            aria-label={clearSearchLabel}
-            title={clearSearchLabel}
-            onClick={() => onSearchTextChange('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20"
-          >
-            <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
-      <FilesAddMenu
-        containerUri={addContainerUri}
-        entries={addEntries}
-        open={addMenuOpen}
-        onOpenChange={onAddMenuOpenChange}
-      />
-    </div>
-  )
-}
 
 function TreeSearchResultRow({
   entry,
@@ -134,15 +79,20 @@ export function FilesTreePane({ forceExpanded = false }: MicroAppPaneProps & { f
   return (
     <div className="flex h-full flex-col bg-layout-list-item">
       {!forceExpanded ? (
-        <TreeSearchHeader
-          searchText={tree.searchText}
-          searchPlaceholder={tree.chrome.searchPlaceholder}
-          clearSearchLabel={tree.chrome.clearSearchLabel}
-          onSearchTextChange={tree.onSearchTextChange}
-          addContainerUri={tree.addContainerUri}
-          addEntries={tree.addEntries}
-          addMenuOpen={tree.addMenuOpen}
-          onAddMenuOpenChange={tree.onAddMenuOpenChange}
+        <ListPaneSearchHeader
+          value={tree.searchText}
+          onChange={tree.onSearchTextChange}
+          placeholder={tree.chrome.searchPlaceholder}
+          inputAriaLabel={tree.chrome.searchPlaceholder}
+          clearLabel={tree.chrome.clearSearchLabel}
+          actions={(
+            <FilesAddMenu
+              containerUri={tree.addContainerUri}
+              entries={tree.addEntries}
+              open={tree.addMenuOpen}
+              onOpenChange={tree.onAddMenuOpenChange}
+            />
+          )}
         />
       ) : null}
       <ScrollArea className="flex-1">

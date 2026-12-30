@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -83,9 +84,9 @@ export function FilesAddMenu({
             type="button"
             aria-label={addMenu.menu.triggerLabel}
             title={addMenu.menu.triggerLabel}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
+            className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
           >
-            <Plus strokeWidth={1.5} className="h-3.5 w-3.5" />
+            <Plus strokeWidth={1.5} className="h-4 w-4" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">

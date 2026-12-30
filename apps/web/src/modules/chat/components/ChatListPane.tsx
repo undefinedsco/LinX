@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { Check, Eye, EyeOff, ListFilter, Loader2, Plus, Search, ShieldAlert, User, Users, WifiOff, X } from 'lucide-react'
+import { Check, Eye, EyeOff, ListFilter, Loader2, Plus, ShieldAlert, User, Users, WifiOff } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useSettingsStore } from '@/modules/settings/store'
@@ -15,8 +15,12 @@ import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+  LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+  ListPaneSearchHeader,
+} from '@/components/layout/ListPaneSearchHeader'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -294,110 +298,108 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   return (
     <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item">
-      <div data-testid="chat-list-header" className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-layout-list-header px-2 sm:gap-2 sm:px-3">
-        <div className="relative min-w-0 flex-1">
-          <Search strokeWidth={1.5} className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input
-            ref={searchInputRef}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape') setSearch('') }}
-            placeholder="搜索"
-            aria-label="搜索"
-            className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 sm:pr-14"
-          />
-          {search ? (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => setSearch('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center max-md:hover:bg-transparent"
-            >
-              <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
-            </button>
-          ) : (
-            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded bg-background/70 px-1 text-[10px] text-muted-foreground sm:inline-block">⌘K</kbd>
-          )}
-        </div>
-
-        {isCompact ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="icon"
-                variant="ghost"
-                title={filterMenuLabel}
-                aria-label={filterMenuLabel}
-                className={cn(
-                  'h-8 w-8 shrink-0 rounded-sm max-md:h-11 max-md:w-11',
-                  activeFilterSummary.length > 0 ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80',
-                )}
-              >
-                <ListFilter strokeWidth={1.5} className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onSelect={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}>
-                <Check strokeWidth={1.75} className={cn('mr-2 h-4 w-4', filter === 'unread' ? 'opacity-100' : 'opacity-0')} />
-                <span>只看未读</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setHideWorkers((current) => !current)}>
-                {hideWorkers
-                  ? <Eye strokeWidth={1.5} className="mr-2 h-4 w-4" />
-                  : <EyeOff strokeWidth={1.5} className="mr-2 h-4 w-4" />}
-                <span>{workerToggleLabel}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
+      <ListPaneSearchHeader
+        testId="chat-list-header"
+        value={search}
+        onChange={setSearch}
+        placeholder="搜索"
+        clearLabel="清除搜索"
+        shortcutHint="⌘K"
+        inputRef={searchInputRef}
+        actions={(
           <>
-            <Button
-              size="icon"
-              variant="ghost"
-              title={unreadFilterLabel}
-              aria-label={unreadFilterLabel}
-              aria-pressed={filter === 'unread'}
-              onClick={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}
-              className={cn('h-8 w-8 shrink-0 rounded-sm', filter !== 'all' ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80')}
-            >
-              <ListFilter strokeWidth={1.5} className="h-4 w-4" />
-            </Button>
+            {isCompact ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    title={filterMenuLabel}
+                    aria-label={filterMenuLabel}
+                    className={cn(
+                      LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+                      activeFilterSummary.length > 0 && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+                    )}
+                  >
+                    <ListFilter strokeWidth={1.5} className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onSelect={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}>
+                    <Check strokeWidth={1.75} className={cn('mr-2 h-4 w-4', filter === 'unread' ? 'opacity-100' : 'opacity-0')} />
+                    <span>只看未读</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setHideWorkers((current) => !current)}>
+                    {hideWorkers
+                      ? <Eye strokeWidth={1.5} className="mr-2 h-4 w-4" />
+                      : <EyeOff strokeWidth={1.5} className="mr-2 h-4 w-4" />}
+                    <span>{workerToggleLabel}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title={unreadFilterLabel}
+                  aria-label={unreadFilterLabel}
+                  aria-pressed={filter === 'unread'}
+                  onClick={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}
+                  className={cn(
+                    LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+                    filter !== 'all' && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+                  )}
+                >
+                  <ListFilter strokeWidth={1.5} className="h-4 w-4" />
+                </Button>
 
-            <Button
-              size="icon"
-              variant="ghost"
-              title={workerToggleLabel}
-              aria-label={workerToggleLabel}
-              aria-pressed={hideWorkers}
-              data-icon={hideWorkers ? 'eye-off' : 'eye'}
-              onClick={() => setHideWorkers((current) => !current)}
-              className={cn('h-8 w-8 shrink-0 rounded-sm', hideWorkers ? 'bg-primary/10 text-primary' : 'bg-muted/50 text-muted-foreground hover:bg-muted/80')}
-            >
-              {hideWorkers ? <EyeOff strokeWidth={1.5} className="h-4 w-4" /> : <Eye strokeWidth={1.5} className="h-4 w-4" />}
-            </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title={workerToggleLabel}
+                  aria-label={workerToggleLabel}
+                  aria-pressed={hideWorkers}
+                  data-icon={hideWorkers ? 'eye-off' : 'eye'}
+                  onClick={() => setHideWorkers((current) => !current)}
+                  className={cn(
+                    LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+                    hideWorkers && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+                  )}
+                >
+                  {hideWorkers ? <EyeOff strokeWidth={1.5} className="h-4 w-4" /> : <Eye strokeWidth={1.5} className="h-4 w-4" />}
+                </Button>
+              </>
+            )}
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title="新建聊天"
+                  aria-label="新建聊天"
+                  className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
+                >
+                  <Plus strokeWidth={1.5} className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onClick={() => setIsContactPickerOpen(true)}>
+                  <User strokeWidth={1.5} className="mr-2 h-4 w-4" />
+                  <span>找人聊天</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => openAddDialog('group')}>
+                  <Users strokeWidth={1.5} className="mr-2 h-4 w-4" />
+                  <span>发起群聊</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {isCompact ? props.compactNavigation : null}
           </>
         )}
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="ghost" title="新建聊天" aria-label="新建聊天" className="h-8 w-8 shrink-0 rounded-sm bg-muted/50 hover:bg-muted/80 max-md:h-11 max-md:w-11">
-              <Plus strokeWidth={1.5} className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuItem onClick={() => setIsContactPickerOpen(true)}>
-              <User strokeWidth={1.5} className="mr-2 h-4 w-4" />
-              <span>找人聊天</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => openAddDialog('group')}>
-              <Users strokeWidth={1.5} className="mr-2 h-4 w-4" />
-              <span>发起群聊</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {isCompact ? props.compactNavigation : null}
-      </div>
+      />
 
       {!isOnline ? (
         <div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground">
