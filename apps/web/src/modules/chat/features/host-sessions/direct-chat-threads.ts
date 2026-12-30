@@ -37,6 +37,11 @@ import {
   type HostSessionCatalogEntry,
 } from '../../data/host-session-api'
 import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
+import {
+  buildHostHarnessCatalogThreads,
+  isCatalogOnlyHostHarnessChat,
+  useHostSessionsCatalog,
+} from './host-harness-catalog'
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 const STORAGE_KEY = 'linx:host-session-threads-cache:v1'
@@ -447,7 +452,9 @@ export function useHostSessionThreads({
   enabled,
 }: UseHostSessionThreadsOptions): UseHostSessionThreadsResult {
   const { db, scopeKey } = useSolidDatabase()
+  const sharedCatalog = useHostSessionsCatalog()
   const activeChatIri = activeChat?.['@id'] ?? null
+  const isCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
   const chatHarnessFilter = resolveHarnessIdFromMetadata(activeChat?.metadata)
   const [directState, setDirectState] = useState<{ key: string; threads: ThreadRow[] } | null>(null)
   const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
@@ -457,12 +464,12 @@ export function useHostSessionThreads({
 
   const currentKey = enabled && chatId ? cacheKey(scopeKey, chatId) : null
   const cachedThreads = useMemo(
-    () => (enabled && chatId ? readCachedHostSessionThreads(scopeKey, chatId) : null),
-    [chatId, enabled, scopeKey],
+    () => (enabled && chatId && !isCatalogOnly ? readCachedHostSessionThreads(scopeKey, chatId) : null),
+    [chatId, enabled, isCatalogOnly, scopeKey],
   )
 
   const fetchDirect = useCallback(async (signal?: AbortSignal) => {
-    if (!enabled || !chatId || !db || !currentKey) return
+    if (!enabled || !chatId || !db || !currentKey || isCatalogOnly) return
     const reqId = ++requestIdRef.current
     setIsDirectLoading(true)
     const catalogPromise = chatHarnessFilter
@@ -491,19 +498,25 @@ export function useHostSessionThreads({
     if (resolvedCatalog) {
       setCatalogState({ key: currentKey, entries: resolvedCatalog })
     }
-  }, [activeChatIri, chatHarnessFilter, chatId, currentKey, db, enabled, scopeKey])
+  }, [activeChatIri, chatHarnessFilter, chatId, currentKey, db, enabled, isCatalogOnly, scopeKey])
 
   useEffect(() => {
     setStarOverrides(new Map())
-    if (!enabled || !chatId || !db) return
+    if (!enabled || !chatId || !db || isCatalogOnly) return
     const controller = new AbortController()
     void fetchDirect(controller.signal)
     return () => {
       controller.abort()
     }
-  }, [chatId, db, enabled, fetchDirect])
+  }, [chatId, db, enabled, fetchDirect, isCatalogOnly])
+
+  const catalogOnlyThreads = useMemo(() => {
+    if (!isCatalogOnly || !chatHarnessFilter) return []
+    return buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
+  }, [chatHarnessFilter, chatId, isCatalogOnly, sharedCatalog.entries])
 
   const baseThreads = useMemo(() => {
+    if (isCatalogOnly) return catalogOnlyThreads
     if (currentKey && directState?.key === currentKey) {
       return directState.threads
     }
@@ -511,14 +524,15 @@ export function useHostSessionThreads({
       return cachedThreads
     }
     return fallbackThreads
-  }, [cachedThreads, currentKey, directState, fallbackThreads])
+  }, [cachedThreads, catalogOnlyThreads, currentKey, directState, fallbackThreads, isCatalogOnly])
 
   const mergedThreads = useMemo(() => {
+    if (isCatalogOnly) return catalogOnlyThreads
     if (!currentKey || catalogState?.key !== currentKey || catalogState.entries.length === 0) {
       return baseThreads
     }
     return mergeHostSessionCatalogWithThreads(catalogState.entries, baseThreads, chatId)
-  }, [baseThreads, catalogState, chatId, currentKey])
+  }, [baseThreads, catalogOnlyThreads, catalogState, chatId, currentKey, isCatalogOnly])
 
   const threads = useMemo(() => {
     if (starOverrides.size === 0) return mergedThreads
@@ -563,7 +577,9 @@ export function useHostSessionThreads({
     })
   }, [])
 
-  const isLoading = mergedThreads.length === 0 && (isDirectLoading || fallbackLoading)
+  const isLoading = isCatalogOnly
+    ? catalogOnlyThreads.length === 0 && sharedCatalog.isLoading
+    : mergedThreads.length === 0 && (isDirectLoading || fallbackLoading)
 
   return {
     threads,
@@ -571,6 +587,12 @@ export function useHostSessionThreads({
     applyLocalStar,
     commitLocalStar,
     clearLocalStar,
-    refetch: async () => { await fetchDirect() },
+    refetch: async () => {
+      if (isCatalogOnly) {
+        sharedCatalog.refetch()
+        return
+      }
+      await fetchDirect()
+    },
   }
 }

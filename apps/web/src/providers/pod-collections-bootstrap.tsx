@@ -64,6 +64,74 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
     startCollectionBinding('overview', () => initializeOverviewCollections(db))
     initializeSymphonyControlCollections(db)
 
+    if (!db || isChatRoute) {
+      return
+    }
+
+    let cancelled = false
+    let unsubscribeFavorites: (() => void) | null = null
+    let unsubscribeFiles: (() => void) | null = null
+    let unsubscribeInbox: (() => void) | null = null
+    let unsubscribeSymphony: (() => void) | null = null
+
+    void filesOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeFiles = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe files collections:', error)
+      })
+
+    void favoriteOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeFavorites = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe favorite collection:', error)
+      })
+
+    void inboxOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeInbox = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe inbox collections:', error)
+      })
+
+    void symphonyControlOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeSymphony = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe Symphony control collections:', error)
+      })
+
+    return () => {
+      cancelled = true
+      unsubscribeFavorites?.()
+      unsubscribeFiles?.()
+      unsubscribeInbox?.()
+      unsubscribeSymphony?.()
+    }
+  }, [db, isChatRoute])
+
+  useEffect(() => {
     if (!db) {
       lastStartedRef.current = null
       void initializeChatCollections(null).catch((error) => {
@@ -74,69 +142,16 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
 
     let cancelled = false
     let unsubscribe: (() => void) | null = null
-    let unsubscribeFavorites: (() => void) | null = null
-    let unsubscribeFiles: (() => void) | null = null
-    let unsubscribeInbox: (() => void) | null = null
-    let unsubscribeSymphony: (() => void) | null = null
     const started = lastStartedRef.current
     const force = !!started && started !== db
 
     lastStartedRef.current = db
 
-    if (!isChatRoute) {
-      void filesOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeFiles = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe files collections:', error)
-        })
-
-      void favoriteOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeFavorites = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe favorite collection:', error)
-        })
-
-      void inboxOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeInbox = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe inbox collections:', error)
-        })
-
-      void symphonyControlOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeSymphony = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe Symphony control collections:', error)
-        })
-    }
-
     const isCurrentBootstrap = () => !cancelled && lastStartedRef.current === db
     const applyWelcomeResult = (result: LinxWelcomeResult | null) => {
       if (!result) return
       selectInitialSecretary(result.chatId, result.threadId)
+      if (!result.created) return
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['chats'] }),
         queryClient.invalidateQueries({ queryKey: ['chats', result.chatId, 'threads'] }),
@@ -152,9 +167,6 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
         chatOps.stageLinxDefaultSecretary(db)
         const stagedThread = chatOps.stageLinxDefaultSecretaryThread(db)
         selectInitialSecretary(LINX_DEFAULT_SECRETARY.chatId, stagedThread?.id)
-        void queryClient.invalidateQueries({ queryKey: ['chats'] }).catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to refresh staged LinX welcome chat:', error)
-        })
 
         const subscriptionPromise = chatOps.subscribeToPod()
           .then((nextUnsubscribe) => {
@@ -201,12 +213,8 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
     return () => {
       cancelled = true
       unsubscribe?.()
-      unsubscribeFavorites?.()
-      unsubscribeFiles?.()
-      unsubscribeInbox?.()
-      unsubscribeSymphony?.()
     }
-  }, [db, isChatRoute])
+  }, [db])
 
   return <>{children}</>
 }

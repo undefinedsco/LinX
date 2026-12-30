@@ -33,6 +33,21 @@ function requestConditions(rerender: (ui: ReactNode) => void) {
   rerender(<ChatHeader />)
 }
 
+vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => ({
+      entries: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    }),
+  }
+})
+
 vi.mock('@/modules/my-ai/app/open-method', () => ({
   useOpenAgentMethod: () => mockOpenAgentMethod,
 }))

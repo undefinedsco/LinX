@@ -43,6 +43,21 @@ const storeState = {
   clearMessageAnchor: mockClearMessageAnchor,
 }
 
+vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => ({
+      entries: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    }),
+  }
+})
+
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }))

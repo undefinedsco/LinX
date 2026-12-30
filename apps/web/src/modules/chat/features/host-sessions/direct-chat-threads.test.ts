@@ -15,9 +15,26 @@ const mockSolidDb = {
   retry: vi.fn(),
 }
 
+const mockHostCatalog = vi.fn(() => ({
+  entries: [] as any[],
+  isLoading: false,
+  isError: false,
+  isFetching: false,
+  hasResolved: true,
+  refetch: vi.fn(),
+}))
+
 vi.mock('@/providers/solid-database-provider', () => ({
   useSolidDatabase: () => mockSolidDb,
 }))
+
+vi.mock('./host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./host-harness-catalog')>()
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => mockHostCatalog(),
+  }
+})
 
 import {
   clearHostSessionThreadsCache,
@@ -74,6 +91,14 @@ describe('direct-chat-threads', () => {
     window.localStorage.clear()
     clearHostSessionThreadsCache()
     mockSolidDb.db = null
+    mockHostCatalog.mockReturnValue({
+      entries: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    })
   })
 
   it('reads threads and inline hostHarness metadata directly from chat index.ttl with exact thread IDs', async () => {
@@ -222,5 +247,58 @@ describe('direct-chat-threads', () => {
     expect(zeroPod.title).toBe('零 Pod 实时会话')
     expect(zeroPod.metadata?.protocols?.hostHarness?.deviceOnline).toBe(false)
     expect(result.current.threads).toHaveLength(3)
+  })
+
+  it('skips Pod index.ttl fetch and returns catalog sessions directly for catalogOnly virtual harness chats', async () => {
+    const fetchMock = vi.fn()
+    mockSolidDb.db = makeDb(fetchMock as typeof fetch)
+    mockHostCatalog.mockReturnValue({
+      entries: [
+        {
+          sessionKey: 'codex:dev-1:zero-only',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          nativeSessionId: 'zero-only',
+          title: 'Virtual Harness Session',
+          deviceId: 'dev-1',
+          status: 'active',
+          sessionStatus: 'active',
+          resumable: true,
+          updatedAt: '2026-12-30T05:00:00.000Z',
+          deviceOnline: true,
+        },
+        {
+          sessionKey: 'ag:dev-1:other',
+          harnessId: 'antigravity',
+          harnessName: 'Antigravity',
+          nativeSessionId: 'other',
+          title: 'Other Harness Session',
+          deviceId: 'dev-1',
+          status: 'completed',
+          resumable: false,
+          updatedAt: '2026-12-30T04:00:00.000Z',
+          deviceOnline: true,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    })
+
+    const { result } = renderHook(() => useHostSessionThreads({
+      chatId: 'host-harness:codex',
+      activeChat: {
+        '@id': '',
+        metadata: { source: 'host-harness', harnessId: 'codex', catalogOnly: true },
+      },
+      fallbackThreads: [],
+      enabled: true,
+    }))
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(result.current.threads.map((row) => row.id)).toEqual(['codex:dev-1:zero-only'])
+    expect(result.current.isLoading).toBe(false)
   })
 })
