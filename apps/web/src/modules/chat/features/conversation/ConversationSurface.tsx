@@ -14,7 +14,7 @@ import { useToast } from '@/components/ui/use-toast'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSendThreadRollover } from './useSendThreadRollover'
-import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
+import { useConversationPoll, useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 import { usePodWorkerResults } from './usePodWorkerResults'
 import { useHasConnectedRemoteHost } from './useHasConnectedRemoteHost'
 import { HOST_TRANSPORT_MODE_LABELS } from '../../data/host-session-transport'
@@ -166,6 +166,11 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     setReconnectStatus: runtime.setReconnectStatus,
     refreshSurface: refreshFromPod,
   })
+  const pollOwnerMatrixGroup = useCallback(async () => {
+    await localFetch.refreshThreadItems(agent.sendThreadId, { force: true })
+    await refreshFromPod()
+  }, [agent, localFetch, refreshFromPod])
+  useConversationPoll({ agent, enabled: runtime.isOwnerMatrixGroup && firstLoadDone && online, onPoll: pollOwnerMatrixGroup })
   const dictation = useMemo(
     () => (WebSpeechDictationAdapter.isSupported() ? new WebSpeechDictationAdapter({ language: 'zh-CN', continuous: true, interimResults: true }) : undefined),
     [],

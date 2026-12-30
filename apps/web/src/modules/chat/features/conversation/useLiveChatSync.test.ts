@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
-import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { useConversationPoll, useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 
 function fakeAgent(knownIds: Set<string>, idle: Promise<void> = Promise.resolve()) {
   return { messageKnower: () => (id: string) => knownIds.has(id), whenIdle: () => idle }
@@ -86,5 +86,79 @@ describe('useConversationUpdates', () => {
     await agent.whenIdle()
     expect(refresh).not.toHaveBeenCalled()
     expect(stop).toHaveBeenCalledOnce()
+  })
+})
+
+describe('useConversationPoll', () => {
+  it('polls on interval while visible, pauses while hidden or streaming, and cleans up on unmount', async () => {
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    let visibility: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+
+    try {
+      let finishRun: (() => void) | null = null
+      let idlePromise: Promise<void> = Promise.resolve()
+      const agent = { whenIdle: () => idlePromise }
+      const onPoll = vi.fn(async () => undefined)
+      const { unmount } = renderHook(() => useConversationPoll({
+        agent,
+        enabled: true,
+        intervalMs: 3_000,
+        onPoll,
+      }))
+
+      // First visible tick triggers a poll.
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+      expect(onPoll).toHaveBeenCalledTimes(1)
+
+      // Hidden tab skips polling.
+      visibility = 'hidden'
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000) })
+      expect(onPoll).toHaveBeenCalledTimes(1)
+
+      // Visible again but agent is busy streaming: pauses until idle.
+      visibility = 'visible'
+      idlePromise = new Promise<void>((resolve) => { finishRun = resolve })
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+      expect(onPoll).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        finishRun?.()
+        await Promise.resolve()
+      })
+      expect(onPoll).toHaveBeenCalledTimes(2)
+
+      // Unmount stops further polls.
+      unmount()
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000) })
+      expect(onPoll).toHaveBeenCalledTimes(2)
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility)
+      } else {
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      }
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not poll when disabled', async () => {
+    vi.useFakeTimers()
+    try {
+      const onPoll = vi.fn(async () => undefined)
+      renderHook(() => useConversationPoll({
+        agent: fakeAgent(new Set()),
+        enabled: false,
+        intervalMs: 3_000,
+        onPoll,
+      }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000) })
+      expect(onPoll).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
