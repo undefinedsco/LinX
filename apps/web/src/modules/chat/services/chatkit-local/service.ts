@@ -2298,13 +2298,17 @@ export class LocalChatKitService {
             message: userFacingMessage,
             retryable: retryableGenerationFailure,
           }
-      void persistAssistant(assistantItem)
+      const assistantPersist = persistAssistant(assistantItem)
       // ChatKit owns the UI transition for a cancelled request. Sending a
       // terminal item event after its fetch was aborted makes the embedded
       // renderer process the same cancellation twice and can trigger a React
       // update loop. Persist the partial item for refresh recovery, then let
       // the cancelled stream close without another UI event.
       if (aborted) return
+      // Wait for queued user/assistant writes before emitting the terminal
+      // failure event so an immediate reload after seeing the error cannot
+      // abort the in-flight user message PUT and lose the turn.
+      await assistantPersist
       yield { type: 'thread.item.done', item: assistantItem }
       if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return
