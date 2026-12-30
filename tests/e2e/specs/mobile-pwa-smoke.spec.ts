@@ -85,7 +85,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('renders mobile 3-tab shell, WeChat 2-level chat list & conversation, ⋯ menu, PWA guide, /device, Files Markdown dispatch, and Inbox on real Pod', async ({ page }) => {
+  test('renders mobile 4-tab shell, WeChat 2-level chat list & conversation, ⋯ menu, PWA guide, /device, Files Markdown dispatch, and Inbox on real Pod', async ({ page }) => {
     test.setTimeout(120_000)
     const pageErrors: string[] = []
     page.on('pageerror', (err) => pageErrors.push(err.message))
@@ -99,7 +99,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱', '我'])
     await expectNoHorizontalOverflow(page)
 
-    // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 3-tab bar hidden)
+    // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 4-tab bar hidden)
     const chatList = page.getByRole('listbox', { name: '聊天' })
     await expect(chatList).toBeVisible({ timeout: 20_000 })
     const assistantRow = chatList.getByText('LinX 助手').first()
@@ -132,7 +132,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '03c-mobile-chat-sent.png')
 
-    // Return to Chat List via `<` back button -> 3-tab bottom bar reappears
+    // Return to Chat List via `<` back button -> 4-tab bottom bar reappears
     await page.getByRole('button', { name: '返回聊天列表' }).click()
     await expect(chatList).toBeVisible({ timeout: 15_000 })
     await expect(nav).toBeVisible({ timeout: 15_000 })
@@ -228,7 +228,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
         '# 跨项目活蓝图',
         '',
         '## 1. 移动端 PWA 验收',
-        '在 390px 手机视口下验证 3-Tab 底栏、右滑审批与划词派活。',
+        '在 390px 手机视口下验证 4-Tab 底栏、右滑审批与划词派活。',
         '',
         '| 设备 | 角色 | 状态 | 说明 |',
         '| --- | --- | --- | --- |',
@@ -274,9 +274,11 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (list -> general -> runtime), Model Services (list <-> detail)
-    await page.getByRole('button', { name: '更多功能与设备' }).click()
-    await page.getByRole('menuitem', { name: '设置' }).click()
+    // 6. Leave the full-screen conversation before using primary navigation.
+    await page.getByRole('button', { name: '返回聊天列表' }).click()
+    await expect(nav).toBeVisible({ timeout: 15_000 })
+    await nav.getByRole('button', { name: '我', exact: true }).click()
+    await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
     await expect(page.getByTestId('micro-app-content-head')).toHaveCount(0)
     await expect(nav).toBeVisible({ timeout: 10_000 })
@@ -297,8 +299,11 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '11-mobile-settings-runtime.png')
 
-    await page.getByRole('button', { name: '更多功能与设备' }).click()
-    await page.getByRole('menuitem', { name: '模型连接' }).click()
+    // Runtime settings is also a full-screen detail; return to its section list.
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await expect(nav).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: /模型连接/ }).click()
+    await page.getByRole('button', { name: '打开模型连接', exact: true }).click()
     await expect(page).toHaveURL(/\/model-services/, { timeout: 15_000 })
     await expect(page.getByTestId('model-services-mobile-list')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: '详情', exact: true })).toHaveCount(0)
