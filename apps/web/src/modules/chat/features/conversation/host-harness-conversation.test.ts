@@ -946,4 +946,72 @@ describe('createHostHarnessConversation', () => {
       message: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录',
     })
   })
+
+  it('routes load and continue through injected transportRouter, emits mode, and never retries relay on 409 session_busy', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const webrtcRequest = vi.fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        body: {
+          sessionKey: 'codex:dev-1:rtc',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          nativeSessionId: 'rtc',
+          deviceId: 'dev-1',
+          messages: [{ key: 'm1', role: 'assistant', content: 'from-webrtc', createdAt: '2026-12-30T00:00:00Z' }],
+          nextCursor: 'c1',
+          hasMore: false,
+          deviceOnline: true,
+          transportId: 'webrtc-direct',
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        body: { error: { code: 'session_busy' } },
+      })
+    const relayRequest = vi.fn()
+    const router = new HostClientTransportRouter([
+      {
+        id: 'webrtc-direct',
+        priority: 10,
+        mode: 'webrtc',
+        supports: (device) => device.webrtcSupported === true,
+        request: webrtcRequest,
+        dispose: vi.fn(),
+      },
+      {
+        id: 'cloud-relay-http',
+        priority: 90,
+        mode: 'relay',
+        supports: () => true,
+        request: relayRequest,
+        dispose: vi.fn(),
+      },
+    ])
+    const onTransportModeChange = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      threadId: THREAD_ID,
+      sessionKey: 'codex:dev-1:rtc',
+      deviceId: 'dev-1',
+      webrtcSupported: true,
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      onTransportModeChange,
+    })
+
+    const loaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(loaded.items).toHaveLength(1)
+    expect(onTransportModeChange).toHaveBeenLastCalledWith('webrtc')
+
+    await expect(collectEvents(conversation.run(makeRequest('继续')))).rejects.toMatchObject({
+      code: 'session_busy',
+      status: 409,
+    })
+    expect(webrtcRequest).toHaveBeenCalledTimes(2)
+    expect(relayRequest).not.toHaveBeenCalled()
+  })
 })

@@ -13,6 +13,11 @@ import {
   writeCachedHostSessionMessages,
   type HostSessionMessageRecord,
 } from '../../data/host-session-api'
+import {
+  defaultHostSessionTransportRouter,
+  type HostClientTransportRouter,
+  type HostTransportMode,
+} from '../../data/host-session-transport'
 import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
 import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
 import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
@@ -159,6 +164,9 @@ export interface HostHarnessConversationOptions {
   threadId: string
   /** Optional zero-Pod sessionKey override; falls back to `threadId`. */
   sessionKey?: string | null
+  deviceId?: string | null
+  webrtcSupported?: boolean
+  transportRouter?: HostClientTransportRouter
   podBaseUrl: string
   gatewayOrigin?: string | null
   matrixAccess?: Pick<MatrixInterfaceAccess, 'accountOrigin'> | null
@@ -175,6 +183,7 @@ export interface HostHarnessConversationOptions {
   onContinuationSettled?: () => void
   onForkedThreadCreated?: (forkedThreadId: string, forkedThreadIri?: string) => void
   onOfflineNotice?: (notice: string | null) => void
+  onTransportModeChange?: (mode: HostTransportMode | null) => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -391,17 +400,6 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
-}
-
-async function readJsonSafely(response: Response): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await response.json()
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null
-  } catch {
-    return null
-  }
 }
 
 function extractErrorDetails(payload: Record<string, unknown> | null): {
@@ -718,7 +716,15 @@ export function createHostHarnessConversation(
         session,
         podBaseUrl,
         effectiveSessionKey,
-        { after: inMemoryCursor, limit: 50, signal: controller.signal },
+        {
+          after: inMemoryCursor,
+          limit: 50,
+          signal: controller.signal,
+          deviceId: options.deviceId?.trim() || undefined,
+          webrtcSupported: options.webrtcSupported === true,
+          transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
+          onTransportMode: (mode) => options.onTransportModeChange?.(mode),
+        },
       )
       if (controller.signal.aborted) return false
       const { messages, changed } = mergeHostSessionMessages(inMemoryMessages, response.messages)
@@ -796,19 +802,24 @@ export function createHostHarnessConversation(
       matrixAccess: options.matrixAccess,
     })
 
-    const continueUrl = `${gatewayOrigin}/api/host-sessions/${encodeURIComponent(threadId)}/continue`
-    const response = await session.fetch(continueUrl, {
+    const router = options.transportRouter ?? defaultHostSessionTransportRouter
+    const transportTarget = {
+      deviceId: options.deviceId?.trim() || '',
+      webrtcSupported: options.webrtcSupported === true,
+      gatewayOrigin,
+      podBaseUrl,
+      session,
+    }
+    const continuePath = `/api/host-sessions/${encodeURIComponent(threadId)}/continue`
+    const { response, mode: transportMode } = await router.request(transportTarget, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-Xpod-Pod-Url': podBaseUrl,
-      },
-      body: JSON.stringify({ prompt, mode, waitMs }),
-      ...(signal ? { signal } : {}),
+      path: continuePath,
+      body: { prompt, mode, waitMs },
+      signal,
     })
+    options.onTransportModeChange?.(transportMode)
 
-    const payload = await readJsonSafely(response)
+    const payload = parseMetadataRecord(response.body)
     if (signal?.aborted) throw createAbortError()
     if (response.status === 409) {
       const details = extractErrorDetails(payload)
@@ -841,6 +852,8 @@ export function createHostHarnessConversation(
       }
 
       const pollUrl = resolvePollUrl(gatewayOrigin, payload)
+      const pollParsed = new URL(pollUrl)
+      const pollPath = `${pollParsed.pathname}${pollParsed.search}`
       const deadline = Date.now() + pollTimeoutMs
       yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
 
@@ -851,15 +864,13 @@ export function createHostHarnessConversation(
         const remainingMs = Math.max(0, deadline - Date.now())
         await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
 
-        const pollResponse = await session.fetch(pollUrl, {
+        const { response: pollResponse, mode: pollMode } = await router.request(transportTarget, {
           method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'X-Xpod-Pod-Url': podBaseUrl,
-          },
-          ...(signal ? { signal } : {}),
+          path: pollPath,
+          signal,
         })
-        const pollPayload = await readJsonSafely(pollResponse)
+        options.onTransportModeChange?.(pollMode)
+        const pollPayload = parseMetadataRecord(pollResponse.body)
         if (signal?.aborted) throw createAbortError()
         if (pollResponse.status === 409) {
           const details = extractErrorDetails(pollPayload)
@@ -972,7 +983,14 @@ export function createHostHarnessConversation(
           session,
           podBaseUrl,
           effectiveSessionKey,
-          { after, limit: 50 },
+          {
+            after,
+            limit: 50,
+            deviceId: options.deviceId?.trim() || undefined,
+            webrtcSupported: options.webrtcSupported === true,
+            transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
+            onTransportMode: (mode) => options.onTransportModeChange?.(mode),
+          },
         )
         const { messages } = mergeHostSessionMessages(inMemoryMessages, response.messages)
         inMemoryMessages = messages

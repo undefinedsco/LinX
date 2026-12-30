@@ -23,6 +23,7 @@ import {
   type HostHarnessContinuationMode,
 } from './host-harness-conversation'
 import { readHostHarnessRecord } from '../../domain/host-session-chat'
+import type { HostTransportMode } from '../../data/host-session-transport'
 import {
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
@@ -96,6 +97,7 @@ export function useLocalChatRuntime({
   const [isAuthorizingMatrix, setIsAuthorizingMatrix] = useState(false)
   const [hostSessionContinuationError, setHostSessionContinuationError] = useState<HostHarnessContinuationError | null>(null)
   const [hostSessionOfflineNotice, setHostSessionOfflineNotice] = useState<string | null>(null)
+  const [hostSessionTransportMode, setHostSessionTransportMode] = useState<HostTransportMode | null>(null)
   const [retryingHostSessionMode, setRetryingHostSessionMode] = useState<HostHarnessContinuationMode | null>(null)
   const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
   const matrixAccess = usePodInterfaceAccess()
@@ -136,6 +138,17 @@ export function useLocalChatRuntime({
     const rawKey = readHostHarnessRecord(selectedThreadRow?.metadata)?.sessionKey
     return typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : selectedThreadId
   }, [selectedThreadId, selectedThreadRow?.metadata])
+  const hostSessionDeviceMeta = useMemo(() => {
+    const threadProto = readHostHarnessRecord(selectedThreadRow?.metadata)
+    const chatProto = readHostHarnessRecord(selectedChatRow?.metadata)
+    const rawDeviceId = threadProto?.deviceId ?? chatProto?.deviceId
+    const deviceId = typeof rawDeviceId === 'string' && rawDeviceId.trim() ? rawDeviceId.trim() : null
+    const rawWebrtc = threadProto?.webrtcSupported ?? chatProto?.webrtcSupported
+    return {
+      deviceId,
+      webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
+    }
+  }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
   const hostSessionReadOnly = Boolean(isHostHarness && hostSessionCapabilities.isReadOnly)
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
@@ -370,6 +383,7 @@ export function useLocalChatRuntime({
   useEffect(() => {
     setHostSessionContinuationError(null)
     setHostSessionOfflineNotice(null)
+    setHostSessionTransportMode(null)
     setRetryingHostSessionMode(null)
     pendingContinuationModeRef.current = null
   }, [selectedChatId, selectedThreadId])
@@ -381,6 +395,8 @@ export function useLocalChatRuntime({
       session: liveSession,
       threadId: selectedThreadId,
       sessionKey: hostSessionKey,
+      deviceId: hostSessionDeviceMeta.deviceId,
+      webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
       podBaseUrl,
       isReadOnly: hostSessionReadOnly,
       readonlyReason: hostSessionCapabilities.readonlyReason,
@@ -392,8 +408,9 @@ export function useLocalChatRuntime({
       onContinuationSettled: handleContinuationSettled,
       onForkedThreadCreated: handleForkedThreadCreated,
       onOfflineNotice: setHostSessionOfflineNotice,
+      onTransportModeChange: setHostSessionTransportMode,
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -497,6 +514,7 @@ export function useLocalChatRuntime({
     hostSessionCapabilities,
     hostSessionReadOnly,
     hostSessionOfflineNotice,
+    hostSessionTransportMode,
     requestReadOnlyHostSessionFork,
     hostSessionContinuationError,
     retryingHostSessionMode,
