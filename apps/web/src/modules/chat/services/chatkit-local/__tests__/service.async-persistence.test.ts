@@ -203,6 +203,115 @@ describe('LocalChatKitService async per-thread Pod persistence', () => {
     expect(store.saveItem).not.toHaveBeenCalled()
   })
 
+  it('waits for queued user and failed assistant persistence before emitting terminal no-model error', async () => {
+    const userWriteGate = createDeferred()
+    const writeOrder: string[] = []
+    const seenEvents: Array<Record<string, any>> = []
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const { store, itemsByThread } = createInMemoryStore('thread-fast-fail')
+      store.addThreadItem.mockImplementation(async (threadId: string, item: any) => {
+        writeOrder.push(`start:${item.type}:${item.status ?? 'none'}`)
+        if (item.type === 'user_message') {
+          await userWriteGate.promise
+        }
+        const list = itemsByThread.get(threadId) ?? []
+        list.push(item)
+        itemsByThread.set(threadId, list)
+        writeOrder.push(`done:${item.type}:${item.status ?? 'none'}`)
+      })
+
+      const authFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/settings/linx/withdrawn-cards.ttl')) {
+          return new Response('', { status: 404 })
+        }
+        if (url.endsWith('/agents/__secretary__/.meta')) {
+          return new Response(
+            '<https://id.undefineds.cn/alice/agents/__secretary__/> <https://undefineds.co/ns#provider> <https://undefineds.co/ns#undefineds> ; <https://undefineds.co/ns#model> <https://undefineds.co/ns#linx-lite> .',
+            { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+          )
+        }
+        if (url.endsWith('/v1/chat/completions')) {
+          return new Response(JSON.stringify({
+            error: { code: 'model_not_configured', message: 'No AI provider configured.' },
+          }), { status: 400, headers: { 'Content-Type': 'application/json' } })
+        }
+        return new Response('', { status: 404 })
+      })
+
+      const service = new LocalChatKitService({
+        store: store as any,
+        db: createDb() as any,
+        webId: 'https://id.undefineds.cn/alice/profile/card#me',
+        authFetch: authFetch as any,
+      })
+
+      const result = await service.process(JSON.stringify({
+        type: 'threads.add_user_message',
+        params: {
+          thread_id: 'thread-fast-fail',
+          input: {
+            content: [{ type: 'input_text', text: '帮我整理一份这周的待办清单' }],
+            attachments: [],
+          },
+        },
+      }), {})
+      expect(result.type).toBe('streaming')
+      if (result.type !== 'streaming') return
+
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let terminalSeenBeforeWriteDone = false
+      const consumePromise = (async () => {
+        for await (const chunk of result.stream()) {
+          buffer += decoder.decode(chunk, { stream: true })
+          let boundary = buffer.indexOf('\n\n')
+          while (boundary !== -1) {
+            const raw = buffer.slice(0, boundary).trim()
+            buffer = buffer.slice(boundary + 2)
+            boundary = buffer.indexOf('\n\n')
+            if (raw.startsWith('data: ')) {
+              const event = JSON.parse(raw.slice(6))
+              seenEvents.push(event)
+              if (
+                (event.type === 'thread.item.done' && event.item?.type === 'assistant_message')
+                || event.type === 'error'
+              ) {
+                if (!writeOrder.includes('done:user_message:none') || !writeOrder.includes('done:assistant_message:failed')) {
+                  terminalSeenBeforeWriteDone = true
+                }
+              }
+            }
+          }
+        }
+      })()
+
+      // Give the fast 400 response plenty of ticks to finish while user write is still gated.
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(seenEvents.some((e) => e.type === 'thread.item.done' && e.item?.type === 'user_message')).toBe(true)
+      expect(seenEvents.some((e) => e.type === 'thread.item.done' && e.item?.type === 'assistant_message')).toBe(false)
+      expect(seenEvents.some((e) => e.type === 'error')).toBe(false)
+
+      userWriteGate.resolve()
+      await consumePromise
+
+      expect(terminalSeenBeforeWriteDone).toBe(false)
+      expect(writeOrder).toEqual([
+        'start:user_message:none',
+        'done:user_message:none',
+        'start:assistant_message:failed',
+        'done:assistant_message:failed',
+      ])
+      const assistantDone = seenEvents.find((e) => e.type === 'thread.item.done' && e.item?.type === 'assistant_message')
+      expect(assistantDone?.item?.status).toBe('failed')
+      expect(assistantDone?.item?.error?.message).toBe('还没有连接 AI 模型。请到 设置 → 模型连接 添加一个模型后再试。')
+      expect(itemsByThread.get('thread-fast-fail')?.map((item) => item.type)).toEqual(['user_message', 'assistant_message'])
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   it('reports background persistence errors through onRequestError and keeps queue alive', async () => {
     const onRequestError = vi.fn()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
