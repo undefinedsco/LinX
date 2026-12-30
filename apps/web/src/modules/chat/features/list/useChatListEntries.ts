@@ -89,7 +89,7 @@ function projectChatRowToEntry(
     : projected
 }
 
-/** The chat list: one row per assistant, person or group, LinX 助手 first, then 标星. */
+/** The chat list: one row per assistant, person or group, LinX 助手 first, then 收藏. */
 export function useChatListEntries(): ChatListEntriesResult {
   const { session } = useSession()
   const { status: dbStatus } = useSolidDatabase()

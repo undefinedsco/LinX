@@ -9,7 +9,7 @@ import {
   writeThreadExecutionDeviceMetadata,
   type ThreadExecutionDevice,
 } from '../domain/execution-device'
-import { Bot, ChevronLeft, Star, UserPlus } from 'lucide-react'
+import { Bot, ChevronLeft, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
@@ -52,14 +52,16 @@ import {
   readChatHarnessId,
   useHostSessionsCatalog,
 } from '../features/host-sessions/host-harness-catalog'
+import {
+  readCachedCatalogStarredIds,
+  useStarredThreadFavoriteIds,
+} from '../features/host-sessions/direct-chat-threads'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
 import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { resolveHostHarnessIconUrl } from '../features/conversation/host-harness-conversation'
-import { isSharedRoomChatRow } from '../data/shared-room-runtime'
-import { readMatrixRoomId } from '../data/matrix-service'
 import {
   normalizeAIConfigProviderId,
   normalizeAIConfigResourceId,
@@ -136,13 +138,12 @@ export function buildChatModelOptions(
 
 export function ChatHeader() {
   const { session } = useSession()
-  const { db } = useSolidDatabase()
+  const { db, scopeKey } = useSolidDatabase()
   const { toast } = useToast()
   const selectedChatId = useChatStore((state) => state.selectedChatId)
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
   const selectThread = useChatStore((state) => state.selectThread)
-  const requestInviteLinks = useChatStore((state) => state.requestInviteLinks)
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false)
   const [isModelDialogOpen, setIsModelDialogOpen] = useState(false)
   const isCompactViewport = useCompactViewport()
@@ -175,11 +176,20 @@ export function ChatHeader() {
   const { data: podThreads = [] } = useThreadList(selectedChatId || '', {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
+  const favoriteThreadIds = useStarredThreadFavoriteIds()
   const threads = useMemo(() => {
     if (!isActiveCatalogOnly) return podThreads
     const harnessId = readChatHarnessId(chat)
-    return harnessId ? buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId) : []
-  }, [chat, hostCatalog.entries, isActiveCatalogOnly, podThreads, selectedChatId])
+    if (!harnessId) return []
+    const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
+    const cachedIds = readCachedCatalogStarredIds(scopeKey)
+    if (favoriteThreadIds.size === 0 && cachedIds.size === 0) return built
+    return built.map((row) => (
+      row.id && (favoriteThreadIds.has(row.id) || cachedIds.has(row.id))
+        ? { ...row, starred: true }
+        : row
+    ))
+  }, [chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podThreads, scopeKey, selectedChatId])
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
   const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId
@@ -210,12 +220,6 @@ export function ChatHeader() {
   const { data: contact, refresh: refreshContact } = useEntity(contactResource, contactUri)
   const isGroup = counterparts.length > 1 || hasMemberRoles(chat?.metadata) || hasMatrixRoomMetadata(chat?.metadata) || Boolean(contact && isGroupContact(contact))
   const memberCount = Math.max(participantList.length, counterparts.length + 1, 1)
-  const canManageInviteLinks = Boolean(
-    chat
-    && isGroup
-    && !isSharedRoomChatRow(chat)
-    && readMatrixRoomId(chat.metadata),
-  )
   const agentUri = contact && isAgentContact(contact) ? contact.about : null
   const { data: agent, refresh: refreshAgent } = useEntity(agentResource, agentUri)
   const stagedSecretaryAgent = isLinxDefaultSecretaryChat(chat)
@@ -559,6 +563,9 @@ export function ChatHeader() {
                 </Avatar>
                 <span className="min-w-0 flex-1 truncate text-left text-sm font-medium sm:flex-initial sm:max-w-[220px]">
                   {headerDisplayTitle}
+                  {isGroup ? (
+                    <span className="ml-1 font-normal tabular-nums text-muted-foreground">({memberCount})</span>
+                  ) : null}
                 </span>
               </button>
 
@@ -585,9 +592,6 @@ export function ChatHeader() {
                   ) : null}
                 </span>
               ) : null}
-              {isGroup ? (
-                <span className="ml-1 shrink-0 text-xs text-muted-foreground">{memberCount} 人</span>
-              ) : null}
               {isAssistant && scheduleLabel ? (
                 <span className="ml-2 shrink-0 text-xs text-muted-foreground">{scheduleLabel}</span>
               ) : null}
@@ -596,18 +600,6 @@ export function ChatHeader() {
             <span className="px-1 text-sm font-medium text-foreground">对话</span>
           )}
         </div>
-        {canManageInviteLinks ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="ml-2 h-8 shrink-0 gap-1.5 px-2.5 text-xs max-md:min-h-11 max-md:px-3"
-            onClick={requestInviteLinks}
-          >
-            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>邀请进群</span>
-          </Button>
-        ) : null}
       </div>
 
       <Dialog open={isAgentDialogOpen} onOpenChange={setIsAgentDialogOpen}>

@@ -1,7 +1,7 @@
 /**
  * ChatListPane - S1 / S0b / S1b / S1c: the conversation list.
  *
- * One row per identity (assistant, person, group), flat 64px rows, 标星 first.
+ * One row per identity (assistant, person, group), flat 64px rows, 收藏 first.
  * Search covers conversations, topics, contacts and file names; ⌘K focuses it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,6 +10,7 @@ import { Check, Eye, EyeOff, Loader2, Plus, ShieldAlert, User, Users, WifiOff } 
 import { useNavigate } from '@tanstack/react-router'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useSettingsStore } from '@/modules/settings/store'
+import { favoriteHooks } from '@/modules/favorites/collections'
 import { ContactPickerDialog } from '@/modules/contacts/features/picker/ContactPickerDialog'
 import { useBrowserOnline } from '@/lib/use-browser-online'
 import { useToast } from '@/components/ui/use-toast'
@@ -72,6 +73,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   const [hideWorkers, setHideWorkers] = useState(false)
   const [debouncedSearch, setDebouncedSearch] = useState(search)
   const [isContactPickerOpen, setIsContactPickerOpen] = useState(false)
+  const [hostSearchOpenRequest, setHostSearchOpenRequest] = useState(0)
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const lastSearchRequest = useRef(searchRequest)
@@ -85,6 +87,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   useEffect(() => {
     if (searchRequest === lastSearchRequest.current) return
     lastSearchRequest.current = searchRequest
+    setHostSearchOpenRequest((current) => current + 1)
     searchInputRef.current?.focus()
     searchInputRef.current?.select()
   }, [searchRequest])
@@ -93,6 +96,7 @@ export function ChatListPane(props: ChatListPaneProps) {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        setHostSearchOpenRequest((current) => current + 1)
         searchInputRef.current?.focus()
         searchInputRef.current?.select()
       }
@@ -261,38 +265,55 @@ export function ChatListPane(props: ChatListPaneProps) {
     const nextStarred = !currentStarred
     hostSessionThreads.applyLocalStar(threadId, nextStarred)
     try {
-      await mutations.toggleThreadStar.mutateAsync({ id: threadId, chatId: selectedChatId, currentStarred })
+      if (isActiveCatalogOnly) {
+        const threadRow = hostSessionThreads.threads.find((row) => row.id === threadId)
+        const threadTitle = typeof threadRow?.title === 'string' && threadRow.title.trim() ? threadRow.title.trim() : undefined
+        const chatTitle = activeEntry?.title ?? activeChat?.title ?? undefined
+        await favoriteHooks.onStarredChange('thread', threadId, nextStarred, {
+          title: threadTitle ?? threadId,
+          searchText: threadTitle ?? undefined,
+          chatId: selectedChatId,
+          chatTitle,
+          threadId,
+        })
+      } else {
+        await mutations.toggleThreadStar.mutateAsync({ id: threadId, chatId: selectedChatId, currentStarred })
+      }
       hostSessionThreads.commitLocalStar(threadId, nextStarred)
     } catch (error) {
       hostSessionThreads.clearLocalStar(threadId)
       console.error('Toggle thread star failed:', error)
       toast({ description: '没能保存收藏，请稍后再试。', variant: 'destructive' })
     }
-  }, [hostSessionThreads, mutations.toggleThreadStar, selectedChatId, toast])
+  }, [activeChat?.title, activeEntry?.title, hostSessionThreads, isActiveCatalogOnly, mutations.toggleThreadStar, selectedChatId, toast])
 
   if (isActiveMultiSessionWorker && selectedChatId) {
     const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
     return (
-      <HostSessionListView
-        chatTitle={level2Title}
-        threads={hostSessionThreads.threads}
-        selectedThreadId={selectedThreadId}
-        isLoading={hostSessionThreads.isLoading}
-        isCompact={isCompact}
-        compactNavigation={props.compactNavigation}
-        searchInputRef={searchInputRef}
-        onBack={() => {
-          navigateChatBack({
-            isCompact: props.compact ?? readIsCompactViewport(),
-            selectChat,
-            selectThread,
-          })
-        }}
-        onSelectThread={selectThread}
-        onToggleStar={isActiveCatalogOnly ? undefined : (threadId, currentStarred) => {
-          void handleToggleThreadStar(threadId, currentStarred)
-        }}
-      />
+      <>
+        <HostSessionListView
+          chatTitle={level2Title}
+          threads={hostSessionThreads.threads}
+          selectedThreadId={selectedThreadId}
+          isLoading={hostSessionThreads.isLoading}
+          isCompact={isCompact}
+          searchInputRef={searchInputRef}
+          searchOpenRequest={hostSearchOpenRequest}
+          onBack={() => {
+            navigateChatBack({
+              isCompact: props.compact ?? readIsCompactViewport(),
+              selectChat,
+              selectThread,
+            })
+          }}
+          onSelectThread={selectThread}
+          onNewSession={() => openAddDialog('ai')}
+          onToggleStar={(threadId, currentStarred) => {
+            void handleToggleThreadStar(threadId, currentStarred)
+          }}
+        />
+        <AddChatDialog />
+      </>
     )
   }
 

@@ -255,7 +255,7 @@ export function filterHostSessionThreads(
       item.cwd,
       item.gitBranch,
       item.lastMessagePreview,
-      item.starred ? '收藏 标星' : null,
+      item.starred ? '收藏' : null,
     ].some((field) => field?.toLocaleLowerCase().includes(term))
   ))
 }

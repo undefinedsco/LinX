@@ -1152,10 +1152,9 @@ describe('ChatContentPane', () => {
     expect(screen.getByTestId('conversation-surface-stub')).toHaveAttribute('data-merge-chat-threads', 'false')
   })
 
-  it('shows solo owner group invite CTA bar and opens invite links on tap', () => {
+  it('does not render the retired solo owner group invite CTA banner', () => {
     storeState.selectedChatId = 'matrix-solo/index.ttl#this'
     storeState.selectedThreadId = 'thread-1'
-    storeState.requestInviteLinks.mockClear()
     mockUseChatList.mockReturnValue({
       data: [{
         id: 'matrix-solo/index.ttl#this',
@@ -1182,9 +1181,7 @@ describe('ChatContentPane', () => {
 
     render(<ChatContentPane theme="light" />)
 
-    expect(screen.getByTestId('solo-group-invite-cta')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '邀请进群' }))
-    expect(storeState.requestInviteLinks).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('solo-group-invite-cta')).not.toBeInTheDocument()
   })
 
 })

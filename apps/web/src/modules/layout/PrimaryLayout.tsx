@@ -62,10 +62,10 @@ export function getMainPanelDefaultSize(isCompactViewport: boolean): '100%' | '8
 }
 
 /**
- * S0 rail: 聊天 / 项目 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
+ * S0 rail: 聊天 / 收件箱 / 联系人 / 文件 / 收藏 / 我 above, 设置 below, icons only.
  * 我的 AI is out of this round; working methods open in a dialog instead.
  */
-const primaryNavIds: MicroAppId[] = ['chat', 'projects', 'contacts', 'files', 'favorites']
+const primaryNavIds: MicroAppId[] = ['chat', 'inbox', 'contacts', 'files', 'favorites', 'me']
 
 function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
@@ -133,6 +133,7 @@ function MicroAppContentRenderer({
   compactHeadActions,
   compactTopBanner,
   forceHideHeaderOnCompact = false,
+  isInCompactSecondaryDetail = false,
 }: {
   microAppId: MicroAppId
   theme: ThemeMode
@@ -142,6 +143,7 @@ function MicroAppContentRenderer({
   compactHeadActions?: ReactNode
   compactTopBanner?: ReactNode
   forceHideHeaderOnCompact?: boolean
+  isInCompactSecondaryDetail?: boolean
 }) {
   const activeMicroApp = microAppRegistry[microAppId]
   const ListPane = activeMicroApp.ListPane
@@ -259,7 +261,7 @@ function MicroAppContentRenderer({
                   </div>
                   <div className="flex h-full shrink-0 items-center gap-1 px-4">
                     {layoutConfig?.topActions}
-                    {isCompactViewport ? compactHeadActions : null}
+                    {isCompactViewport && !isInCompactSecondaryDetail ? compactHeadActions : null}
                     {rightSidebarToggle ? (
                       <Button
                         variant="ghost"
@@ -459,13 +461,8 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     action()
   }
 
-  const compactHeadActions = (
+  const compactHeadActions = isInCompactSecondaryDetail ? null : (
     <div className="flex shrink-0 items-center gap-0.5">
-      <InboxRailButton
-        active={microAppId === 'inbox'}
-        onOpen={() => handleNavigate('inbox')}
-        className="h-8 w-8 max-md:h-11 max-md:w-11"
-      />
       <CompactMoreMenu
         onNavigate={handleNavigate}
         onOpenDeviceApprove={() => {
@@ -535,6 +532,16 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             {primaryApps.map((app) => {
               const Icon = app.icon
               const isActive = app.id === microAppId
+              if (app.id === 'inbox') {
+                return (
+                  <InboxRailButton
+                    key={app.id}
+                    active={isActive}
+                    onOpen={() => handleNavigate('inbox')}
+                    className={railNavButtonClassName(isActive)}
+                  />
+                )
+              }
               return (
                 <Button
                   key={app.id}
@@ -555,11 +562,6 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
           </nav>
           <Separator className="bg-border/30 w-8 mx-auto" />
           <div className="py-4 flex flex-col items-center gap-3 w-full">
-            <InboxRailButton
-              active={microAppId === 'inbox'}
-              onOpen={() => handleNavigate('inbox')}
-              className={railNavButtonClassName(microAppId === 'inbox')}
-            />
             <SettingsMenu
               className={`relative ${railNavButtonClassName(microAppId === 'settings')}`}
               onOpenSettings={() => openSettings('general')}
@@ -580,7 +582,8 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isCompactViewport={isCompactViewport}
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
-            compactHeadActions={isCompactViewport ? compactHeadActions : undefined}
+            compactHeadActions={isCompactViewport && !isInCompactSecondaryDetail ? compactHeadActions : undefined}
+            isInCompactSecondaryDetail={isInCompactSecondaryDetail}
             forceHideHeaderOnCompact={microAppId === 'chat' && !selectedChatId}
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
               <MobileTaskStatusStrip onOpenTasks={() => handleNavigate('tasks')} />

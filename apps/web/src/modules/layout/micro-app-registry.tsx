@@ -307,6 +307,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
       moduleTitle: '我',
     },
     ContentPane: MePane,
+    hideContentHeaderOnCompact: true,
   },
   profile: {
     id: 'profile',

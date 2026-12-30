@@ -12,7 +12,14 @@ import {
   threadCollection,
   type LinxWelcomeResult,
 } from '@/modules/chat/collections'
-import { createMatrixGroupRoom, loadMatrixChatRow, loadMatrixThreadRow } from '@/modules/chat/matrix-service'
+import { createMatrixGroupRoom, loadMatrixChatRow, loadMatrixThreadRow, readMatrixRoomId } from '@/modules/chat/matrix-service'
+import { markInviteJoinBannerPending } from '@/modules/chat/data/matrix-room-invites'
+import {
+  clearPendingSharedRoomJoin,
+  readPendingSharedRoomJoin,
+  rememberSharedRoom,
+  sharedRoomIndexFromChat,
+} from '@/modules/chat/data/shared-room-index'
 import { useChatStore } from '@/modules/chat/store'
 import {
   agentCollection,
@@ -167,6 +174,31 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
         chatOps.stageLinxDefaultSecretary(db)
         const stagedThread = chatOps.stageLinxDefaultSecretaryThread(db)
         selectInitialSecretary(LINX_DEFAULT_SECRETARY.chatId, stagedThread?.id)
+
+        const pendingSharedRoom = readPendingSharedRoomJoin()
+        if (pendingSharedRoom) {
+          try {
+            const existingRows = Array.from(chatCollection.state.values()) as Array<{
+              id: string
+              metadata?: Record<string, unknown> | null
+            }>
+            const existingMatch = existingRows.find((row) => (
+              readMatrixRoomId(row.metadata) === pendingSharedRoom.roomId
+              || sharedRoomIndexFromChat(row)?.roomId === pendingSharedRoom.roomId
+            ))
+            if (existingMatch) {
+              clearPendingSharedRoomJoin()
+              useChatStore.getState().selectChat(existingMatch.id)
+            } else {
+              const saved = await rememberSharedRoom(pendingSharedRoom, existingRows)
+              clearPendingSharedRoomJoin()
+              markInviteJoinBannerPending(saved.id)
+              useChatStore.getState().selectChat(saved.id)
+            }
+          } catch (error) {
+            console.warn('[PodCollectionsBootstrap] Failed to apply pending shared room join:', error)
+          }
+        }
 
         const subscriptionPromise = chatOps.subscribeToPod()
           .then((nextUnsubscribe) => {

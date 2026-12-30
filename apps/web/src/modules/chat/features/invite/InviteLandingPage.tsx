@@ -21,11 +21,16 @@ import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
 import { PwaGuideDialog } from '@/modules/layout/PwaGuideDialog'
 import { useOidcConnect } from '@/modules/login/hooks/use-oidc-connect'
 import { setPendingPostLoginPath } from '@/modules/login/login-utils'
+import { agentResource } from '@undefineds.co/models'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useSession } from '@/providers/solid-session-context'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
-import { chatCollection } from '../../collections'
+import { LINX_DEFAULT_SECRETARY, chatCollection } from '../../collections'
+import { agentCollection } from '../../contacts-port'
 import { useChatStore } from '../../store'
-import { rememberSharedRoom } from '../../data/shared-room-index'
+import { readMatrixRoomId } from '../../data/matrix-service'
+import { rememberSharedRoom, setPendingSharedRoomJoin, sharedRoomIndexFromChat } from '../../data/shared-room-index'
 import type { SharedRoomReference } from '../../data/shared-room-reference'
 import {
   LINX_RELEASES_LATEST_URL,
@@ -43,6 +48,7 @@ import {
 
 export const PENDING_AUTO_JOIN_TOKEN_KEY = 'linx:invite-pending-auto-join-token:v1'
 const PENDING_ACL_POLL_INTERVAL_MS = 5000
+const MATRIX_ACCESS_WAIT_TIMEOUT_MS = 5000
 
 export function setPendingAutoJoinToken(token: string): void {
   if (typeof window === 'undefined' || !token.trim()) return
@@ -127,6 +133,32 @@ function buildAbsoluteInviteUrl(token: string, rawIssuer?: string): string {
   return `https://linx.undefineds.co${path}`
 }
 
+function resolveUserSuperAgent(podBaseUrl: string | null): {
+  kind: 'superagent'
+  agentUri: string
+  displayName?: string
+} | null {
+  try {
+    const secretary = agentCollection.get(LINX_DEFAULT_SECRETARY.agentId) as { id?: string; name?: string } | undefined
+    const candidate = secretary ?? (Array.from(agentCollection.state?.values?.() ?? [])[0] as { id?: string; name?: string } | undefined)
+    const rawId = candidate?.id?.trim()
+    const displayName = typeof candidate?.name === 'string' && candidate.name.trim() ? candidate.name.trim() : undefined
+
+    if (rawId && /^https?:\/\//i.test(rawId)) {
+      return { kind: 'superagent', agentUri: rawId, ...(displayName ? { displayName } : {}) }
+    }
+    if (podBaseUrl) {
+      const relativeId = rawId || agentResource.buildId({ id: LINX_DEFAULT_SECRETARY.agentId })
+      const base = podBaseUrl.endsWith('/') ? podBaseUrl : `${podBaseUrl}/`
+      const resolved = new URL(relativeId.replace(/^\/+/, ''), base).toString()
+      return { kind: 'superagent', agentUri: resolved, ...(displayName ? { displayName } : {}) }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 function AuthenticatedJoinControls({
   normalizedToken,
   issuerOrigin,
@@ -146,10 +178,31 @@ function AuthenticatedJoinControls({
 }) {
   const navigate = useNavigate()
   const { session } = useSession()
+  const { db, status: dbStatus } = useSolidDatabase()
   const matrixAccess = usePodInterfaceAccess()
   const selectChat = useChatStore((state) => state.selectChat)
   const chatQuery = useLiveQuery(chatCollection)
   const chatRows = (chatQuery.data ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>
+  const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
+  const superAgent = useMemo(() => resolveUserSuperAgent(podBaseUrl), [podBaseUrl])
+  const superAgentAvailable = Boolean(superAgent)
+  const [accessWaitExpired, setAccessWaitExpired] = useState(false)
+  const waitingForMatrixAccess = !matrixAccess
+    && !accessWaitExpired
+    && (dbStatus === 'initializing' || dbStatus === 'idle')
+
+  useEffect(() => {
+    if (matrixAccess || (dbStatus !== 'initializing' && dbStatus !== 'idle')) {
+      setAccessWaitExpired(false)
+      return undefined
+    }
+    const timer = window.setTimeout(() => {
+      setAccessWaitExpired(true)
+    }, MATRIX_ACCESS_WAIT_TIMEOUT_MS)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [dbStatus, matrixAccess])
 
   const mountedRef = useRef(true)
   const redeemingRef = useRef(false)
@@ -162,6 +215,10 @@ function AuthenticatedJoinControls({
   chatRowsRef.current = chatRows
   const bringSuperAgentRef = useRef(bringSuperAgent)
   bringSuperAgentRef.current = bringSuperAgent
+  const superAgentRef = useRef(superAgent)
+  superAgentRef.current = superAgent
+  const dbReadyRef = useRef(Boolean(db && dbStatus === 'ready'))
+  dbReadyRef.current = Boolean(db && dbStatus === 'ready')
 
   useEffect(() => {
     mountedRef.current = true
@@ -178,13 +235,28 @@ function AuthenticatedJoinControls({
     }
 
     try {
+      const access = matrixAccessRef.current
+      if (!options?.silent && access && !access.get()) {
+        try {
+          await access.authorize()
+        } catch (authCause) {
+          if (!mountedRef.current) return
+          const message = authCause instanceof Error ? authCause.message : '空间授权未完成，请重试。'
+          setJoinState({ kind: 'error', message })
+          return
+        }
+      }
+
+      if (!mountedRef.current) return
+
+      const selectedSuperAgent = preview.allowSuperAgentJoin && bringSuperAgentRef.current
+        ? superAgentRef.current
+        : null
       const result = await redeemRoomInvite({
         issuerOrigin,
         token: normalizedToken,
-        input: {
-          bringSuperAgent: preview.allowSuperAgentJoin ? bringSuperAgentRef.current : false,
-        },
-        access: matrixAccessRef.current,
+        input: selectedSuperAgent ? { bringSuperAgent: selectedSuperAgent } : undefined,
+        access,
         sessionFetch: sessionFetchRef.current,
       })
 
@@ -205,8 +277,15 @@ function AuthenticatedJoinControls({
       const roomId = result.roomId || preview.roomId
       const roomName = result.roomName || preview.roomName
 
-      let selectedChatId: string | null = null
-      if (storageBinding && roomContainer && chatIri && threadIri && roomId) {
+      const existingRow = roomId
+        ? chatRowsRef.current.find((row) => (
+            readMatrixRoomId(row.metadata) === roomId
+            || sharedRoomIndexFromChat(row)?.roomId === roomId
+          )) ?? null
+        : null
+
+      let selectedChatId: string | null = existingRow?.id ?? null
+      if (!selectedChatId && storageBinding && roomContainer && chatIri && threadIri && roomId) {
         const reference: SharedRoomReference = {
           roomId,
           storageBinding,
@@ -215,14 +294,24 @@ function AuthenticatedJoinControls({
           threadIri,
           name: roomName,
         }
-        const saved = await rememberSharedRoom(reference, chatRowsRef.current)
-        selectedChatId = saved.id
+        if (dbReadyRef.current) {
+          try {
+            const saved = await rememberSharedRoom(reference, chatRowsRef.current)
+            selectedChatId = saved.id
+          } catch {
+            setPendingSharedRoomJoin(reference)
+          }
+        } else {
+          setPendingSharedRoomJoin(reference)
+        }
       }
 
       if (!mountedRef.current) return
 
       if (selectedChatId) {
-        markInviteJoinBannerPending(selectedChatId)
+        if (!existingRow) {
+          markInviteJoinBannerPending(selectedChatId)
+        }
         selectChat(selectedChatId)
       }
 
@@ -243,6 +332,9 @@ function AuthenticatedJoinControls({
 
   // Auto-redeem once after returning from login/register when auto_grant matches pendingAutoJoinToken.
   useEffect(() => {
+    if (waitingForMatrixAccess) {
+      return
+    }
     if (!normalizedToken || preview.status !== 'active' || preview.joinMode !== 'auto_grant') {
       return
     }
@@ -255,7 +347,7 @@ function AuthenticatedJoinControls({
     autoRedeemAttemptedRef.current = normalizedToken
     clearPendingAutoJoinToken()
     void handleRedeem()
-  }, [handleRedeem, normalizedToken, preview.joinMode, preview.status])
+  }, [handleRedeem, normalizedToken, preview.joinMode, preview.status, waitingForMatrixAccess])
 
   // Lightweight polling while awaiting owner approval, cleanly stopped on unmount or state change.
   useEffect(() => {
@@ -294,14 +386,24 @@ function AuthenticatedJoinControls({
   return (
     <div className="space-y-3">
       {preview.allowSuperAgentJoin ? (
-        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-xs">
+        <label
+          className={`flex min-h-11 items-center gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-xs ${
+            superAgentAvailable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+          }`}
+        >
           <input
             type="checkbox"
-            checked={bringSuperAgent}
+            checked={superAgentAvailable && bringSuperAgent}
+            disabled={!superAgentAvailable}
             onChange={(event) => setBringSuperAgent(event.target.checked)}
-            className="h-4 w-4 rounded border-border accent-primary"
+            className="h-4 w-4 rounded border-border accent-primary disabled:cursor-not-allowed"
           />
-          <span className="text-foreground">同时携带我的 AI 助手加入群聊</span>
+          <span className="text-foreground">
+            同时携带我的 AI 助手加入群聊
+            {!superAgentAvailable ? (
+              <span className="ml-1 text-[11px] text-muted-foreground">（尚未就绪）</span>
+            ) : null}
+          </span>
         </label>
       ) : null}
 
@@ -314,13 +416,18 @@ function AuthenticatedJoinControls({
       <Button
         type="button"
         className="h-11 w-full text-sm font-medium"
-        disabled={joinState.kind === 'joining'}
+        disabled={joinState.kind === 'joining' || waitingForMatrixAccess}
         onClick={() => void handleRedeem()}
       >
         {joinState.kind === 'joining' ? (
           <>
             <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
             正在加入…
+          </>
+        ) : waitingForMatrixAccess ? (
+          <>
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+            正在准备空间授权…
           </>
         ) : (
           '立即加入群聊'

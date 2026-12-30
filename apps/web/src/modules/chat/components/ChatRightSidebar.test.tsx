@@ -95,7 +95,7 @@ describe('ChatRightSidebar (聊天信息)', () => {
 
   it('stars and mutes the conversation', async () => {
     render(<ChatRightSidebar />)
-    fireEvent.click(screen.getByRole('switch', { name: '标星' }))
+    fireEvent.click(screen.getByRole('switch', { name: '收藏' }))
     await waitFor(() => expect(updateChat).toHaveBeenCalledWith({ id: 'chat-1', starred: true }))
     fireEvent.click(screen.getByRole('switch', { name: '免打扰' }))
     await waitFor(() => expect(updateChat).toHaveBeenCalledWith({ id: 'chat-1', muted: true }))
@@ -114,7 +114,7 @@ describe('ChatRightSidebar (聊天信息)', () => {
     identityState.value = identity('assistant', { isSecretary: true })
     render(<ChatRightSidebar />)
     expect(screen.queryByText('删除会话…')).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: '标星' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '收藏' })).not.toBeInTheDocument()
   })
 
   it('shows the 这次运行 group for a coding tool', () => {
@@ -148,7 +148,10 @@ describe('ChatRightSidebar (聊天信息)', () => {
       },
     })
     const { unmount } = render(<ChatRightSidebar />)
-    expect(screen.getByText('invite-links:书店活动组')).toBeInTheDocument()
+    const inviteSection = screen.getByText('invite-links:书店活动组')
+    const groupNameRow = screen.getByText('群名称')
+    expect(inviteSection).toBeInTheDocument()
+    expect(inviteSection.compareDocumentPosition(groupNameRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     unmount()
 
     state.inviteLinksRequest = 2

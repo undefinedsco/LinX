@@ -173,10 +173,12 @@ describe('PrimaryLayout', () => {
     render(<PrimaryLayout microAppId="chat" />)
 
     expect(screen.getByLabelText('聊天')).toBeTruthy()
-    expect(screen.getByLabelText('项目')).toBeTruthy()
+    expect(screen.getByLabelText(/收件箱/)).toBeTruthy()
     expect(screen.getByLabelText('联系人')).toBeTruthy()
     expect(screen.getByLabelText('文件')).toBeTruthy()
     expect(screen.getByLabelText('收藏')).toBeTruthy()
+    expect(screen.getByLabelText('我')).toBeTruthy()
+    expect(screen.queryByLabelText('项目')).toBeNull()
   })
 
   it('has no 我的 AI entry in the rail', () => {
@@ -318,13 +320,14 @@ describe('PrimaryLayout', () => {
       render(<PrimaryLayout microAppId="files" />)
       expect(screen.queryByTestId('micro-app-list-panel')).toBeNull()
       expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
-      // Phone width: the side rail becomes the 3-tab mobile bottom bar (对话 / 文件 / 项目).
+      // Phone width: the side rail becomes the 4-tab mobile bottom bar (对话 / 文件 / 收件箱 / 我).
       expect(screen.queryByTestId('primary-profile-avatar-slot')).toBeNull()
       const tabBar = screen.getByRole('navigation', { name: '主导航' })
       expect(within(tabBar).getByRole('button', { name: '文件' })).toHaveAttribute('aria-current', 'page')
       expect(within(tabBar).getByRole('button', { name: '对话' })).toBeTruthy()
-      fireEvent.click(within(tabBar).getByRole('button', { name: '项目，2 项待处理' }))
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'projects' } })
+      expect(within(tabBar).getByRole('button', { name: '我' })).toBeTruthy()
+      fireEvent.click(within(tabBar).getByRole('button', { name: '收件箱，2 项待处理' }))
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
     } finally {
       Object.defineProperty(window, 'matchMedia', {
         writable: true,
@@ -435,19 +438,19 @@ describe('PrimaryLayout', () => {
       // Level-1 mobile chat list merges into a single header owned by ChatListPane (no outer shell head).
       expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
       expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
-      // Mobile top header renders the bell inbox trigger next to the overflow menu.
-      fireEvent.click(screen.getByRole('button', { name: '收件箱' }))
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
-      // Pending approvals (mocked as 2) appear solely on the 项目 tab red badge, not in the top strip.
+      // Pending approvals (mocked as 2) appear on the 收件箱 tab red badge, with no duplicate top bell.
       expect(screen.queryByTestId('mobile-task-status-strip')).toBeNull()
       const badge = screen.getByTestId('compact-inbox-badge')
       expect(badge).toHaveTextContent('2')
       expect(badge.className).toContain('bg-destructive')
+      fireEvent.click(screen.getByRole('button', { name: '收件箱，2 项待处理' }))
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'inbox' } })
 
       act(() => {
         useChatStore.setState({ selectedChatId: '__secretary__/index.ttl#this' })
       })
       expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '更多功能与设备' })).toBeNull()
 
       act(() => {
         useChatStore.setState({ selectedChatId: null })

@@ -8,12 +8,20 @@ import { useWorkbenchDialogs } from '../workbench-dialogs'
 
 const tools = { webSearch: false, setWebSearch: vi.fn(), imageGeneration: false, setImageGeneration: vi.fn() }
 
-function Harness({ toolOverrides, identity }: { toolOverrides?: Partial<typeof tools>; identity?: ConversationIdentity } = {}) {
+function Harness({
+  toolOverrides,
+  identity,
+  composerProps,
+}: {
+  toolOverrides?: Partial<typeof tools>
+  identity?: ConversationIdentity
+  composerProps?: Parameters<typeof Composer>[0]
+} = {}) {
   const runtime = useLocalRuntime({ run: async () => ({ content: [{ type: 'text', text: 'ok' }] }) })
   const body = (
     <ComposerToolsContext.Provider value={{ ...tools, ...toolOverrides }}>
       <AssistantRuntimeProvider runtime={runtime}>
-        <ThreadPrimitive.Root><Composer /></ThreadPrimitive.Root>
+        <ThreadPrimitive.Root><Composer {...composerProps} /></ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </ComposerToolsContext.Provider>
   )
@@ -106,6 +114,20 @@ describe('Composer tools', () => {
     fireEvent.click(within(panel).getByRole('button', { name: '生成图片' }))
     expect(tools.setImageGeneration).toHaveBeenCalledWith(true)
     expect(screen.queryByTestId('composer-plus-panel')).not.toBeInTheDocument()
+  })
+
+  it('uses the updated default composer placeholder while preserving disabled, imageGeneration, and explicit overrides', () => {
+    const { rerender } = render(<Harness />)
+    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '随时提问，@ 可提及，/ 可执行操作')
+
+    rerender(<Harness composerProps={{ placeholder: '自定义占位提示' }} />)
+    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '自定义占位提示')
+
+    rerender(<Harness toolOverrides={{ imageGeneration: true }} />)
+    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '描述想要的图片')
+
+    rerender(<Harness composerProps={{ disabled: true, disabledReason: '暂不可用' }} />)
+    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '暂不可用')
   })
 
   it('swaps mobile + button for 发送 while typing and hides desktop box clutter', () => {

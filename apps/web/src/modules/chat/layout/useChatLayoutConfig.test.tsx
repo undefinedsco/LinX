@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockUseChatList = vi.fn()
 const mockUseThreadList = vi.fn()
+const mockUseHostSessionsCatalog = vi.fn()
 const storeState = {
   selectedChatId: null as string | null,
   selectedThreadId: null as string | null,
@@ -25,6 +26,14 @@ vi.mock('../collections', () => ({
   useThreadList: () => mockUseThreadList(),
 }))
 
+vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => mockUseHostSessionsCatalog(),
+  }
+})
+
 vi.mock('../data/shared-room-runtime', () => ({
   isSharedRoomChatRow: () => false,
 }))
@@ -41,6 +50,7 @@ describe('useChatLayoutConfig', () => {
     storeState.selectedThreadId = null
     mockUseChatList.mockReturnValue({ data: [] })
     mockUseThreadList.mockReturnValue({ data: [] })
+    mockUseHostSessionsCatalog.mockReturnValue({ entries: [], isLoading: false, isError: false, isFetching: false, hasResolved: true, refetch: vi.fn() })
   })
 
   it('sets hideHeaderOnCompact on Level 1 chat list and Level 2 worker list, and clears it on Level 3', () => {
@@ -81,6 +91,32 @@ describe('useChatLayoutConfig', () => {
     expect(renderHook(() => useChatLayoutConfig()).result.current.hideHeaderOnCompact).toBe(false)
 
     storeState.selectedChatId = 'chat-1'
+    expect(renderHook(() => useChatLayoutConfig()).result.current.hideHeaderOnCompact).toBe(false)
+  })
+
+  it('hides compact outer header for Zero-Pod catalog harness Level 2 views', () => {
+    mockUseChatList.mockReturnValue({ data: [] })
+    mockUseHostSessionsCatalog.mockReturnValue({
+      entries: [{
+        sessionKey: 'sess-1',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        title: 'Debug CI',
+        updatedAt: '2026-12-30T10:00:00.000Z',
+        deviceOnline: true,
+      }],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    })
+
+    storeState.selectedChatId = 'host-harness:codex'
+    storeState.selectedThreadId = null
+    expect(renderHook(() => useChatLayoutConfig()).result.current.hideHeaderOnCompact).toBe(true)
+
+    storeState.selectedThreadId = 'sess-1'
     expect(renderHook(() => useChatLayoutConfig()).result.current.hideHeaderOnCompact).toBe(false)
   })
 })
