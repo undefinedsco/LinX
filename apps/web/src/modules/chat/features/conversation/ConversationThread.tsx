@@ -9,6 +9,7 @@ import { TailDecisions } from './cards/TailDecisions'
 import { Composer } from './ui/Composer'
 import { AssistantMessage, SystemMessage, UserMessage } from './ui/Messages'
 import { useAskLinxIntoComposer } from './useAskLinxIntoComposer'
+import { useConversationDraft } from './useConversationDraft'
 import { CONVERSATION_STREAM_CLASS } from './ui/wechat-styles'
 
 /** Scrolls to a message the person jumped to from search, then lets go of the anchor. */
@@ -39,6 +40,7 @@ export function ConversationThread({
   pendingComposerDraft,
   onComposerDraftApplied,
   welcome,
+  draftAccountScope,
 }: {
   chatId: string
   threadId: string
@@ -51,10 +53,14 @@ export function ConversationThread({
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
   welcome?: InlineWelcome
+  draftAccountScope?: string
 }) {
   const aui = useAui()
   const identity = useOptionalConversationIdentity()
   const messageCount = useAuiState((state) => state.thread.messages.length)
+  const composerText = useAuiState((state) => state.composer.text)
+  const composerHasAttachments = useAuiState((state) => state.composer.attachments.length > 0)
+  const composerDictating = useAuiState((state) => state.composer.dictation != null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const prevMessageCountRef = useRef(0)
   const [showHistorySpinner, setShowHistorySpinner] = useState(false)
@@ -90,6 +96,13 @@ export function ConversationThread({
     return undefined
   }, [messageCount])
   useMessageAnchor()
+  const draftScope = draftAccountScope ? { accountScope: draftAccountScope, chatId, threadId } : null
+  useConversationDraft({
+    scope: draftScope,
+    text: composerText,
+    setText: (value) => aui.composer().setText(value),
+    suspended: Boolean(pendingComposerDraft) || composerHasAttachments || composerDictating,
+  })
   const citation = useAskLinxIntoComposer(chatId)
   const handledDraft = useRef<PendingComposerDraft | null>(null)
   useEffect(() => {

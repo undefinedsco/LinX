@@ -48,6 +48,8 @@ export interface ConversationSurfaceProps {
   welcome?: InlineWelcome
   /** The runtime moved new messages to a successor internal thread (see chat-threads.ts). */
   onSendThreadChanged?: (threadId: string) => void
+  /** Account scope for the local composer draft; omitted disables draft persistence. */
+  draftAccountScope?: string
 }
 
 export function ConversationSurface(props: ConversationSurfaceProps) {
@@ -241,7 +243,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
         <StopStateContext.Provider value={stopState}>
           <ComposerToolsContext.Provider value={composerTools}>
           <AssistantRuntimeProvider runtime={assistantRuntime}>
-            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
+            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} draftAccountScope={props.draftAccountScope} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
             <ConversationDialogs
               session={props.session}
               db={runtime.db}
