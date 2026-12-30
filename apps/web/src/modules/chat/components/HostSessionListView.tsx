@@ -29,6 +29,7 @@ import {
   filterHostSessionThreads,
   formatHostSessionRelativeTime,
   listHostSessionThreads,
+  readHostHarnessRecord,
   type HostSessionMetadataCandidate,
   type HostSessionStatus,
 } from '../domain/host-session-chat'
@@ -193,7 +194,9 @@ export function HostSessionListView({
               const relativeTime = formatHostSessionRelativeTime(session.updatedAt)
               const locationSubtitle = [session.folderName, session.gitBranch].filter(Boolean).join(' · ')
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
-              const badgeKind = getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(rawThreadById.get(session.id)))
+              const rawThread = rawThreadById.get(session.id)
+              const deviceOffline = readHostHarnessRecord(rawThread?.metadata)?.deviceOnline === false
+              const badgeKind = getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(rawThread))
               const toggleLabel = session.starred ? '取消收藏' : '收藏'
 
               const row = (
@@ -259,6 +262,14 @@ export function HostSessionListView({
                           <span className="text-[11px] text-muted-foreground/60">{session.gitBranch}</span>
                         ) : '暂无消息'}
                       </span>
+                      {deviceOffline ? (
+                        <span
+                          data-testid="host-session-offline-badge"
+                          className="inline-flex shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"
+                        >
+                          离线
+                        </span>
+                      ) : null}
                       {badgeKind ? (
                         <HostSessionStatusBadge kind={badgeKind} />
                       ) : statusDotClass ? (

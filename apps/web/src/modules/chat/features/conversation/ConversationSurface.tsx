@@ -156,7 +156,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     append: async () => undefined,
   }), [agent, cacheThreadId, isSharedRoom, selectedChatId, toRepository, webId])
 
-  useConversationUpdates(runtime.conversation, agent, refreshFromPod, isSharedRoom && firstLoadDone)
+  useConversationUpdates(runtime.conversation, agent, refreshFromPod, (isSharedRoom || runtime.isHostHarness) && firstLoadDone)
   const { isOnline: online, synchronize } = useChatConnectivity({
     podBaseUrl,
     sessionFetch,
@@ -202,6 +202,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
       <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} onRetryHostSessionContinuation={retryHostContinuation} />
+      {runtime.hostSessionOfflineNotice ? <div role="status" data-testid="host-session-offline-notice" className="mx-3 mt-2 shrink-0 rounded-lg border border-border/60 bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{runtime.hostSessionOfflineNotice}</div> : null}
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>

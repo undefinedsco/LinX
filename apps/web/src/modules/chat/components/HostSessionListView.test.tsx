@@ -165,6 +165,40 @@ describe('HostSessionListView', () => {
     expect(rows[2].querySelector('[data-testid="host-session-status-badge"]')).toBeNull()
   })
 
+  it('renders 离线 badge only when deviceOnline is explicitly false', () => {
+    const threads: HostSessionMetadataCandidate[] = [
+      {
+        id: 'hs_offline',
+        title: '离线会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', deviceOnline: false, updatedAt: '2026-12-28T09:00:00.000Z' } } },
+      },
+      {
+        id: 'hs_online',
+        title: '在线会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', deviceOnline: true, updatedAt: '2026-12-28T08:00:00.000Z' } } },
+      },
+      {
+        id: 'hs_unknown',
+        title: '旧会话',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', updatedAt: '2026-12-28T07:00:00.000Z' } } },
+      },
+    ]
+
+    render(
+      <HostSessionListView
+        chatTitle="Worker Surface"
+        threads={threads}
+        onBack={vi.fn()}
+        onSelectThread={vi.fn()}
+      />,
+    )
+
+    const rows = screen.getAllByTestId('host-session-row')
+    expect(rows[0].querySelector('[data-testid="host-session-offline-badge"]')?.textContent).toBe('离线')
+    expect(rows[1].querySelector('[data-testid="host-session-offline-badge"]')).toBeNull()
+    expect(rows[2].querySelector('[data-testid="host-session-offline-badge"]')).toBeNull()
+  })
+
   it('filters client-side by title/folder/branch and clears on Escape', () => {
     const threads = Array.from({ length: 10 }, (_, idx) => makeSession(idx + 1))
     render(
