@@ -165,6 +165,9 @@ export interface HostHarnessConversationOptions {
   /** Optional zero-Pod sessionKey override; falls back to `threadId`. */
   sessionKey?: string | null
   deviceId?: string | null
+  harnessId?: string | null
+  nativeSessionId?: string | null
+  cwd?: string | null
   webrtcSupported?: boolean
   transportRouter?: HostClientTransportRouter
   podBaseUrl: string
@@ -400,6 +403,17 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+async function readJsonSafely(response: Response): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = await response.json()
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
 }
 
 function extractErrorDetails(payload: Record<string, unknown> | null): {
@@ -721,6 +735,8 @@ export function createHostHarnessConversation(
           limit: 50,
           signal: controller.signal,
           deviceId: options.deviceId?.trim() || undefined,
+          harnessId: options.harnessId?.trim() || undefined,
+          nativeSessionId: options.nativeSessionId?.trim() || undefined,
           webrtcSupported: options.webrtcSupported === true,
           transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
           onTransportMode: (mode) => options.onTransportModeChange?.(mode),
@@ -811,10 +827,23 @@ export function createHostHarnessConversation(
       session,
     }
     const continuePath = `/api/host-sessions/${encodeURIComponent(threadId)}/continue`
+    const canUseTypedContinue = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
     const { response, mode: transportMode } = await router.request(transportTarget, {
       method: 'POST',
       path: continuePath,
       body: { prompt, mode, waitMs },
+      ...(canUseTypedContinue
+        ? {
+            op: 'continue' as const,
+            payload: {
+              harnessId: options.harnessId!.trim(),
+              nativeSessionId: options.nativeSessionId!.trim(),
+              prompt,
+              mode,
+              ...(options.cwd?.trim() ? { cwd: options.cwd.trim() } : {}),
+            },
+          }
+        : {}),
       signal,
     })
     options.onTransportModeChange?.(transportMode)
@@ -852,8 +881,6 @@ export function createHostHarnessConversation(
       }
 
       const pollUrl = resolvePollUrl(gatewayOrigin, payload)
-      const pollParsed = new URL(pollUrl)
-      const pollPath = `${pollParsed.pathname}${pollParsed.search}`
       const deadline = Date.now() + pollTimeoutMs
       yield { type: 'progress_update', text: '宿主机正在处理中，等待回复…' }
 
@@ -864,13 +891,17 @@ export function createHostHarnessConversation(
         const remainingMs = Math.max(0, deadline - Date.now())
         await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
 
-        const { response: pollResponse, mode: pollMode } = await router.request(transportTarget, {
+        // `/api/host-sessions/jobs/:jobId` is a cloud-broker endpoint owned by
+        // the Xpod gateway — never route it through the host-side WebRTC peer.
+        const pollResponse = await session.fetch(pollUrl, {
           method: 'GET',
-          path: pollPath,
-          signal,
+          headers: {
+            Accept: 'application/json',
+            'X-Xpod-Pod-Url': podBaseUrl,
+          },
+          ...(signal ? { signal } : {}),
         })
-        options.onTransportModeChange?.(pollMode)
-        const pollPayload = parseMetadataRecord(pollResponse.body)
+        const pollPayload = await readJsonSafely(pollResponse)
         if (signal?.aborted) throw createAbortError()
         if (pollResponse.status === 409) {
           const details = extractErrorDetails(pollPayload)
@@ -987,6 +1018,8 @@ export function createHostHarnessConversation(
             after,
             limit: 50,
             deviceId: options.deviceId?.trim() || undefined,
+            harnessId: options.harnessId?.trim() || undefined,
+            nativeSessionId: options.nativeSessionId?.trim() || undefined,
             webrtcSupported: options.webrtcSupported === true,
             transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
             onTransportMode: (mode) => options.onTransportModeChange?.(mode),

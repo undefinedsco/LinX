@@ -9,6 +9,7 @@ import {
   WebRtcDirectTransport,
   splitRpcPayloadIntoFrames,
   type HostClientTransport,
+  type HostRpcRequest,
   type HostTransportTarget,
   type WebRtcDataChannelLike,
   type WebRtcPeerConnectionLike,
@@ -117,37 +118,52 @@ function makeTarget(fetchMock: typeof fetch, overrides: Partial<HostTransportTar
   }
 }
 
-describe('host-session-transport', () => {
+function makeReadMessagesReq(overrides: Partial<HostRpcRequest> = {}): HostRpcRequest {
+  return {
+    method: 'GET',
+    path: '/api/host-sessions/codex%3Adev-mini-1%3As1/messages',
+    op: 'read_messages',
+    payload: { harnessId: 'codex', nativeSessionId: 's1', limit: 50 },
+    ...overrides,
+  }
+}
+
+describe('host-session-transport (xpod#527 wire schema)', () => {
   beforeEach(() => {
     vi.useRealTimers()
   })
 
-  it('splits and reassembles >48 KiB UTF-8 JSON payloads symmetrically without corrupting CJK text', () => {
+  it('splits and reassembles >48 KiB UTF-8 JSON payloads with { type: "chunk", id, seq, total, data } (no base64)', () => {
     const bigText = '你好世界🚀'.repeat(12_000)
-    const serialized = JSON.stringify({ type: 'rpc_response', id: 'big-1', status: 200, body: { text: bigText } })
+    const serialized = JSON.stringify({ type: 'rpc_response', id: 'big-1', ok: true, result: { text: bigText } })
     const byteLength = new TextEncoder().encode(serialized).byteLength
     expect(byteLength).toBeGreaterThan(HOST_WEBRTC_WIRE.CHUNK_SIZE_BYTES)
 
     const frames = splitRpcPayloadIntoFrames('big-1', serialized)
     expect(frames.length).toBeGreaterThan(1)
+    const firstEnvelope = JSON.parse(frames[0]) as { type: string; seq: number; total: number; data: string }
+    expect(firstEnvelope.type).toBe('chunk')
+    expect(firstEnvelope.seq).toBe(0)
+    expect(firstEnvelope.total).toBe(frames.length)
+    // Raw UTF-8 slice (not base64) starts with JSON object brace.
+    expect(firstEnvelope.data.startsWith('{"type":"rpc_response"')).toBe(true)
 
     const reassembler = new HostRpcChunkReassembler()
     let assembled: string | null = null
-    // Deliver out of order to confirm index-ordered reassembly.
     for (const raw of [...frames].reverse()) {
-      const parsed = JSON.parse(raw)
-      const frame = HOST_WEBRTC_WIRE.decodeRpcFrame(parsed)
+      const frame = HOST_WEBRTC_WIRE.decodeRpcFrame(JSON.parse(raw))
       expect(frame.kind).toBe('chunk')
       if (frame.kind === 'chunk') {
         assembled = reassembler.push(frame)
       }
     }
     expect(assembled).toBe(serialized)
-    expect(JSON.parse(assembled!).body.text).toBe(bigText)
+    expect(JSON.parse(assembled!).result.text).toBe(bigText)
   })
 
-  it('routes directly over WebRTC when webrtcSupported: true, reuses per-device connection, and skips relay', async () => {
+  it('routes typed read_messages over WebRTC, reads hostCandidates, reuses connection, and skips relay', async () => {
     const createdPcs: FakePeerConnection[] = []
+    const observedOutbound: Array<{ type: string; op: string; payload: Record<string, unknown> }> = []
     const webrtc = new WebRtcDirectTransport({
       openTimeoutMs: 2_500,
       pollIntervalMs: 10,
@@ -155,15 +171,16 @@ describe('host-session-transport', () => {
         const pc = new FakePeerConnection()
         createdPcs.push(pc)
         pc.dc.onSend = (raw) => {
-          const parsed = JSON.parse(raw) as { id: string; path: string }
-          if (parsed.path.includes('/messages')) {
-            pc.dc.triggerMessage(JSON.stringify({
-              type: 'rpc_response',
-              id: parsed.id,
-              status: 200,
-              body: { messages: [{ key: 'm1', role: 'assistant', content: 'via-webrtc', createdAt: '2026-12-30T00:00:00Z' }] },
-            }))
-          }
+          const parsed = JSON.parse(raw) as { id: string; type: string; op: string; payload: Record<string, unknown> }
+          observedOutbound.push(parsed)
+          pc.dc.triggerMessage(JSON.stringify({
+            type: 'rpc_response',
+            id: parsed.id,
+            ok: true,
+            result: {
+              messages: [{ key: 'm1', role: 'assistant', content: 'via-webrtc', createdAt: '2026-12-30T00:00:00Z' }],
+            },
+          }))
         }
         return pc
       },
@@ -184,7 +201,7 @@ describe('host-session-transport', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) {
-        return jsonResponse({ signalId: 'sig-1' }, 201)
+        return jsonResponse({ signalId: 'sig-1', deviceId: 'dev-mini-1', status: 'pending' }, 201)
       }
       if (url.includes('/webrtc/sessions/sig-1/candidates')) {
         return jsonResponse({ ok: true }, 200)
@@ -192,33 +209,42 @@ describe('host-session-transport', () => {
       if (url.includes('/webrtc/sessions/sig-1')) {
         setTimeout(() => createdPcs[0]?.dc.triggerOpen(), 5)
         return jsonResponse({
+          signalId: 'sig-1',
+          deviceId: 'dev-mini-1',
           status: 'answered',
           answer: { type: 'answer', sdp: 'v=0\r\nfake-answer\r\n' },
-          candidates: [{ candidate: 'candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host' }],
+          clientCandidates: [],
+          hostCandidates: [{ candidate: 'candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host' }],
         }, 200)
       }
       throw new Error(`Unexpected relay HTTP call: ${url}`)
     }) as unknown as typeof fetch
 
     const target = makeTarget(fetchMock)
-    const first = await router.request(target, { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const first = await router.request(target, makeReadMessagesReq())
     expect(first.mode).toBe('webrtc')
     expect(HOST_TRANSPORT_MODE_LABELS[first.mode]).toBe('局域网直连')
     expect(router.getActiveMode('dev-mini-1')).toBe('webrtc')
     expect(modeListener).toHaveBeenCalledTimes(1)
     expect(createdPcs[0].createdLabel).toBe(HOST_WEBRTC_WIRE.DATA_CHANNEL_LABEL)
+    expect(createdPcs[0].addedCandidates).toHaveLength(1)
+    expect(observedOutbound[0]).toMatchObject({
+      type: 'rpc_request',
+      op: 'read_messages',
+      payload: { harnessId: 'codex', nativeSessionId: 's1', limit: 50 },
+    })
     expect(relaySpy).not.toHaveBeenCalled()
 
-    // Second request reuses cached peer connection (no new signaling or PC creation).
-    const second = await router.request(target, { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const second = await router.request(target, makeReadMessagesReq())
     expect(second.mode).toBe('webrtc')
     expect(createdPcs).toHaveLength(1)
     expect(relaySpy).not.toHaveBeenCalled()
 
-    // Disposing tears down the cached peer connection and clears active mode.
     router.dispose('dev-mini-1')
     expect(createdPcs[0].closed).toBe(true)
     expect(createdPcs[0].dc.closed).toBe(true)
+    expect(createdPcs[0].dc.onmessage).toBeNull()
+    expect(createdPcs[0].onicecandidate).toBeNull()
     expect(router.getActiveMode('dev-mini-1')).toBeNull()
   })
 
@@ -228,14 +254,8 @@ describe('host-session-transport', () => {
     const router = new HostClientTransportRouter([webrtc, new CloudRelayHttpTransport()])
 
     const fetchMock = vi.fn(async () => jsonResponse({ ok: true, sessions: [] }, 200)) as unknown as typeof fetch
-    const resAbsent = await router.request(
-      makeTarget(fetchMock, { webrtcSupported: undefined }),
-      { method: 'GET', path: '/api/host-sessions/s1/messages' },
-    )
-    const resFalse = await router.request(
-      makeTarget(fetchMock, { webrtcSupported: false }),
-      { method: 'GET', path: '/api/host-sessions/s1/messages' },
-    )
+    const resAbsent = await router.request(makeTarget(fetchMock, { webrtcSupported: undefined }), makeReadMessagesReq())
+    const resFalse = await router.request(makeTarget(fetchMock, { webrtcSupported: false }), makeReadMessagesReq())
     expect(resAbsent.mode).toBe('relay')
     expect(resFalse.mode).toBe('relay')
     expect(HOST_TRANSPORT_MODE_LABELS[resFalse.mode]).toBe('云端中继')
@@ -243,11 +263,13 @@ describe('host-session-transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('passes domain errors (409 session_busy, 400 takeover_unsupported, 403) straight through without relay fallback', async () => {
+  it('maps { ok: false, error: { code, message } } domain errors straight through without relay fallback', async () => {
     const domainCases = [
-      { status: 409, body: { error: { code: 'session_busy' } } },
-      { status: 400, body: { error: { code: 'takeover_unsupported' } } },
-      { status: 403, body: { error: { code: 'forbidden' } } },
+      { code: 'session_busy', message: 'busy', expectedStatus: 409 },
+      { code: 'invalid_request', message: 'bad', expectedStatus: 400 },
+      { code: 'unsupported_op', message: 'nope', expectedStatus: 400 },
+      { code: 'takeover_unsupported', message: 'no takeover', expectedStatus: 400 },
+      { code: 'execution_failed', message: 'boom', expectedStatus: 500 },
     ]
     for (const domainCase of domainCases) {
       let pc!: FakePeerConnection
@@ -260,41 +282,46 @@ describe('host-session-transport', () => {
             pc.dc.triggerMessage(JSON.stringify({
               type: 'rpc_response',
               id: parsed.id,
-              status: domainCase.status,
-              body: domainCase.body,
+              ok: false,
+              error: { code: domainCase.code, message: domainCase.message },
             }))
           }
           return pc
         },
       })
       const relaySpy = vi.fn()
-      const relay: HostClientTransport = {
-        id: 'cloud-relay-http',
-        priority: 90,
-        mode: 'relay',
-        supports: () => true,
-        request: relaySpy,
-        dispose: vi.fn(),
-      }
-      const router = new HostClientTransportRouter([webrtc, relay])
+      const router = new HostClientTransportRouter([
+        webrtc,
+        {
+          id: 'cloud-relay-http',
+          priority: 90,
+          mode: 'relay',
+          supports: () => true,
+          request: relaySpy,
+          dispose: vi.fn(),
+        },
+      ])
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url.endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) {
+        if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) {
           return jsonResponse({ signalId: 'sig-domain' }, 201)
         }
         setTimeout(() => pc.dc.triggerOpen(), 2)
-        return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, candidates: [] }, 200)
+        return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] }, 200)
       }) as unknown as typeof fetch
 
       const result = await router.request(makeTarget(fetchMock), {
         method: 'POST',
         path: '/api/host-sessions/s1/continue',
-        body: { prompt: 'hi', mode: 'takeover' },
+        op: 'continue',
+        payload: { harnessId: 'codex', nativeSessionId: 's1', prompt: 'hi', mode: 'takeover' },
       })
       expect(result.mode).toBe('webrtc')
-      expect(result.response.status).toBe(domainCase.status)
+      expect(result.response.status).toBe(domainCase.expectedStatus)
       expect(result.response.ok).toBe(false)
-      expect(result.response.body).toEqual(domainCase.body)
+      expect(result.response.body).toEqual({
+        error: { code: domainCase.code, message: domainCase.message },
+        message: domainCase.message,
+      })
       expect(relaySpy).not.toHaveBeenCalled()
       router.dispose()
     }
@@ -311,7 +338,6 @@ describe('host-session-transport', () => {
       dispose: vi.fn(),
     }
 
-    // 1. Open timeout
     const timeoutPc = new FakePeerConnection()
     const timeoutRouter = new HostClientTransportRouter([
       new WebRtcDirectTransport({ openTimeoutMs: 30, pollIntervalMs: 100, createPeerConnection: () => timeoutPc }),
@@ -320,13 +346,12 @@ describe('host-session-transport', () => {
     const timeoutFetch = vi.fn(async (input: RequestInfo | URL) => (
       String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)
         ? jsonResponse({ signalId: 'sig-timeout' }, 201)
-        : jsonResponse({ status: 'pending' }, 200)
+        : jsonResponse({ status: 'pending', hostCandidates: [] }, 200)
     )) as unknown as typeof fetch
-    const r1 = await timeoutRouter.request(makeTarget(timeoutFetch), { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const r1 = await timeoutRouter.request(makeTarget(timeoutFetch), makeReadMessagesReq())
     expect(r1.mode).toBe('relay')
     expect(timeoutPc.closed).toBe(true)
 
-    // 2. ICE failure
     const icePc = new FakePeerConnection()
     const iceRouter = new HostClientTransportRouter([
       new WebRtcDirectTransport({ openTimeoutMs: 2_500, pollIntervalMs: 50, createPeerConnection: () => icePc }),
@@ -337,13 +362,12 @@ describe('host-session-transport', () => {
         setTimeout(() => icePc.setIceState('failed'), 5)
         return jsonResponse({ signalId: 'sig-ice' }, 201)
       }
-      return jsonResponse({ status: 'pending' }, 200)
+      return jsonResponse({ status: 'pending', hostCandidates: [] }, 200)
     }) as unknown as typeof fetch
-    const r2 = await iceRouter.request(makeTarget(iceFetch), { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const r2 = await iceRouter.request(makeTarget(iceFetch), makeReadMessagesReq())
     expect(r2.mode).toBe('relay')
     expect(icePc.closed).toBe(true)
 
-    // 3. DataChannel close mid-request
     const closePc = new FakePeerConnection()
     closePc.dc.onSend = () => {
       setTimeout(() => closePc.dc.triggerClose(), 5)
@@ -357,9 +381,9 @@ describe('host-session-transport', () => {
         return jsonResponse({ signalId: 'sig-close' }, 201)
       }
       setTimeout(() => closePc.dc.triggerOpen(), 2)
-      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, candidates: [] }, 200)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] }, 200)
     }) as unknown as typeof fetch
-    const r3 = await closeRouter.request(makeTarget(closeFetch), { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const r3 = await closeRouter.request(makeTarget(closeFetch), makeReadMessagesReq())
     expect(r3.mode).toBe('relay')
     expect(closePc.closed).toBe(true)
     expect(relaySpy).toHaveBeenCalledTimes(3)
@@ -378,8 +402,8 @@ describe('host-session-transport', () => {
           const full = JSON.stringify({
             type: 'rpc_response',
             id: parsed.id,
-            status: 200,
-            body: { messages: [{ key: 'big', role: 'assistant', content: bigContent, createdAt: '2026-12-30T00:00:00Z' }] },
+            ok: true,
+            result: { messages: [{ key: 'big', role: 'assistant', content: bigContent, createdAt: '2026-12-30T00:00:00Z' }] },
           })
           const frames = splitRpcPayloadIntoFrames(parsed.id, full)
           expect(frames.length).toBeGreaterThan(1)
@@ -394,12 +418,108 @@ describe('host-session-transport', () => {
         return jsonResponse({ signalId: 'sig-chunk' }, 201)
       }
       setTimeout(() => pc.dc.triggerOpen(), 2)
-      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, candidates: [] }, 200)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] }, 200)
     }) as unknown as typeof fetch
 
-    const res = await router.request(makeTarget(fetchMock), { method: 'GET', path: '/api/host-sessions/s1/messages' })
+    const res = await router.request(makeTarget(fetchMock), makeReadMessagesReq())
     expect(res.mode).toBe('webrtc')
     expect((res.response.body as { messages: Array<{ content: string }> }).messages[0].content).toBe(bigContent)
     router.dispose()
+  })
+
+  it('aborts only caller A when A aborts during pending readyPromise without killing shared session for caller B', async () => {
+    let pc!: FakePeerConnection
+    const webrtc = new WebRtcDirectTransport({
+      openTimeoutMs: 2_500,
+      pollIntervalMs: 50,
+      createPeerConnection: () => {
+        pc = new FakePeerConnection()
+        pc.dc.onSend = (raw) => {
+          const parsed = JSON.parse(raw) as { id: string; payload: { nativeSessionId: string } }
+          pc.dc.triggerMessage(JSON.stringify({
+            type: 'rpc_response',
+            id: parsed.id,
+            ok: true,
+            result: { nativeSessionId: parsed.payload.nativeSessionId },
+          }))
+        }
+        return pc
+      },
+    })
+    const relaySpy = vi.fn()
+    const router = new HostClientTransportRouter([
+      webrtc,
+      {
+        id: 'cloud-relay-http',
+        priority: 90,
+        mode: 'relay',
+        supports: () => true,
+        request: relaySpy,
+        dispose: vi.fn(),
+      },
+    ])
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) {
+        return jsonResponse({ signalId: 'sig-shared' }, 201)
+      }
+      return jsonResponse({ status: 'pending', hostCandidates: [] }, 200)
+    }) as unknown as typeof fetch
+
+    const target = makeTarget(fetchMock)
+    const abortA = new AbortController()
+    const reqA = router.request(target, makeReadMessagesReq({
+      payload: { harnessId: 'codex', nativeSessionId: 'a' },
+      signal: abortA.signal,
+    }))
+    const reqB = router.request(target, makeReadMessagesReq({
+      payload: { harnessId: 'codex', nativeSessionId: 'b' },
+    }))
+
+    abortA.abort()
+    await expect(reqA).rejects.toMatchObject({ name: 'AbortError' })
+    expect(pc.closed).toBe(false)
+
+    pc.dc.triggerOpen()
+    const resB = await reqB
+    expect(resB.mode).toBe('webrtc')
+    expect(resB.response.body).toEqual({ nativeSessionId: 'b' })
+    expect(relaySpy).not.toHaveBeenCalled()
+    router.dispose()
+    expect(pc.dc.onmessage).toBeNull()
+    expect(pc.onicecandidate).toBeNull()
+  })
+
+  it('fails the RPC immediately on corrupt reassembled chunk JSON instead of waiting for request timeout', async () => {
+    let pc!: FakePeerConnection
+    const webrtc = new WebRtcDirectTransport({
+      pollIntervalMs: 5,
+      requestTimeoutMs: 5_000,
+      createPeerConnection: () => {
+        pc = new FakePeerConnection()
+        pc.dc.onSend = (raw) => {
+          const parsed = JSON.parse(raw) as { id: string }
+          pc.dc.triggerMessage(JSON.stringify({
+            type: 'chunk',
+            id: parsed.id,
+            seq: 0,
+            total: 1,
+            data: '{not-valid-json',
+          }))
+        }
+        return pc
+      },
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) {
+        return jsonResponse({ signalId: 'sig-corrupt' }, 201)
+      }
+      setTimeout(() => pc.dc.triggerOpen(), 2)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] }, 200)
+    }) as unknown as typeof fetch
+
+    await expect(
+      webrtc.request(makeTarget(fetchMock), makeReadMessagesReq({ id: 'corrupt-1' })),
+    ).rejects.toThrow('Failed to parse reassembled WebRTC RPC JSON.')
+    webrtc.dispose()
   })
 })

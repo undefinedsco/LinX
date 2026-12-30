@@ -23,20 +23,23 @@ export const HOST_TRANSPORT_MODE_LABELS: Readonly<Record<HostTransportMode, stri
 }
 
 /**
- * Single centralized wire-shape specification for `xpod` Track K1 WebRTC RPC.
- * Assumptions marked clearly pending final K1 confirmation:
- * - Signaling create: `POST /api/host-sessions/webrtc/sessions` -> `{ signalId, iceServers? }`
- * - Signaling poll:   `GET /api/host-sessions/webrtc/sessions/:signalId` -> `{ status?, answer?, candidates? }`
- * - Trickle ICE:      `POST /api/host-sessions/webrtc/sessions/:signalId/candidates` -> `{ candidate }`
- * - DC RPC request:   `{ type: 'rpc_request', id, method, path, query?, headers?, body? }`
- * - DC RPC response:  `{ type: 'rpc_response', id, status, headers?, body }`
- * - Chunk frame:      `{ type: 'rpc_chunk', id, index, total, data }` (base64 UTF-8 bytes, 48 KiB slices)
+ * Single centralized wire-shape specification locked to `undefinedsco/xpod#527`
+ * (`a52f4ac6245eb474be9ddfe9e63ff9296892ebf8`):
+ * - Signaling create: `POST /api/host-sessions/webrtc/sessions` `{ deviceId, offer: { type: "offer", sdp } }`
+ *                     -> `201 { signalId, deviceId, status: "pending", expiresAt, jobId }`
+ * - Signaling poll:   `GET /api/host-sessions/webrtc/sessions/:signalId`
+ *                     -> `{ signalId, deviceId, status: "pending" | "answered" | "expired", offer, answer?, clientCandidates, hostCandidates, createdAt, expiresAt }`
+ * - Trickle ICE:      `POST /api/host-sessions/webrtc/sessions/:signalId/candidates` `{ candidate }`
+ * - DC RPC request:   `{ type: "rpc_request", id, op: "read_messages" | "continue", payload }`
+ * - DC RPC response:  `{ type: "rpc_response", id, ok: true, result }`
+ *                   | `{ type: "rpc_response", id, ok: false, error: { code, message } }`
+ * - Chunk frame:      `{ type: "chunk", id, seq, total, data }` (UTF-8-safe JSON slices, 48 KiB = 49,152 bytes)
  */
 export const HOST_WEBRTC_WIRE = {
   DATA_CHANNEL_LABEL: 'xpod-host-rpc',
   OPEN_TIMEOUT_MS: 2_500,
   IDLE_TTL_MS: 5 * 60 * 1_000,
-  CHUNK_SIZE_BYTES: 48 * 1024,
+  CHUNK_SIZE_BYTES: 49_152,
   SIGNAL_POLL_INTERVAL_MS: 120,
   PARTIAL_REASSEMBLY_TTL_MS: 30_000,
   SIGNAL_CREATE_PATH: '/api/host-sessions/webrtc/sessions',
@@ -66,7 +69,7 @@ export const HOST_WEBRTC_WIRE = {
   parseSignalPollResponse: (payload: Record<string, unknown> | null): {
     status: string
     answer: RTCSessionDescriptionInit | null
-    candidates: RTCIceCandidateInit[]
+    hostCandidates: RTCIceCandidateInit[]
   } => {
     const rawAnswer = payload?.answer
     const answer = rawAnswer && typeof rawAnswer === 'object' && typeof (rawAnswer as RTCSessionDescriptionInit).sdp === 'string'
@@ -75,28 +78,50 @@ export const HOST_WEBRTC_WIRE = {
           sdp: (rawAnswer as RTCSessionDescriptionInit).sdp,
         }
       : null
-    const rawCandidates = Array.isArray(payload?.candidates) ? payload.candidates : []
-    const candidates = rawCandidates.filter((item): item is RTCIceCandidateInit => Boolean(
+    const rawCandidates = Array.isArray(payload?.hostCandidates) ? payload.hostCandidates : []
+    const hostCandidates = rawCandidates.filter((item): item is RTCIceCandidateInit => Boolean(
       item && typeof item === 'object' && typeof (item as RTCIceCandidateInit).candidate === 'string',
     ))
     return {
       status: typeof payload?.status === 'string' ? payload.status : '',
       answer,
-      candidates,
+      hostCandidates,
     }
   },
   serializeCandidate: (candidate: RTCIceCandidateInit) => ({ candidate }),
-  encodeRpcRequest: (id: string, req: HostRpcRequest) => ({
+  encodeRpcRequest: (id: string, op: HostRpcOp, payload: Record<string, unknown>) => ({
     type: 'rpc_request' as const,
     id,
-    method: req.method,
-    path: req.path,
-    ...(req.query ? { query: req.query } : {}),
-    ...(req.headers ? { headers: req.headers } : {}),
-    ...(req.body !== undefined ? { body: req.body } : {}),
+    op,
+    payload,
   }),
+  mapRpcErrorStatus: (code: string): number => {
+    switch (code) {
+      case 'session_busy':
+        return 409
+      case 'invalid_request':
+      case 'unsupported_op':
+      case 'takeover_unsupported':
+        return 400
+      case 'session_not_found':
+        return 404
+      case 'unauthorized':
+        return 401
+      case 'forbidden':
+        return 403
+      case 'session_identity_conflict':
+        return 422
+      case 'device_offline':
+        return 503
+      case 'expired':
+        return 504
+      case 'execution_failed':
+      default:
+        return 500
+    }
+  },
   decodeRpcFrame: (raw: unknown):
-    | { kind: 'chunk'; id: string; index: number; total: number; data: string }
+    | { kind: 'chunk'; id: string; seq: number; total: number; data: string }
     | { kind: 'response'; id: string; response: HostRpcResponse }
     | { kind: 'unknown' } => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'unknown' }
@@ -104,50 +129,69 @@ export const HOST_WEBRTC_WIRE = {
     const id = typeof record.id === 'string' ? record.id : ''
     if (!id) return { kind: 'unknown' }
     if (
-      record.type === 'rpc_chunk'
-      && typeof record.index === 'number'
+      record.type === 'chunk'
+      && typeof record.seq === 'number'
       && typeof record.total === 'number'
-      && Number.isInteger(record.index)
+      && Number.isInteger(record.seq)
       && Number.isInteger(record.total)
       && record.total > 0
-      && record.index >= 0
-      && record.index < record.total
+      && record.seq >= 0
+      && record.seq < record.total
       && typeof record.data === 'string'
     ) {
       return {
         kind: 'chunk',
         id,
-        index: record.index,
+        seq: record.seq,
         total: record.total,
         data: record.data,
       }
     }
-    if (record.type === 'rpc_response' && typeof record.status === 'number') {
-      const status = record.status
-      const headers = record.headers && typeof record.headers === 'object' && !Array.isArray(record.headers)
-        ? record.headers as Record<string, string>
-        : undefined
+    if (record.type === 'rpc_response' && typeof record.ok === 'boolean') {
+      if (record.ok) {
+        return {
+          kind: 'response',
+          id,
+          response: {
+            status: 200,
+            ok: true,
+            body: record.result ?? null,
+          },
+        }
+      }
+      const errObj = record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+        ? record.error as Record<string, unknown>
+        : null
+      const code = typeof errObj?.code === 'string' && errObj.code.trim()
+        ? errObj.code.trim()
+        : 'execution_failed'
+      const message = typeof errObj?.message === 'string' ? errObj.message : ''
+      const status = HOST_WEBRTC_WIRE.mapRpcErrorStatus(code)
       return {
         kind: 'response',
         id,
         response: {
           status,
-          ok: status >= 200 && status < 300,
-          ...(headers ? { headers } : {}),
-          body: record.body ?? null,
+          ok: false,
+          body: {
+            error: { code, ...(message ? { message } : {}) },
+            ...(message ? { message } : {}),
+          },
         },
       }
     }
     return { kind: 'unknown' }
   },
-  encodeChunkFrame: (id: string, index: number, total: number, data: string) => ({
-    type: 'rpc_chunk' as const,
+  encodeChunkFrame: (id: string, seq: number, total: number, data: string) => ({
+    type: 'chunk' as const,
     id,
-    index,
+    seq,
     total,
     data,
   }),
 }
+
+export type HostRpcOp = 'read_messages' | 'continue'
 
 export interface HostTransportTarget {
   deviceId: string
@@ -166,6 +210,10 @@ export interface HostRpcRequest {
   headers?: Record<string, string>
   body?: unknown
   signal?: AbortSignal
+  /** Typed `xpod#527` DataChannel RPC operation; omitted requests stay on HTTP relay. */
+  op?: HostRpcOp
+  /** Typed `xpod#527` DataChannel RPC payload corresponding to `op`. */
+  payload?: Record<string, unknown>
 }
 
 export interface HostRpcResponse {
@@ -203,72 +251,48 @@ export class HostTransportUnavailableError extends Error {
 }
 
 const textEncoder = new TextEncoder()
-const textDecoder = new TextDecoder()
 
-function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64')
-  }
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i])
-  }
-  return btoa(binary)
-}
-
-function base64ToBytes(encoded: string): Uint8Array {
-  if (typeof Buffer !== 'undefined') {
-    return new Uint8Array(Buffer.from(encoded, 'base64'))
-  }
-  const binary = atob(encoded)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-  return bytes
-}
-
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
-  let total = 0
-  for (const part of parts) total += part.length
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const part of parts) {
-    out.set(part, offset)
-    offset += part.length
-  }
-  return out
-}
-
+/**
+ * Splits a JSON string into UTF-8-safe string slices whose UTF-8 byte length
+ * never exceeds `chunkSizeBytes`, wrapped in `xpod#527` `{ type: 'chunk', id, seq, total, data }`.
+ */
 export function splitRpcPayloadIntoFrames(
   id: string,
   serializedJson: string,
   chunkSizeBytes = HOST_WEBRTC_WIRE.CHUNK_SIZE_BYTES,
 ): string[] {
-  const bytes = textEncoder.encode(serializedJson)
-  if (bytes.length <= chunkSizeBytes) {
+  const totalBytes = textEncoder.encode(serializedJson).byteLength
+  if (totalBytes <= chunkSizeBytes) {
     return [serializedJson]
   }
-  const total = Math.ceil(bytes.length / chunkSizeBytes)
-  const frames: string[] = []
-  for (let index = 0; index < total; index += 1) {
-    const start = index * chunkSizeBytes
-    const end = Math.min(bytes.length, start + chunkSizeBytes)
-    const slice = bytes.subarray(start, end)
-    frames.push(JSON.stringify(HOST_WEBRTC_WIRE.encodeChunkFrame(id, index, total, bytesToBase64(slice))))
+  const slices: string[] = []
+  let current = ''
+  let currentBytes = 0
+  for (const ch of serializedJson) {
+    const chBytes = textEncoder.encode(ch).byteLength
+    if (currentBytes > 0 && currentBytes + chBytes > chunkSizeBytes) {
+      slices.push(current)
+      current = ch
+      currentBytes = chBytes
+    } else {
+      current += ch
+      currentBytes += chBytes
+    }
   }
-  return frames
+  if (current.length > 0) slices.push(current)
+  const total = slices.length
+  return slices.map((data, seq) => JSON.stringify(HOST_WEBRTC_WIRE.encodeChunkFrame(id, seq, total, data)))
 }
 
 export class HostRpcChunkReassembler {
-  private readonly buffers = new Map<string, { total: number; parts: Map<number, Uint8Array>; updatedAt: number }>()
+  private readonly buffers = new Map<string, { total: number; parts: Map<number, string>; updatedAt: number }>()
   private readonly ttlMs: number
 
   constructor(ttlMs = HOST_WEBRTC_WIRE.PARTIAL_REASSEMBLY_TTL_MS) {
     this.ttlMs = ttlMs
   }
 
-  push(chunk: { id: string; index: number; total: number; data: string }, now = Date.now()): string | null {
+  push(chunk: { id: string; seq: number; total: number; data: string }, now = Date.now()): string | null {
     this.prune(now)
     let entry = this.buffers.get(chunk.id)
     if (!entry || entry.total !== chunk.total) {
@@ -276,17 +300,20 @@ export class HostRpcChunkReassembler {
       this.buffers.set(chunk.id, entry)
     }
     entry.updatedAt = now
-    entry.parts.set(chunk.index, base64ToBytes(chunk.data))
+    entry.parts.set(chunk.seq, chunk.data)
     if (entry.parts.size < entry.total) return null
 
-    const ordered: Uint8Array[] = []
-    for (let i = 0; i < entry.total; i += 1) {
-      const part = entry.parts.get(i)
-      if (!part) return null
+    const ordered: string[] = []
+    for (let seq = 0; seq < entry.total; seq += 1) {
+      const part = entry.parts.get(seq)
+      if (part === undefined) {
+        this.buffers.delete(chunk.id)
+        throw new Error(`Missing WebRTC chunk sequence ${seq} of ${entry.total}.`)
+      }
       ordered.push(part)
     }
     this.buffers.delete(chunk.id)
-    return textDecoder.decode(concatBytes(ordered))
+    return ordered.join('')
   }
 
   clear(): void {
@@ -358,6 +385,25 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
       signal?.removeEventListener('abort', onAbort)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function awaitReadyWithSignal(readyPromise: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return readyPromise
+  if (signal.aborted) return Promise.reject(createAbortError())
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    readyPromise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
   })
 }
 
@@ -461,11 +507,11 @@ export class WebRtcDirectTransport implements HostClientTransport {
       throw new HostTransportUnavailableError(this.id, 'WebRTC direct transport is unavailable for this device.')
     }
 
-    const peer = this.getOrCreateSession(device, req.signal)
+    const peer = this.getOrCreateSession(device)
     peer.touch()
 
     try {
-      await peer.readyPromise
+      await awaitReadyWithSignal(peer.readyPromise, req.signal)
     } catch (error) {
       if (isAbortError(error) || req.signal?.aborted) throw createAbortError()
       throw error instanceof HostTransportUnavailableError
@@ -479,8 +525,12 @@ export class WebRtcDirectTransport implements HostClientTransport {
       throw new HostTransportUnavailableError(this.id, 'WebRTC DataChannel is not open.')
     }
 
+    if (!req.op || !req.payload) {
+      throw new HostTransportUnavailableError(this.id, 'WebRTC RPC requires typed op and payload.')
+    }
+
     const id = req.id?.trim() || nextRpcId()
-    const serialized = JSON.stringify(HOST_WEBRTC_WIRE.encodeRpcRequest(id, req))
+    const serialized = JSON.stringify(HOST_WEBRTC_WIRE.encodeRpcRequest(id, req.op, req.payload))
     const frames = splitRpcPayloadIntoFrames(id, serialized, this.chunkSizeBytes)
 
     return new Promise<HostRpcResponse>((resolve, reject) => {
@@ -552,7 +602,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
     this.sessions.clear()
   }
 
-  private getOrCreateSession(device: HostTransportTarget, callerSignal?: AbortSignal): CachedPeerSession {
+  private getOrCreateSession(device: HostTransportTarget): CachedPeerSession {
     const deviceId = device.deviceId.trim()
     const existing = this.sessions.get(deviceId)
     if (existing && !existing.closed && existing.dc.readyState !== 'closed') {
@@ -603,25 +653,61 @@ export class WebRtcDirectTransport implements HostClientTransport {
           entry.reject(reason)
         }
         pending.clear()
-        try { dc.close() } catch { /* ignore */ }
-        try { pc.close() } catch { /* ignore */ }
+        try {
+          dc.onopen = null
+          dc.onclose = null
+          dc.onerror = null
+          dc.onmessage = null
+          dc.close()
+        } catch { /* ignore */ }
+        try {
+          pc.onicecandidate = null
+          pc.oniceconnectionstatechange = null
+          pc.onconnectionstatechange = null
+          pc.close()
+        } catch { /* ignore */ }
       },
     }
 
     this.sessions.set(deviceId, session)
 
-    const handleInboundJson = (rawText: string) => {
+    const handleInboundJson = (rawText: string, expectedId?: string) => {
       let parsed: unknown
       try {
         parsed = JSON.parse(rawText)
-      } catch {
+      } catch (parseError) {
+        if (expectedId) {
+          const entry = pending.get(expectedId)
+          if (entry) {
+            pending.delete(expectedId)
+            entry.reject(new HostTransportUnavailableError(
+              this.id,
+              'Failed to parse reassembled WebRTC RPC JSON.',
+              parseError,
+            ))
+          }
+        }
         return
       }
       const frame = HOST_WEBRTC_WIRE.decodeRpcFrame(parsed)
       if (frame.kind === 'chunk') {
-        const assembled = reassembler.push(frame)
+        let assembled: string | null
+        try {
+          assembled = reassembler.push(frame)
+        } catch (decodeError) {
+          const entry = pending.get(frame.id)
+          if (entry) {
+            pending.delete(frame.id)
+            entry.reject(new HostTransportUnavailableError(
+              this.id,
+              'Failed to reassemble WebRTC chunk payload.',
+              decodeError,
+            ))
+          }
+          return
+        }
         if (assembled !== null) {
-          handleInboundJson(assembled)
+          handleInboundJson(assembled, frame.id)
         }
         return
       }
@@ -639,7 +725,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
       }
     }
 
-    session.readyPromise = this.connectSession(session, device, connectController.signal, callerSignal)
+    session.readyPromise = this.connectSession(session, device, connectController)
     session.readyPromise.catch(() => {
       // Handled by caller; ensure teardown happens on failure.
     })
@@ -650,9 +736,9 @@ export class WebRtcDirectTransport implements HostClientTransport {
   private async connectSession(
     session: CachedPeerSession,
     device: HostTransportTarget,
-    connectSignal: AbortSignal,
-    callerSignal?: AbortSignal,
+    connectController: AbortController,
   ): Promise<void> {
+    const connectSignal = connectController.signal
     const { pc, dc } = session
     const localCandidatesBuffer: RTCIceCandidateInit[] = []
     let signalId: string | null = null
@@ -717,13 +803,6 @@ export class WebRtcDirectTransport implements HostClientTransport {
       rejectOpen?.(err)
     }, this.openTimeoutMs)
 
-    const onCallerAbort = () => {
-      const err = createAbortError()
-      session.destroy(err)
-      rejectOpen?.(err)
-    }
-    callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
-
     try {
       const offer = await pc.createOffer()
       if (session.closed || connectSignal.aborted) {
@@ -787,8 +866,8 @@ export class WebRtcDirectTransport implements HostClientTransport {
             await pc.setRemoteDescription(parsedPoll.answer)
             remoteSet = true
           }
-          if (remoteSet && parsedPoll.candidates.length > 0) {
-            for (const candidate of parsedPoll.candidates) {
+          if (remoteSet && parsedPoll.hostCandidates.length > 0) {
+            for (const candidate of parsedPoll.hostCandidates) {
               const key = candidate.candidate ?? ''
               if (!key || seenRemoteCandidates.has(key)) continue
               seenRemoteCandidates.add(key)
@@ -806,15 +885,13 @@ export class WebRtcDirectTransport implements HostClientTransport {
         }
       })
       await openPromise
+      // Stop any in-flight signaling poll/sleep as soon as the DataChannel opens.
+      connectController.abort()
 
       // Replace open-time listeners with runtime tear-down listeners.
       dc.onclose = () => session.destroy(new HostTransportUnavailableError(this.id, 'WebRTC DataChannel closed.'))
       dc.onerror = (event) => session.destroy(new HostTransportUnavailableError(this.id, 'WebRTC DataChannel error.', event))
     } catch (error) {
-      if (isAbortError(error) || callerSignal?.aborted) {
-        session.destroy(createAbortError())
-        throw createAbortError()
-      }
       const err = error instanceof HostTransportUnavailableError
         ? error
         : new HostTransportUnavailableError(this.id, 'WebRTC direct connection failed.', error)
@@ -822,7 +899,6 @@ export class WebRtcDirectTransport implements HostClientTransport {
       throw err
     } finally {
       clearTimeout(timeoutTimer)
-      callerSignal?.removeEventListener('abort', onCallerAbort)
     }
   }
 }

@@ -287,13 +287,18 @@ export async function readHostSessionMessages(
     limit?: number
     signal?: AbortSignal
     deviceId?: string
+    harnessId?: string
+    nativeSessionId?: string
     webrtcSupported?: boolean
     transportRouter?: HostClientTransportRouter
     onTransportMode?: (mode: HostTransportMode) => void
   } = {},
 ): Promise<HostSessionMessagesResponse> {
   const limit = options.limit ?? DEFAULT_HOST_SESSION_MESSAGES_LIMIT
+  const normalizedLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined
+  const afterCursor = options.after?.trim() || undefined
   const router = options.transportRouter ?? defaultHostSessionTransportRouter
+  const canUseTypedRpc = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
   const { response, mode, transportId: routerTransportId } = await router.request(
     {
       deviceId: options.deviceId?.trim() || '',
@@ -306,9 +311,20 @@ export async function readHostSessionMessages(
       method: 'GET',
       path: `/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/messages`,
       query: {
-        after: options.after?.trim() || undefined,
-        limit: Number.isFinite(limit) && limit > 0 ? String(Math.floor(limit)) : undefined,
+        after: afterCursor,
+        limit: normalizedLimit !== undefined ? String(normalizedLimit) : undefined,
       },
+      ...(canUseTypedRpc
+        ? {
+            op: 'read_messages' as const,
+            payload: {
+              harnessId: options.harnessId!.trim(),
+              nativeSessionId: options.nativeSessionId!.trim(),
+              ...(afterCursor ? { afterCursor } : {}),
+              ...(normalizedLimit !== undefined ? { limit: normalizedLimit } : {}),
+            },
+          }
+        : {}),
       signal: options.signal,
     },
   )

@@ -141,11 +141,16 @@ export function useLocalChatRuntime({
   const hostSessionDeviceMeta = useMemo(() => {
     const threadProto = readHostHarnessRecord(selectedThreadRow?.metadata)
     const chatProto = readHostHarnessRecord(selectedChatRow?.metadata)
-    const rawDeviceId = threadProto?.deviceId ?? chatProto?.deviceId
-    const deviceId = typeof rawDeviceId === 'string' && rawDeviceId.trim() ? rawDeviceId.trim() : null
+    const pick = (key: string): string | null => {
+      const raw = threadProto?.[key] ?? chatProto?.[key]
+      return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+    }
     const rawWebrtc = threadProto?.webrtcSupported ?? chatProto?.webrtcSupported
     return {
-      deviceId,
+      deviceId: pick('deviceId'),
+      harnessId: pick('harnessId'),
+      nativeSessionId: pick('nativeSessionId'),
+      cwd: pick('cwd'),
       webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
     }
   }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
@@ -396,6 +401,9 @@ export function useLocalChatRuntime({
       threadId: selectedThreadId,
       sessionKey: hostSessionKey,
       deviceId: hostSessionDeviceMeta.deviceId,
+      harnessId: hostSessionDeviceMeta.harnessId,
+      nativeSessionId: hostSessionDeviceMeta.nativeSessionId,
+      cwd: hostSessionDeviceMeta.cwd,
       webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
       podBaseUrl,
       isReadOnly: hostSessionReadOnly,
@@ -410,7 +418,7 @@ export function useLocalChatRuntime({
       onOfflineNotice: setHostSessionOfflineNotice,
       onTransportModeChange: setHostSessionTransportMode,
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {

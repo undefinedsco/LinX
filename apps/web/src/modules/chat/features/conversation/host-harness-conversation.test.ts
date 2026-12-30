@@ -1014,4 +1014,54 @@ describe('createHostHarnessConversation', () => {
     expect(webrtcRequest).toHaveBeenCalledTimes(2)
     expect(relayRequest).not.toHaveBeenCalled()
   })
+
+  it('polls 202 cloud-broker job pollUrl directly via session.fetch and never routes it through WebRtcDirectTransport', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const webrtcRequest = vi.fn().mockResolvedValueOnce({
+      status: 202,
+      ok: true,
+      body: {
+        status: 'queued',
+        jobId: 'job-cloud-1',
+        pollPath: '/api/host-sessions/jobs/job-cloud-1',
+      },
+    })
+    const router = new HostClientTransportRouter([
+      {
+        id: 'webrtc-direct',
+        priority: 10,
+        mode: 'webrtc',
+        supports: (device) => device.webrtcSupported === true,
+        request: webrtcRequest,
+        dispose: vi.fn(),
+      },
+    ])
+    const sessionFetch = vi.fn(async () => jsonResponse({
+      job: {
+        status: 'completed',
+        jobId: 'job-cloud-1',
+        result: { replyText: '云端 broker 轮询完成' },
+      },
+    }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: sessionFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      deviceId: 'dev-1',
+      webrtcSupported: true,
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest('走云端轮询')))
+    // Only the initial POST /continue hits WebRTC; GET /jobs/:jobId hits session.fetch directly!
+    expect(webrtcRequest).toHaveBeenCalledTimes(1)
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+    expect(String(sessionFetch.mock.calls[0]?.[0])).toBe('https://api.undefineds.cn/api/host-sessions/jobs/job-cloud-1')
+    const done = events.find((e) => e.type === 'thread.item.done') as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('云端 broker 轮询完成')
+  })
 })
