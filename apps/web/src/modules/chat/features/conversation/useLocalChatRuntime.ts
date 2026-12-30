@@ -151,6 +151,7 @@ export function useLocalChatRuntime({
       harnessId: pick('harnessId'),
       nativeSessionId: pick('nativeSessionId'),
       cwd: pick('cwd'),
+      directBaseUrl: pick('directBaseUrl'),
       webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
     }
   }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
@@ -405,6 +406,7 @@ export function useLocalChatRuntime({
       nativeSessionId: hostSessionDeviceMeta.nativeSessionId,
       cwd: hostSessionDeviceMeta.cwd,
       webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
+      directBaseUrl: hostSessionDeviceMeta.directBaseUrl,
       podBaseUrl,
       isReadOnly: hostSessionReadOnly,
       readonlyReason: hostSessionCapabilities.readonlyReason,
@@ -418,7 +420,7 @@ export function useLocalChatRuntime({
       onOfflineNotice: setHostSessionOfflineNotice,
       onTransportModeChange: setHostSessionTransportMode,
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {

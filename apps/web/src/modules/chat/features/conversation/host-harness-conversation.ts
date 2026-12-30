@@ -169,6 +169,7 @@ export interface HostHarnessConversationOptions {
   nativeSessionId?: string | null
   cwd?: string | null
   webrtcSupported?: boolean
+  directBaseUrl?: string | null
   transportRouter?: HostClientTransportRouter
   podBaseUrl: string
   gatewayOrigin?: string | null
@@ -738,6 +739,7 @@ export function createHostHarnessConversation(
           harnessId: options.harnessId?.trim() || undefined,
           nativeSessionId: options.nativeSessionId?.trim() || undefined,
           webrtcSupported: options.webrtcSupported === true,
+          directBaseUrl: options.directBaseUrl?.trim() || undefined,
           transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
           onTransportMode: (mode) => options.onTransportModeChange?.(mode),
         },
@@ -822,6 +824,7 @@ export function createHostHarnessConversation(
     const transportTarget = {
       deviceId: options.deviceId?.trim() || '',
       webrtcSupported: options.webrtcSupported === true,
+      ...(options.directBaseUrl?.trim() ? { directBaseUrl: options.directBaseUrl.trim() } : {}),
       gatewayOrigin,
       podBaseUrl,
       session,
@@ -1021,6 +1024,7 @@ export function createHostHarnessConversation(
             harnessId: options.harnessId?.trim() || undefined,
             nativeSessionId: options.nativeSessionId?.trim() || undefined,
             webrtcSupported: options.webrtcSupported === true,
+            directBaseUrl: options.directBaseUrl?.trim() || undefined,
             transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
             onTransportMode: (mode) => options.onTransportModeChange?.(mode),
           },
