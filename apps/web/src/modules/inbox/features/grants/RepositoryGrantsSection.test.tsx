@@ -31,6 +31,13 @@ describe('RepositoryGrantsPanel', () => {
     expect(screen.getByText(/每台电脑还有自己设的上限，这里看不到/)).toBeTruthy()
   })
 
+  it('says the result both ways: not asked when on, asked each time when off', () => {
+    render_({ items: [item('repo-a', 'xpod', ['allowed', 'off', 'off'])] })
+    expect(screen.getByText('不再询问：在副本里查看文件')).toBeTruthy()
+    expect(screen.getByText('每次询问：在副本里修改文件')).toBeTruthy()
+    expect(screen.getByText('每次询问：运行项目自带的测试和类型检查')).toBeTruthy()
+  })
+
   it('never states a device limit it cannot read', () => {
     render_()
     expect(screen.queryByText(/上限为|上限是/)).toBeNull()

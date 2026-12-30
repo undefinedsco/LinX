@@ -112,7 +112,7 @@ function OperationRow({ item, operation, status, pendingPosition, error, last, o
         <label htmlFor={controlId} className={cn('flex min-w-0 flex-1 flex-col py-0.5', disabled ? 'cursor-not-allowed' : 'cursor-pointer')}>
           <span className="text-sm text-foreground">{operation.label}</span>
           <span className={cn('text-xs', note ? 'text-warning' : 'text-muted-foreground')}>
-            {isPending ? '正在保存…' : note ?? (checked ? `不再询问：${operation.effect}` : operation.effect)}
+            {isPending ? '正在保存…' : note ?? (checked ? `不再询问：${operation.effect}` : `每次询问：${operation.effect}`)}
           </span>
         </label>
         <Switch
