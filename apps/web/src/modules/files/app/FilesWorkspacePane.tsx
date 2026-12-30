@@ -57,7 +57,7 @@ function compactFilesHeaderLabel(
   entryScope: string,
 ): string {
   if (selectedFileId) {
-    if (isGrantsViewUri(selectedFileId)) return '授权与共享'
+    if (isGrantsViewUri(selectedFileId)) return '授权'
     return readableUriSegment(selectedFileId) ?? '文件详情'
   }
   if (entryScope === 'chat-files') return '聊天文件'

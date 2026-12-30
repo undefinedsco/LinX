@@ -129,6 +129,8 @@ vi.mock('@/components/ShellStatusBadge', () => ({
   ShellStatusBadge: () => <div>ShellStatusBadge</div>,
 }))
 
+vi.mock('@/modules/inbox', () => ({ GrantsView: () => <div data-testid="grants-view">授权页内容</div> }))
+
 vi.mock('@/modules/voice', () => ({
   AudioSettingsCard: () => <div data-testid="audio-settings-card">AudioSettingsCard</div>,
   VoiceprintManagerPanel: () => <div data-testid="voiceprint-manager-panel">VoiceprintManagerPanel</div>,
@@ -207,6 +209,21 @@ describe('SettingsContentPane', () => {
       to: '/$microAppId',
       params: { microAppId: 'model-services' },
     })
+  })
+
+  it('opens the shared 授权 view from settings on desktop and compact, with a way back on compact', async () => {
+    useSettingsStore.setState({ selectedSection: 'grants', compactLevel: 'section' })
+    const { unmount } = render(<SettingsContentPane theme="dark" />)
+    expect(await screen.findByTestId('grants-view')).toBeInTheDocument()
+    unmount()
+
+    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'list' })
+    render(<SettingsContentPane theme="dark" compact />)
+    fireEvent.click(screen.getByText('授权'))
+    expect(await screen.findByTestId('grants-view')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /设置/ }))
+    expect(useSettingsStore.getState().compactLevel).toBe('list')
+    expect(screen.getByText('授权')).toBeInTheDocument()
   })
 
   it('shows one level at a time when compact', () => {
