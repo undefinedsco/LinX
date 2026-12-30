@@ -14,7 +14,7 @@ export type FilesExplorerEntryRow = {
   depth: number
   expandable: boolean
   expanded: boolean
-  iconKind: 'folder' | 'document'
+  iconKind: 'folder' | 'document' | 'whiteboard'
   /** Plain-word name shown in the tree (词表, 属性, 授权 …). */
   label: string
   sizeLabel: string
@@ -106,7 +106,7 @@ function projectEntryRow(
     depth,
     expandable: container,
     expanded: container && expandedUris.has(containerUri),
-    iconKind: container ? 'folder' : 'document',
+    iconKind: container ? 'folder' : entry.semanticKind === 'whiteboard-canvas' ? 'whiteboard' : 'document',
     label: (container && agentNames && agentNames[parseAgentHomeContainer(entry.uri)?.agentId ?? '']) || projectExplorerEntryLabel(entry),
     sizeLabel: formatFilesListSize(entry.size),
     modifiedLabel: formatFilesListDate(entry.modifiedAt),

@@ -41,6 +41,7 @@ import {
   writeThreadExecutionDeviceMetadata,
   type ThreadExecutionDevice,
 } from '../../domain/execution-device'
+import { formatSecretarySkillsPromptSection, isDefaultSecretaryChatId } from '@/lib/data/secretary-skills'
 import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn-cards'
 import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { RuntimeSidecarSink } from './runtime-sidecar'
@@ -4267,6 +4268,9 @@ export class LocalChatKitService {
       const activeExecutionDevice = readThreadExecutionDevice(thread.metadata)
       if (activeExecutionDevice) {
         systemPrompt = `${systemPrompt}\n\n## 当前对话已绑定的执行设备\n- ${formatExecutionDeviceSummary(activeExecutionDevice)}\n未指定其他设备时，dispatch_task 会默认派往这台设备。若用户要求切换或取消绑定，调用 switch_execution_device。`
+      }
+      if (isDefaultSecretaryChatId(chatId)) {
+        systemPrompt = `${systemPrompt}\n\n${formatSecretarySkillsPromptSection({ podBaseUrl })}`
       }
     }
 

@@ -94,7 +94,7 @@ export function useFilesAddMenuController({
     },
   })
 
-  const openCreateOperation = (nextOperation: Extract<Exclude<FolderChildOperation, null>, { type: 'create-folder' | 'create-markdown' }>) => {
+  const openCreateOperation = (nextOperation: Extract<Exclude<FolderChildOperation, null>, { type: 'create-folder' | 'create-markdown' | 'create-whiteboard' }>) => {
     setOperationState(projectFolderChildOperationOpened({
       operation: nextOperation,
       visibleChildren: entries,
@@ -116,6 +116,10 @@ export function useFilesAddMenuController({
       }
       if (action === 'create-table') {
         setTableOpen(true)
+        return
+      }
+      if (action === 'create-whiteboard') {
+        openCreateOperation({ type: 'create-whiteboard' })
         return
       }
       if (action === 'create-folder') {
@@ -143,12 +147,19 @@ export function useFilesAddMenuController({
       visibleChildren: entries,
       children: entries,
     })
-    if (!submitPlan || (submitPlan.type !== 'create-folder' && submitPlan.type !== 'create-markdown')) return
+    if (!submitPlan || (submitPlan.type !== 'create-folder' && submitPlan.type !== 'create-markdown' && submitPlan.type !== 'create-whiteboard')) return
 
     try {
       if (submitPlan.type === 'create-folder') {
         const folder = await createFolder.mutateAsync(submitPlan.input)
         selectFile(folder.uri)
+      } else if (submitPlan.type === 'create-whiteboard') {
+        const resource = await createRawText.mutateAsync({
+          resource: submitPlan.input.resource,
+          content: submitPlan.input.content,
+        })
+        selectFile(resource.uri)
+        setDetailTab('preview')
       } else {
         const resource = await createRawText.mutateAsync({
           resource: submitPlan.input.resource,

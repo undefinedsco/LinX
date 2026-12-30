@@ -7,6 +7,7 @@ export type FilesEntryKind = 'container' | 'resource'
 export type FilesEntrySemanticKind =
   | 'container'
   | 'file'
+  | 'whiteboard-canvas'
   | 'structured-data'
   | 'source-linked-card'
   | 'vocab-terms'
@@ -16,6 +17,7 @@ export type FilesEntrySemanticKind =
   | 'access-policy-sidecar'
 export type FilesOpenMode =
   | 'browse-container'
+  | 'whiteboard-canvas'
   | 'structured-data-table'
   | 'source-linked-card-preview'
   | 'locked-vocab-table'
@@ -225,6 +227,7 @@ export function classifyFilesEntry(uri: string, isContainer: boolean, podRootUri
   if (normalizedPath === '/.vocab/shapes.ttl') return 'vocab-shapes'
   if (normalizedPath === '/.vocab/namespaces.ttl') return 'vocab-namespaces'
 
+  if (normalizedPath.toLowerCase().endsWith('.canvas')) return 'whiteboard-canvas'
   if (normalizedPath.endsWith('.card.ttl') && isRdfResource(uri, mimeType)) return 'source-linked-card'
   if (normalizedPath.startsWith('/.data/') && isRdfResource(uri, mimeType)) return 'structured-data'
   if (isRdfResource(uri, mimeType)) return 'structured-data'
@@ -235,6 +238,7 @@ export function classifyFilesEntry(uri: string, isContainer: boolean, podRootUri
 export function getFilesEntrySemanticLabel(semanticKind: FilesEntrySemanticKind): string {
   switch (semanticKind) {
     case 'container': return '目录'
+    case 'whiteboard-canvas': return '白板'
     case 'structured-data': return '.data 表'
     case 'source-linked-card': return 'source-linked card'
     case 'vocab-terms': return 'vocab terms'
@@ -260,6 +264,7 @@ export function getFilesEntryOpenMode(entry: {
   mimeType?: string | null
 }): FilesOpenMode {
   if (entry.kind === 'container') return 'browse-container'
+  if (entry.semanticKind === 'whiteboard-canvas') return 'whiteboard-canvas'
   if (isLockedVocabRegistry(entry.semanticKind)) return 'locked-vocab-table'
   if (entry.semanticKind === 'source-linked-card') return 'source-linked-card-preview'
   if (entry.semanticKind === 'structured-data') return 'structured-data-table'
@@ -307,6 +312,7 @@ export function getFilesResourceActions(
 export function getFilesOpenModeLabel(openMode: FilesOpenMode): string {
   switch (openMode) {
     case 'browse-container': return '浏览容器'
+    case 'whiteboard-canvas': return '白板画布'
     case 'structured-data-table': return '结构化表格'
     case 'source-linked-card-preview': return 'source-linked card'
     case 'locked-vocab-table': return '只读 vocab 表'

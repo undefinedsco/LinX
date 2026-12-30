@@ -152,7 +152,7 @@ export function projectTrackStatusSummary(
   return summary
 }
 
-export function collectProjectTags(tracks: ReadonlyArray<Pick<ProjectTrackRow, 'tags'>>): string[] {
+export function collectProjectTags(tracks: ReadonlyArray<{ tags?: readonly string[] | null }>): string[] {
   const set = new Set<string>()
   for (const track of tracks) {
     if (!Array.isArray(track.tags)) continue

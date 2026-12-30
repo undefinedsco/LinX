@@ -81,6 +81,8 @@ export interface WhiteboardCanvas {
 
 export const WHITEBOARD_CANVAS_FORMAT_VERSION = 1
 export const WHITEBOARD_CANVAS_MIME_TYPE = 'application/json'
+export const WHITEBOARD_CANVAS_EXTENSION = '.canvas'
+export const WHITEBOARD_PROJECT_FILE_NAME = 'whiteboard.canvas'
 
 export const WHITEBOARD_CARD_DEFAULT_SIZE = { width: 300, height: 180 } as const
 export const WHITEBOARD_TEXT_DEFAULT_SIZE = { width: 220, height: 60 } as const
@@ -300,12 +302,52 @@ function podRelativePath(uri: string, podRootUri: string | null | undefined): st
   return uri.startsWith(root) ? uri.slice(root.length) : null
 }
 
+/** True when a URI's pathname ends with `.canvas` (ignoring query and hash). */
+export function isWhiteboardCanvasUri(uri: string): boolean {
+  const base = stripLocator(uri)
+  try {
+    return new URL(base).pathname.toLowerCase().endsWith(WHITEBOARD_CANVAS_EXTENSION)
+  } catch {
+    return base.toLowerCase().endsWith(WHITEBOARD_CANVAS_EXTENSION)
+  }
+}
+
+export function normalizeWhiteboardCanvasFileName(input: string): string {
+  const trimmed = input.trim()
+  if (!trimmed) return ''
+  return trimmed.toLowerCase().endsWith(WHITEBOARD_CANVAS_EXTENSION)
+    ? trimmed
+    : `${trimmed}${WHITEBOARD_CANVAS_EXTENSION}`
+}
+
 /**
- * Where the board for `viewedUri` is stored: one JSON Canvas file per viewed
- * folder or table under the Pod's LinX data area. The name is derived from the
- * Pod-relative path so the board survives a move of the whole Pod.
+ * If `uri` is a project container (`<podRoot>/projects/<slug>/`) or its canonical
+ * `<podRoot>/projects/<slug>/whiteboard.canvas` file, returns the normalized project
+ * container URI. Otherwise returns `null`.
  */
-export function whiteboardCanvasResourceUri(podRootUri: string, viewedUri: string): string {
+export function extractProjectContainerUri(
+  uri: string,
+  podRootUri: string | null | undefined,
+): string | null {
+  if (!podRootUri) return null
+  const base = stripLocator(uri)
+  const relative = podRelativePath(base, podRootUri)
+  if (!relative) return null
+  const normalized = relative.replace(/^\/+|\/+$/gu, '')
+  const segments = normalized.split('/').filter(Boolean)
+  if (segments.length < 2 || segments[0] !== 'projects') return null
+  const root = ensureContainer(podRootUri)
+  if (segments.length === 2) {
+    return `${root}projects/${segments[1]}/`
+  }
+  if (segments.length === 3 && segments[2]?.toLowerCase() === WHITEBOARD_PROJECT_FILE_NAME) {
+    return `${root}projects/${segments[1]}/`
+  }
+  return null
+}
+
+/** Legacy hidden whiteboard storage path under `/.data/views/whiteboard/<slug>-<hash>.canvas`. */
+export function legacyWhiteboardCanvasResourceUri(podRootUri: string, viewedUri: string): string {
   const base = stripLocator(viewedUri)
   const key = podRelativePath(base, podRootUri) ?? base
   const segments = key.split('/').filter(Boolean)
@@ -323,6 +365,32 @@ export function whiteboardCanvasResourceUri(podRootUri: string, viewedUri: strin
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'board'
   return filesDataResourceUri(podRootUri, `views/whiteboard/${slug}-${hashText(key)}.canvas`)
+}
+
+/**
+ * Canonical storage URI for a whiteboard:
+ * - A standalone `*.canvas` file is its own resource.
+ * - A project container `<podRoot>/projects/<slug>/` maps to `<podRoot>/projects/<slug>/whiteboard.canvas`.
+ * - Non-project tables/folders keep the legacy `/.data/views/whiteboard/<slug>-<hash>.canvas` location.
+ */
+export function whiteboardCanvasResourceUri(podRootUri: string, viewedUri: string): string {
+  const base = stripLocator(viewedUri)
+  if (isWhiteboardCanvasUri(base)) return base
+  const projectContainerUri = extractProjectContainerUri(base, podRootUri)
+  if (projectContainerUri) return `${projectContainerUri}${WHITEBOARD_PROJECT_FILE_NAME}`
+  return legacyWhiteboardCanvasResourceUri(podRootUri, base)
+}
+
+/**
+ * When a canonical project whiteboard (`<podRoot>/projects/<slug>/whiteboard.canvas`)
+ * does not exist yet, returns the legacy hidden `.canvas` URI to read-fallback from.
+ */
+export function whiteboardCanvasFallbackUri(podRootUri: string, viewedUri: string): string | null {
+  const projectContainerUri = extractProjectContainerUri(viewedUri, podRootUri)
+  if (!projectContainerUri) return null
+  const legacyUri = legacyWhiteboardCanvasResourceUri(podRootUri, projectContainerUri)
+  const canonicalUri = `${projectContainerUri}${WHITEBOARD_PROJECT_FILE_NAME}`
+  return legacyUri === canonicalUri ? null : legacyUri
 }
 
 /** Absolute IRI for a table row subject such as `#a` inside `documentUri`. */
