@@ -14,6 +14,7 @@ import {
   extractRuntimeSessionId as extractRuntimeSessionIdFromRef,
   inboxNotificationResource,
   inputRequestResource,
+  repositoryResource,
   type ApprovalInsert,
   type ApprovalRow,
   type AuditInsert,
@@ -24,6 +25,8 @@ import {
   type InboxNotificationRow,
   type InputRequestInsert,
   type InputRequestRow,
+  type RepositoryInsert,
+  type RepositoryRow,
   type SolidDatabase,
 } from '@undefineds.co/models'
 import { updateExactRecord } from '@/lib/data/exact-records'
@@ -52,6 +55,7 @@ import {
   type AutoJudgeWindows,
 } from '@linx/agent-runtime/auto-judge'
 import { grantAppliesToAgent, writeGrantAgentContext } from '../domain/grant-agent'
+import { buildRepositoryGrant, REPOSITORY_OPERATIONS, type RepositoryOperationKey } from '../domain/repository-grants'
 import { grantShapeForApproval, isFileEditApproval, isGrantableApproval, proposalResourceOfApproval, readProposalFileTarget } from '../domain/grant-shape'
 import { describeSignInStatus, isAgentSignInAction, readAgentSignIn, signInExpiry, signInStatus } from '../domain/agent-sign-in'
 import { DEVICE_PERMISSION_NOTICE, devicePermissionTitle, isDevicePermission } from '../domain/device-permission'
@@ -76,7 +80,7 @@ export function setInboxDatabaseGetter(getter: () => SolidDatabase | null) {
   // Cancel before clearing so a superseded fetch cannot restore the old cache.
   // No new reads here: chat/auth boots keep their existing lazy-read contract.
   void queryClient.cancelQueries({ queryKey: ['inbox'] })
-  for (const collection of [approvalCollection, auditCollection, grantCollection, inboxNotificationCollection, inputRequestCollection]) {
+  for (const collection of [approvalCollection, auditCollection, grantCollection, repositoryCollection, inboxNotificationCollection, inputRequestCollection]) {
     if (collection.isReady()) {
       const keys = Array.from(collection.keys())
       if (keys.length) collection.utils.writeDelete(keys)
@@ -140,6 +144,24 @@ export const grantCollection = createPodCollection<typeof grantResource, GrantRo
   },
   getKey: (item) => {
     if (!item.id) throw new Error('Grant record is missing id')
+    return item.id
+  },
+})
+
+/** Repositories the person registered with `xpod worker repo add` (/.data/repositories/); read-only here. */
+export const repositoryCollection = createPodCollection<typeof repositoryResource, RepositoryRow, RepositoryInsert>({
+  resource: repositoryResource,
+  queryKey: ['inbox', 'repositories'],
+  queryClient,
+  getDb,
+  orderBy: { column: 'createdAt', direction: 'desc' },
+  window: {
+    limit: 100,
+    orderBy: [{ column: 'createdAt', direction: 'desc' }],
+    maxResidentPages: 3,
+  },
+  getKey: (item) => {
+    if (!item.id) throw new Error('Repository record is missing id')
     return item.id
   },
 })
@@ -760,6 +782,35 @@ export const inboxOps = {
       onBehalfOf: input.userWebId,
       createdAt: now,
     }
+    assertInsertValuesBelongToCurrentPod(db, payload)
+    await grantCollection.insert(payload as GrantRow).isPersisted.promise
+    return payload as GrantRow
+  },
+
+  /**
+   * 仓库授权: the person lets the AI on their computer do one operation in a
+   * registered repository without asking. The row is written as the runtime
+   * expects it (see domain/repository-grants.ts). Callers check first that no
+   * accepted row exists yet (data/repository-grants.ts).
+   */
+  async createRepositoryGrant(input: {
+    repositoryIri: string
+    repositoryTitle: string
+    operation: RepositoryOperationKey
+    userWebId: string
+  }): Promise<GrantRow> {
+    const db = getDb()
+    if (!db) throw new Error('Database not connected')
+    const operation = REPOSITORY_OPERATIONS.find((candidate) => candidate.key === input.operation)
+    if (!operation) throw new Error('Unknown repository operation')
+    const payload = buildRepositoryGrant({
+      id: crypto.randomUUID(),
+      repositoryIri: input.repositoryIri,
+      repositoryTitle: input.repositoryTitle,
+      operation,
+      ownerWebId: input.userWebId,
+      now: new Date(),
+    })
     assertInsertValuesBelongToCurrentPod(db, payload)
     await grantCollection.insert(payload as GrantRow).isPersisted.promise
     return payload as GrantRow

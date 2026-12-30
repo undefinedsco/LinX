@@ -12,12 +12,15 @@ const Switch = React.forwardRef<
     <SwitchPrimitives.Root
     className={cn(
       "peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full",
-      "border-2 border-transparent",
+      "border-2",
       "transition-all duration-200",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       "disabled:cursor-not-allowed disabled:opacity-50",
-      "data-[state=checked]:bg-primary",
-      "data-[state=unchecked]:bg-muted/50",
+      "data-[state=checked]:border-transparent data-[state=checked]:bg-primary",
+      // Off: a control-coloured outline and thumb (--input) so the switch reads as a switch on paper and on dark.
+      "data-[state=unchecked]:border-input data-[state=unchecked]:bg-muted",
+      // Disabled off keeps full contrast but is dashed and unfilled, so it differs from an available off switch.
+      "data-[state=unchecked]:disabled:border-dashed data-[state=unchecked]:disabled:bg-transparent data-[state=unchecked]:disabled:opacity-100",
       className
     )}
     {...props}
@@ -28,7 +31,8 @@ const Switch = React.forwardRef<
         "pointer-events-none block h-5 w-5 rounded-full bg-background",
         "shadow-md ring-0",
         "transition-transform duration-200",
-        "data-[state=checked]:translate-x-5 data-[state=unchecked]:translate-x-0"
+        "data-[state=checked]:translate-x-5 data-[state=unchecked]:translate-x-0",
+        "data-[state=unchecked]:scale-75 data-[state=unchecked]:bg-input"
       )}
     />
   </SwitchPrimitives.Root>
