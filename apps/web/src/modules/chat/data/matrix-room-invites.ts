@@ -392,6 +392,58 @@ function resolveAuthenticatedFetch(params: {
   return params.fetchImpl ?? fetch
 }
 
+export async function ensureOwnerTaskCredentialGrant(params: {
+  apiBaseUrl: string
+  access: MatrixInterfaceAccess
+  sessionFetch: typeof fetch
+  fetchImpl?: typeof fetch
+}): Promise<'already_active' | 'granted' | 'unsupported' | 'skipped'> {
+  const origin = requireValidatedOrigin(params.apiBaseUrl)
+  const transport = params.sessionFetch ?? params.fetchImpl ?? fetch
+
+  const listResponse = await transport(`${origin}/api/ai/task-credentials`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+    },
+  })
+  if (listResponse.status === 404 || listResponse.status === 501 || listResponse.status === 503) {
+    return 'unsupported'
+  }
+  if (!listResponse.ok) {
+    return 'skipped'
+  }
+  const listPayload = await listResponse.json().catch(() => null) as {
+    data?: Array<{ status?: unknown }>
+  } | null
+  const hasActiveGrant = Array.isArray(listPayload?.data)
+    && listPayload.data.some((entry) => entry && entry.status === 'active')
+  if (hasActiveGrant) {
+    return 'already_active'
+  }
+
+  const credential = params.access.get() ?? await params.access.authorize()
+  if (!credential?.apiKey) {
+    return 'skipped'
+  }
+
+  const grantResponse = await transport(`${origin}/api/ai/task-credentials`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ apiKey: credential.apiKey }),
+  })
+  if (grantResponse.status === 404 || grantResponse.status === 501 || grantResponse.status === 503) {
+    return 'unsupported'
+  }
+  if (!grantResponse.ok) {
+    throw await readApiError(grantResponse, '开通免审批授权失败')
+  }
+  return 'granted'
+}
+
 export async function createRoomInvite(params: {
   apiBaseUrl: string
   roomId: string

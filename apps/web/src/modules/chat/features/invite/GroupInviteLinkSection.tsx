@@ -37,6 +37,7 @@ import {
   INVITE_MAX_USES_OPTIONS,
   buildInviteLinkUrl,
   createRoomInvite,
+  ensureOwnerTaskCredentialGrant,
   listRoomInvites,
   resolveDefaultInviteIssuerOrigin,
   revokeRoomInvite,
@@ -288,6 +289,13 @@ export function GroupInviteLinkSection({
     setCreating(true)
     setError(null)
     try {
+      if (joinMode === 'auto_grant' && matrixAccess) {
+        await ensureOwnerTaskCredentialGrant({
+          apiBaseUrl: apiBaseOrigin,
+          access: matrixAccess,
+          sessionFetch: session.fetch,
+        })
+      }
       const created = await createRoomInvite({
         apiBaseUrl: apiBaseOrigin,
         roomId,
@@ -469,6 +477,12 @@ export function GroupInviteLinkSection({
                   )}
                 </button>
               </div>
+
+              {joinMode === 'auto_grant' ? (
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  免审批直入将授权当前服务器代为向新成员开通本群目录权限
+                </p>
+              ) : null}
 
               {showOptions ? (
                 <div className="space-y-3 border-t border-border/60 pt-3">

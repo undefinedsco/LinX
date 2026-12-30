@@ -530,7 +530,8 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
 
       // ── Stage 6: Bidirectional messaging + persistence ──────────────────────
       // Close Alice's invite dialog so she can send M1.
-      await alice.keyboard.press('Escape')
+      await inviteDialog.getByRole('button', { name: 'Close' }).click()
+      await expect(inviteDialog).toHaveCount(0, { timeout: 10_000 })
       await sendMessageWithAck(alice, aliceMessage)
 
       await expect(bob.locator('[data-role="user"]').filter({ hasText: aliceMessage })).toBeVisible({ timeout: 60_000 })
@@ -550,8 +551,13 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
 
       // ── Stage 7: Invite revoke ──────────────────────────────────────────────
       await ensureInviteDialogOpen(alice)
-      const revokeBtn = alice.getByRole('dialog').filter({ hasText: '群聊邀请链接' })
-        .getByRole('button', { name: '撤销邀请' }).first()
+      const revokeDialog = alice.getByRole('dialog').filter({ hasText: '群聊邀请链接' })
+      const revokeAuthBtn = revokeDialog.getByRole('button', { name: '立即授权' })
+      if (await revokeAuthBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+        await revokeAuthBtn.click()
+        await expect(revokeAuthBtn).toHaveCount(0, { timeout: 20_000 })
+      }
+      const revokeBtn = revokeDialog.getByRole('button', { name: '撤销邀请' }).first()
       await expect(revokeBtn).toBeVisible({ timeout: 15_000 })
       await revokeBtn.click()
       await expect(alice.getByText('暂无有效邀请链接')).toBeVisible({ timeout: 15_000 })
@@ -563,8 +569,10 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
       ).toBeVisible({ timeout: 15_000 })
 
       // ── Stage 8: Mobile 390x844 layout check ────────────────────────────────
+      await alice.getByRole('dialog').filter({ hasText: '群聊邀请链接' })
+        .getByRole('button', { name: 'Close' }).click()
+      await expect(alice.getByRole('dialog').filter({ hasText: '群聊邀请链接' })).toHaveCount(0, { timeout: 10_000 })
       await alice.setViewportSize({ width: 390, height: 844 })
-      await alice.keyboard.press('Escape')
       await alice.waitForTimeout(300)
       await expect(alice.getByRole('textbox', { name: '消息' })).toHaveAttribute('placeholder', EXPECTED_COMPOSER_PLACEHOLDER)
       await expect(alice.locator('[data-role="user"]').filter({ hasText: bobReply })).toBeVisible({ timeout: 15_000 })
