@@ -40,6 +40,8 @@ vi.mock('../threads/useTopicStatuses', () => ({
   useTopicStatuses: () => ({ byThread: new Map(), byChat: new Map() }),
 }))
 
+import linxLogoUrl from '@/assets/linx-logo.png'
+import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
 import { useChatListEntries } from './useChatListEntries'
 
 describe('useChatListEntries instant harness cache', () => {
@@ -159,8 +161,8 @@ describe('useChatListEntries instant harness cache', () => {
 
     const { result } = renderHook(() => useChatListEntries())
     const byId = new Map(result.current.entries.map((entry) => [entry.id, entry]))
-    expect(byId.get(SECRETARY_ID)?.avatarUrl).toBe('/linx-logo.svg')
-    expect(byId.get('harness-codex/index.ttl#this')?.avatarUrl).toBe('/icons/harness-codex.svg')
+    expect(byId.get(SECRETARY_ID)?.avatarUrl).toBe(linxLogoUrl)
+    expect(byId.get('harness-codex/index.ttl#this')?.avatarUrl).toBe(harnessCodexIconUrl)
     expect(byId.get('harness-custom/index.ttl#this')?.avatarUrl).toBeNull()
   })
 })
