@@ -3,7 +3,7 @@ import {
   Loader2,
   Star,
 } from 'lucide-react'
-import { ListPaneSearchHeader } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { FAVORITE_GROUPS, type FavoriteGroupFilter } from '../domain/groups'
@@ -12,24 +12,6 @@ import { FAVORITE_GROUPS, type FavoriteGroupFilter } from '../domain/groups'
 // List Header
 // ============================================================================
 
-function FavoriteListHeader({
-  searchValue,
-  onSearchChange,
-}: {
-  searchValue: string
-  onSearchChange: (v: string) => void
-}) {
-  return (
-    <ListPaneSearchHeader
-      value={searchValue}
-      onChange={onSearchChange}
-      placeholder="搜索收藏"
-      clearLabel="清除搜索"
-    />
-  )
-}
-
-// ============================================================================
 // Group strip (消息 / 会话 / 文件 / 卡片 / 联系人 with counts)
 // ============================================================================
 
@@ -189,10 +171,8 @@ export function FavoriteList({
   hasAnyFavorite = false,
   showSearch = true,
 }: FavoriteListProps) {
-  return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      {showSearch ? <FavoriteListHeader searchValue={searchText} onSearchChange={onSearchChange} /> : null}
-
+  const body = (
+    <>
       {counts && onGroupChange ? <FavoriteGroupNav group={group} counts={counts} onChange={onGroupChange} /> : null}
 
       <ScrollArea className="flex-1">
@@ -242,6 +222,21 @@ export function FavoriteList({
           </div>
         )}
       </ScrollArea>
-    </div>
+    </>
+  )
+
+  if (!showSearch) {
+    return <div className="flex h-full flex-col bg-layout-list-item">{body}</div>
+  }
+
+  return (
+    <ListPaneShell
+      searchValue={searchText}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索收藏"
+      clearSearchLabel="清除搜索"
+    >
+      {body}
+    </ListPaneShell>
   )
 }

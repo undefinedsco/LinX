@@ -1,4 +1,4 @@
-import { ListPaneSearchHeader } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { cn } from '@/lib/utils'
 import { FAVORITE_GROUPS, type FavoriteGroupFilter } from '../domain/groups'
 
@@ -14,13 +14,12 @@ export interface FavoriteGroupsProps {
 export function FavoriteGroups({ searchText, onSearchChange, group, counts, onGroupChange }: FavoriteGroupsProps) {
   const entries: Array<{ id: FavoriteGroupFilter; label: string }> = [{ id: 'all', label: '全部收藏' }, ...FAVORITE_GROUPS]
   return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      <ListPaneSearchHeader
-        value={searchText}
-        onChange={onSearchChange}
-        placeholder="搜索收藏"
-        clearLabel="清除搜索"
-      />
+    <ListPaneShell
+      searchValue={searchText}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索收藏"
+      clearSearchLabel="清除搜索"
+    >
       <div role="tablist" aria-orientation="vertical" aria-label="收藏分类" className="flex flex-col gap-0.5 p-2">
         {entries.map((entry) => {
           const active = group === entry.id
@@ -43,6 +42,6 @@ export function FavoriteGroups({ searchText, onSearchChange, group, counts, onGr
           )
         })}
       </div>
-    </div>
+    </ListPaneShell>
   )
 }

@@ -1,9 +1,7 @@
 import { useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Bot, Loader2, Plus, User, UserPlus, Users } from 'lucide-react'
-import {
-  LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-  ListPaneSearchHeader,
-} from '@/components/layout/ListPaneSearchHeader'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -156,36 +154,36 @@ export function ContactList({
 
   let flatIndex = 0
   return (
-    <div className="relative flex h-full flex-col bg-layout-list-item">
-      <ListPaneSearchHeader
-        value={search}
-        onChange={onSearchChange}
-        placeholder="搜索联系人"
-        clearLabel="清除搜索"
-        actions={(
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                aria-label="添加朋友、创建助手"
-                title="添加朋友、创建助手"
-                size="icon"
-                variant="ghost"
-                className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
-              >
-                <Plus strokeWidth={1.5} className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-36">
-              <DropdownMenuItem onSelect={() => openCreateAfterMenuClose('friend')} className="gap-2">
-                <User className="h-4 w-4" /><span>添加朋友</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openCreateAfterMenuClose('agent')} className="gap-2">
-                <Bot className="h-4 w-4" /><span>创建助手</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      />
+    <ListPaneShell
+      className="relative"
+      searchValue={search}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索联系人"
+      clearSearchLabel="清除搜索"
+      primaryAction={(
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label="添加朋友、创建助手"
+              title="添加朋友、创建助手"
+              size="icon"
+              variant="ghost"
+              className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
+            >
+              <Plus strokeWidth={1.5} className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-36">
+            <DropdownMenuItem onSelect={() => openCreateAfterMenuClose('friend')} className="gap-2">
+              <User className="h-4 w-4" /><span>添加朋友</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openCreateAfterMenuClose('agent')} className="gap-2">
+              <Bot className="h-4 w-4" /><span>创建助手</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    >
       <ScrollArea className="flex-1">
         <div className="pb-10">
           {searching ? null : (
@@ -266,6 +264,6 @@ export function ContactList({
           ))}
         </div>
       )}
-    </div>
+    </ListPaneShell>
   )
 }

@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { Check, Eye, EyeOff, ListFilter, Loader2, Plus, ShieldAlert, User, Users, WifiOff } from 'lucide-react'
+import { Check, Eye, EyeOff, Loader2, Plus, ShieldAlert, User, Users, WifiOff } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useSettingsStore } from '@/modules/settings/store'
@@ -16,11 +16,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import {
-  LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
-  LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-  ListPaneSearchHeader,
-} from '@/components/layout/ListPaneSearchHeader'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -220,7 +217,6 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   const searching = debouncedSearch.trim().length > 0
   const isCompact = props.compact === true
-  const unreadFilterLabel = filter === 'unread' ? '显示全部对话' : '只看未读'
   const workerToggleLabel = hideWorkers ? '显示后台助手' : '隐藏后台助手'
   const activeFilterSummary: string[] = []
   if (filter === 'unread') activeFilterSummary.push('只看未读')
@@ -297,111 +293,58 @@ export function ChatListPane(props: ChatListPaneProps) {
   }
 
   return (
-    <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item">
-      <ListPaneSearchHeader
-        testId="chat-list-header"
-        value={search}
-        onChange={setSearch}
-        placeholder="搜索"
-        clearLabel="清除搜索"
-        shortcutHint="⌘K"
-        inputRef={searchInputRef}
-        actions={(
-          <>
-            {isCompact ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    title={filterMenuLabel}
-                    aria-label={filterMenuLabel}
-                    className={cn(
-                      LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-                      activeFilterSummary.length > 0 && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
-                    )}
-                  >
-                    <ListFilter strokeWidth={1.5} className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem onSelect={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}>
-                    <Check strokeWidth={1.75} className={cn('mr-2 h-4 w-4', filter === 'unread' ? 'opacity-100' : 'opacity-0')} />
-                    <span>只看未读</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setHideWorkers((current) => !current)}>
-                    {hideWorkers
-                      ? <Eye strokeWidth={1.5} className="mr-2 h-4 w-4" />
-                      : <EyeOff strokeWidth={1.5} className="mr-2 h-4 w-4" />}
-                    <span>{workerToggleLabel}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  title={unreadFilterLabel}
-                  aria-label={unreadFilterLabel}
-                  aria-pressed={filter === 'unread'}
-                  onClick={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}
-                  className={cn(
-                    LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-                    filter !== 'all' && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
-                  )}
-                >
-                  <ListFilter strokeWidth={1.5} className="h-4 w-4" />
-                </Button>
-
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  title={workerToggleLabel}
-                  aria-label={workerToggleLabel}
-                  aria-pressed={hideWorkers}
-                  data-icon={hideWorkers ? 'eye-off' : 'eye'}
-                  onClick={() => setHideWorkers((current) => !current)}
-                  className={cn(
-                    LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-                    hideWorkers && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
-                  )}
-                >
-                  {hideWorkers ? <EyeOff strokeWidth={1.5} className="h-4 w-4" /> : <Eye strokeWidth={1.5} className="h-4 w-4" />}
-                </Button>
-              </>
-            )}
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  title="新建聊天"
-                  aria-label="新建聊天"
-                  className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
-                >
-                  <Plus strokeWidth={1.5} className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuItem onClick={() => setIsContactPickerOpen(true)}>
-                  <User strokeWidth={1.5} className="mr-2 h-4 w-4" />
-                  <span>找人聊天</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => openAddDialog('group')}>
-                  <Users strokeWidth={1.5} className="mr-2 h-4 w-4" />
-                  <span>发起群聊</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {isCompact ? props.compactNavigation : null}
-          </>
-        )}
-      />
-
-      {!isOnline ? (
+    <ListPaneShell
+      headerTestId="chat-list-header"
+      searchValue={search}
+      onSearchChange={setSearch}
+      searchPlaceholder="搜索"
+      clearSearchLabel="清除搜索"
+      searchShortcutHint="⌘K"
+      searchInputRef={searchInputRef}
+      compact={isCompact}
+      compactNavigation={props.compactNavigation}
+      moreMenuLabel={filterMenuLabel}
+      moreMenuActive={activeFilterSummary.length > 0}
+      moreMenuContent={(
+        <>
+          <DropdownMenuItem onSelect={() => setFilter((current) => (current === 'unread' ? 'all' : 'unread'))}>
+            <Check strokeWidth={1.75} className={cn('mr-2 h-4 w-4', filter === 'unread' ? 'opacity-100' : 'opacity-0')} />
+            <span>只看未读</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setHideWorkers((current) => !current)}>
+            {hideWorkers
+              ? <Eye strokeWidth={1.5} className="mr-2 h-4 w-4" />
+              : <EyeOff strokeWidth={1.5} className="mr-2 h-4 w-4" />}
+            <span>{workerToggleLabel}</span>
+          </DropdownMenuItem>
+        </>
+      )}
+      primaryAction={(
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              title="新建聊天"
+              aria-label="新建聊天"
+              className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
+            >
+              <Plus strokeWidth={1.5} className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuItem onClick={() => setIsContactPickerOpen(true)}>
+              <User strokeWidth={1.5} className="mr-2 h-4 w-4" />
+              <span>找人聊天</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => openAddDialog('group')}>
+              <Users strokeWidth={1.5} className="mr-2 h-4 w-4" />
+              <span>发起群聊</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      subHeader={!isOnline ? (
         <div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground">
           <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           网络不可用，显示的是上次的内容
@@ -426,6 +369,28 @@ export function ChatListPane(props: ChatListPaneProps) {
           <button type="button" className="text-primary hover:underline" onClick={refetch}>重试</button>
         </div>
       ) : null}
+      footer={(
+        <>
+          <AddChatDialog />
+          <ContactPickerDialog
+            open={isContactPickerOpen}
+            onOpenChange={setIsContactPickerOpen}
+            onChatReady={(chatId) => selectChat(chatId)}
+            onAddFriend={() => openAddDialog('friend')}
+          />
+          <ConfirmDialog
+            open={pendingRemoveId !== null}
+            onOpenChange={(open) => { if (!open) setPendingRemoveId(null) }}
+            title={removeCopy.title}
+            description={removeCopy.description}
+            confirmLabel={pendingRemove?.kind === 'group' ? '退出' : '删除'}
+            destructive
+            busy={mutations.deleteChat.isPending}
+            onConfirm={() => { void confirmRemove() }}
+          />
+        </>
+      )}
+    >
 
       {searching ? (
         <GlobalSearchResults query={debouncedSearch} />
@@ -459,25 +424,7 @@ export function ChatListPane(props: ChatListPaneProps) {
           </ScrollArea>
         </div>
       )}
-
-      <AddChatDialog />
-      <ContactPickerDialog
-        open={isContactPickerOpen}
-        onOpenChange={setIsContactPickerOpen}
-        onChatReady={(chatId) => selectChat(chatId)}
-        onAddFriend={() => openAddDialog('friend')}
-      />
-      <ConfirmDialog
-        open={pendingRemoveId !== null}
-        onOpenChange={(open) => { if (!open) setPendingRemoveId(null) }}
-        title={removeCopy.title}
-        description={removeCopy.description}
-        confirmLabel={pendingRemove?.kind === 'group' ? '退出' : '删除'}
-        destructive
-        busy={mutations.deleteChat.isPending}
-        onConfirm={() => { void confirmRemove() }}
-      />
-    </div>
+    </ListPaneShell>
   )
 }
 

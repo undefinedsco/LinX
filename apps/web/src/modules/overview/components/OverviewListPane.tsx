@@ -1,9 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { AlertCircle, Folder, FolderPlus, Inbox, Loader2, Plus, RefreshCw, X } from 'lucide-react'
-import {
-  LIST_PANE_HEADER_ICON_BUTTON_CLASS,
-  ListPaneSearchHeader,
-} from '@/components/layout/ListPaneSearchHeader'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -182,38 +180,33 @@ export function OverviewListPane({
     + grouped.uncategorized.pendingApprovals.length
 
   return (
-    <div
-      data-testid="overview-list-pane"
-      className={cn('flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item', className)}
-    >
-      <ListPaneSearchHeader
-        testId="overview-list-header"
-        value={search}
-        onChange={setSearch}
-        placeholder="搜索项目"
-        clearLabel="清除搜索"
-        actions={(
-          <>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label="新建项目"
-              title="新建项目"
-              onClick={() => {
-                setCreating((current) => !current)
-                setCreateError(null)
-              }}
-              className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
-            >
-              {creating ? <X strokeWidth={1.5} className="h-4 w-4" /> : <Plus strokeWidth={1.5} className="h-4 w-4" />}
-            </Button>
-            {compactNavigation}
-          </>
-        )}
-      />
-
-      {creating ? (
+    <ListPaneShell
+      testId="overview-list-pane"
+      headerTestId="overview-list-header"
+      className={className}
+      searchValue={search}
+      onSearchChange={setSearch}
+      searchPlaceholder="搜索项目"
+      clearSearchLabel="清除搜索"
+      compact={Boolean(compactNavigation)}
+      compactNavigation={compactNavigation}
+      primaryAction={(
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label="新建项目"
+          title="新建项目"
+          onClick={() => {
+            setCreating((current) => !current)
+            setCreateError(null)
+          }}
+          className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
+        >
+          {creating ? <X strokeWidth={1.5} className="h-4 w-4" /> : <Plus strokeWidth={1.5} className="h-4 w-4" />}
+        </Button>
+      )}
+      subHeader={creating ? (
         <div className="shrink-0 space-y-2 border-b border-border bg-muted/25 px-3 py-2.5">
           <div className="flex items-center gap-1.5">
             <Input
@@ -245,6 +238,7 @@ export function OverviewListPane({
           {createError ? <p role="alert" className="text-[11px] text-destructive">{createError}</p> : null}
         </div>
       ) : null}
+    >
 
       <ScrollArea className="min-h-0 flex-1">
         {hasLoadError ? (
@@ -291,7 +285,7 @@ export function OverviewListPane({
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-7 px-2.5 text-xs"
+                      className="h-7 px-2.5 text-xs max-md:min-h-11"
                       onClick={() => setSearch('')}
                     >
                       清除搜索
@@ -406,6 +400,6 @@ export function OverviewListPane({
           </div>
         )}
       </ScrollArea>
-    </div>
+    </ListPaneShell>
   )
 }

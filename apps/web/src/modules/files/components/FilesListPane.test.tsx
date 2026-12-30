@@ -358,14 +358,14 @@ describe('FilesListPane', () => {
     // Search input must be the first child (no stray left icon button).
     expect(toolbar.firstElementChild?.querySelector('input')).not.toBeNull()
     expect(within(toolbar).queryByRole('button', { name: '浏览文件夹' })).not.toBeInTheDocument()
-    const filterButton = within(toolbar).getByRole('button', { name: '筛选和排序' })
     const addButton = within(toolbar).getByRole('button', { name: '添加' })
-    // Filter button comes before + button, matching Chat header order.
-    expect(filterButton.compareDocumentPosition(addButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const moreButton = within(toolbar).getByRole('button', { name: '筛选和排序' })
+    // Unified ListPaneShell order: + button comes before trailing ⋯ menu.
+    expect(addButton.compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(toolbar).getByRole('button', { name: '切换' })).toBeInTheDocument()
 
-    // Compact folder tree entry lives inside the filter/more dropdown menu.
-    fireEvent.pointerDown(filterButton)
+    // Compact folder tree entry lives inside the ⋯ menu.
+    fireEvent.pointerDown(moreButton)
     fireEvent.click(await screen.findByRole('menuitem', { name: '浏览文件夹' }))
     expect(onOpenCompactTree).toHaveBeenCalledTimes(1)
 

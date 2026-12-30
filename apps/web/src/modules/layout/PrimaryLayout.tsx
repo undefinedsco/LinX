@@ -37,6 +37,7 @@ import { OPEN_PWA_GUIDE_EVENT, OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/s
 import { SettingsMenu } from './SettingsMenu'
 import { SignOutDialog } from './SignOutDialog'
 import { CompactTabBar } from './CompactTabBar'
+import { CompactMoreMenuExtrasProvider } from '@/components/layout/compact-more-menu-extras'
 import { CompactMoreMenu } from './CompactMoreMenu'
 import { MobileTaskStatusStrip } from './MobileTaskStatusStrip'
 import { PwaGuideDialog } from './PwaGuideDialog'
@@ -479,6 +480,7 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   )
 
   return (
+    <CompactMoreMenuExtrasProvider>
     <div
       className={isCompactViewport
         ? 'h-app-viewport w-screen overflow-hidden bg-background pt-[env(safe-area-inset-top)] text-foreground'
@@ -613,5 +615,6 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
       />
       <AgentMethodDialogHost />
     </div>
+    </CompactMoreMenuExtrasProvider>
   )
 }
