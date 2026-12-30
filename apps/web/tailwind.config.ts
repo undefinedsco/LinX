@@ -63,6 +63,10 @@ const config: Config = {
           "list-selected": "hsl(var(--layout-list-selected))",
           content: "hsl(var(--layout-content))"
         },
+        seal: {
+          DEFAULT: "hsl(var(--seal))",
+          foreground: "hsl(var(--seal-foreground))"
+        },
         popover: {
           DEFAULT: "hsl(var(--popover))",
           foreground: "hsl(var(--popover-foreground))"
@@ -105,6 +109,11 @@ const config: Config = {
         "slide-in-up": {
           from: { opacity: "0", transform: "translateY(10px)" },
           to: { opacity: "1", transform: "translateY(0)" }
+        },
+        "decision-stamp": {
+          "0%": { opacity: "0", transform: "rotate(-14deg) scale(1.9)" },
+          "60%": { opacity: "1", transform: "rotate(-7deg) scale(0.94)" },
+          "100%": { opacity: "1", transform: "rotate(-7deg) scale(1)" }
         }
       },
       animation: {
@@ -112,9 +121,11 @@ const config: Config = {
         "accordion-up": "accordion-up 0.2s ease-out",
         "fade-in": "fade-in 0.3s ease-out",
         "zoom-in": "zoom-in 0.2s ease-out",
-        "slide-in-up": "slide-in-up 0.4s cubic-bezier(0.16, 1, 0.3, 1)"
+        "slide-in-up": "slide-in-up 0.4s cubic-bezier(0.16, 1, 0.3, 1)",
+        "decision-stamp": "decision-stamp 0.32s cubic-bezier(0.3, 0, 0.2, 1)"
       },
       fontFamily: {
+        "decision-seal": ["Songti SC", "STSong", "Noto Serif SC", "serif"],
         sans: ["SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "system-ui", "sans-serif"],
         mono: ["SF Mono", "SFMono-Regular", "JetBrains Mono", "monospace"]
       }

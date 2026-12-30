@@ -2,19 +2,22 @@ import { useEffect, useState } from 'react'
 import { AlertCircle, GitFork, Lock, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type {
-  HostHarnessContinuationError,
-  HostHarnessContinuationMode,
-  HostHarnessStatusBadgeKind,
+import {
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
+  type HostHarnessContinuationError,
+  type HostHarnessContinuationMode,
+  type HostHarnessStatusBadgeKind,
 } from './host-harness-conversation'
 
 export const HOST_SESSION_TAKEOVER_CONFIRM_TEXT = '确认结束电脑端进程并接管此会话？'
 
 export function HostSessionStatusBadge({
   kind,
+  reason,
   className,
 }: {
   kind: HostHarnessStatusBadgeKind
+  reason?: string | null
   className?: string
 }) {
   if (!kind) return null
@@ -23,6 +26,7 @@ export function HostSessionStatusBadge({
       <span
         data-testid="host-session-status-badge"
         data-status="readonly"
+        title={reason ?? undefined}
         className={cn(
           'inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground',
           className,
@@ -62,19 +66,27 @@ function describeChoiceCard(error: HostHarnessContinuationError): {
   resumeLabel: string
 } {
   if (error.code === 'session_readonly') {
+    const trimmedMessage = error.message?.trim()
+    const baseReason = trimmedMessage && trimmedMessage !== HOST_HARNESS_READONLY_SEND_MESSAGE
+      ? trimmedMessage.replace(/[。.]$/u, '')
+      : '该工具暂未开放原地续聊接口，当前仅同步历史记录'
     return {
       title: '当前会话仅支持只读，无法原地续聊',
-      subtitle: error.canFork ? '可以带着当前上下文 FORK 出新分支继续对话。' : undefined,
+      subtitle: error.canFork
+        ? `${baseReason}。可点「FORK 出来」基于当前上下文新开分支继续对话。`
+        : `${baseReason}。`,
       showResumeRetry: false,
       resumeLabel: '重试',
     }
   }
   if (error.code === 'session_busy') {
     return {
-      title: '电脑端正在使用此会话，无法原地续聊',
+      title: '电脑端正在运行此会话，直接续聊会冲突',
       subtitle: error.canTakeover
-        ? '可 FORK 出新分支继续，或结束电脑端进程接管此会话。'
-        : '可用最近上下文 FORK 出新分支继续对话，不影响电脑端当前窗口。',
+        ? '点「FORK 出来」基于当前上下文新开一条继续；点「杀掉接过来」会尝试结束电脑端进程（远程托管会话可能无法接管，建议直接 FORK）。'
+        : error.canFork
+          ? '电脑端远程托管/锁定中，无法直接接管，请点「FORK 出来」基于当前上下文新开分支继续。'
+          : error.message || '电脑端正在运行此会话，当前无法直接接管。',
       showResumeRetry: false,
       resumeLabel: '重试',
     }
@@ -85,6 +97,14 @@ function describeChoiceCard(error: HostHarnessContinuationError): {
       subtitle: '确认电脑上已运行 xpod worker 后重试。',
       showResumeRetry: true,
       resumeLabel: '重试发送',
+    }
+  }
+  if (error.code === 'execution_failed') {
+    return {
+      title: '续聊或接管失败',
+      subtitle: error.message,
+      showResumeRetry: true,
+      resumeLabel: '重试',
     }
   }
   return {
@@ -112,10 +132,10 @@ export function HostSessionSendChoiceCard({
     <div
       role="alert"
       data-testid="host-session-send-choice-card"
-      className="shrink-0 border-t border-amber-500/30 bg-background px-3 py-2.5 sm:px-4"
+      className="shrink-0 border-t border-amber-500/30 bg-background px-4 py-3"
     >
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2.5">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="mx-auto flex max-w-3xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 items-start gap-2 sm:flex-1">
           {confirmingTakeover ? (
             <Zap className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           ) : error.canFork ? (
@@ -123,16 +143,16 @@ export function HostSessionSendChoiceCard({
           ) : (
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           )}
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-sm font-medium text-foreground">
               {confirmingTakeover ? HOST_SESSION_TAKEOVER_CONFIRM_TEXT : copy.title}
             </p>
             {!confirmingTakeover && copy.subtitle ? (
-              <p className="mt-0.5 text-xs text-muted-foreground">{copy.subtitle}</p>
+              <p className="mt-0.5 break-words text-xs text-muted-foreground">{copy.subtitle}</p>
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           {confirmingTakeover ? (
             <>
               <Button

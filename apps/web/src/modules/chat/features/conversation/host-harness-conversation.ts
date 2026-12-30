@@ -13,6 +13,11 @@ import {
   writeCachedHostSessionMessages,
   type HostSessionMessageRecord,
 } from '../../data/host-session-api'
+import {
+  defaultHostSessionTransportRouter,
+  type HostClientTransportRouter,
+  type HostTransportMode,
+} from '../../data/host-session-transport'
 import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
 import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
 import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
@@ -107,6 +112,7 @@ export interface HostHarnessControlCapabilities {
   canTakeover: boolean
   canFork: boolean
   sessionStatus: string | null
+  readonlyReason?: string
 }
 
 export type HostHarnessContinuationErrorCode =
@@ -148,6 +154,7 @@ export class HostHarnessContinuationError extends Error {
 }
 
 export interface HostHarnessMetadataCandidate {
+  title?: string | null
   metadata?: Record<string, unknown> | string | null
 }
 
@@ -157,6 +164,13 @@ export interface HostHarnessConversationOptions {
   threadId: string
   /** Optional zero-Pod sessionKey override; falls back to `threadId`. */
   sessionKey?: string | null
+  deviceId?: string | null
+  harnessId?: string | null
+  nativeSessionId?: string | null
+  cwd?: string | null
+  webrtcSupported?: boolean
+  directBaseUrl?: string | null
+  transportRouter?: HostClientTransportRouter
   podBaseUrl: string
   gatewayOrigin?: string | null
   matrixAccess?: Pick<MatrixInterfaceAccess, 'accountOrigin'> | null
@@ -165,6 +179,7 @@ export interface HostHarnessConversationOptions {
   messagesPollIntervalMs?: number
   waitMs?: number
   isReadOnly?: boolean
+  readonlyReason?: string | null
   canFork?: boolean
   takeModeOverride?: () => HostHarnessContinuationMode | undefined
   onContinuationFailure?: (error: HostHarnessContinuationError) => void
@@ -172,6 +187,7 @@ export interface HostHarnessConversationOptions {
   onContinuationSettled?: () => void
   onForkedThreadCreated?: (forkedThreadId: string, forkedThreadIri?: string) => void
   onOfflineNotice?: (notice: string | null) => void
+  onTransportModeChange?: (mode: HostTransportMode | null) => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -264,6 +280,34 @@ function readOptionalTrimmedString(
 }
 
 /**
+ * Explains why a host-harness session is read-only using declarative structured
+ * metadata only (no hardcoded harness/provider branches).
+ */
+export function describeHostSessionReadOnlyReason(
+  thread: HostHarnessMetadataCandidate | null | undefined,
+  chat?: HostHarnessMetadataCandidate | null,
+): string {
+  const threadProtocol = readHostHarnessRecord(thread?.metadata)
+  const threadRoot = parseMetadataRecord(thread?.metadata)
+  const chatProtocol = readHostHarnessRecord(chat?.metadata)
+  const chatRoot = parseMetadataRecord(chat?.metadata)
+  const explicitReason = readOptionalTrimmedString(
+    [threadProtocol, threadRoot, chatProtocol, chatRoot],
+    ['readonlyReason'],
+  )
+  if (explicitReason) return explicitReason
+
+  const harnessName = readOptionalTrimmedString(
+    [threadProtocol, threadRoot, chatProtocol, chatRoot],
+    ['harnessName'],
+  ) ?? (typeof chat?.title === 'string' && chat.title.trim() ? chat.title.trim() : null)
+  if (harnessName) {
+    return `${harnessName} 暂未开放原地续聊接口，当前仅同步历史记录`
+  }
+  return '该工具暂未开放原地续聊接口，当前仅支持查看历史记录'
+}
+
+/**
  * Declarative control capabilities for a host-harness session read strictly
  * from structured metadata (never from harness IDs or filenames).
  */
@@ -284,7 +328,14 @@ export function getHostHarnessControlCapabilities(
     [threadProtocol, threadRoot],
     ['sessionStatus', 'status'],
   )
-  return { isReadOnly, resumable, canTakeover, canFork, sessionStatus }
+  return {
+    isReadOnly,
+    resumable,
+    canTakeover,
+    canFork,
+    sessionStatus,
+    ...(isReadOnly ? { readonlyReason: describeHostSessionReadOnlyReason(thread, chat) } : {}),
+  }
 }
 
 export function getHostHarnessStatusBadgeKind(
@@ -421,7 +472,7 @@ function createContinuationError(params: {
       prompt,
       canFork: canFork ?? true,
       canTakeover: canTakeover ?? true,
-      message: HOST_HARNESS_SESSION_BUSY_MESSAGE,
+      message: message?.trim() || HOST_HARNESS_SESSION_BUSY_MESSAGE,
       status,
     })
   }
@@ -685,7 +736,18 @@ export function createHostHarnessConversation(
         session,
         podBaseUrl,
         effectiveSessionKey,
-        { after: inMemoryCursor, limit: 50, signal: controller.signal },
+        {
+          after: inMemoryCursor,
+          limit: 50,
+          signal: controller.signal,
+          deviceId: options.deviceId?.trim() || undefined,
+          harnessId: options.harnessId?.trim() || undefined,
+          nativeSessionId: options.nativeSessionId?.trim() || undefined,
+          webrtcSupported: options.webrtcSupported === true,
+          directBaseUrl: options.directBaseUrl?.trim() || undefined,
+          transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
+          onTransportMode: (mode) => options.onTransportModeChange?.(mode),
+        },
       )
       if (controller.signal.aborted) return false
       const { messages, changed } = mergeHostSessionMessages(inMemoryMessages, response.messages)
@@ -752,7 +814,7 @@ export function createHostHarnessConversation(
         prompt,
         canFork: defaultCanFork,
         canTakeover: false,
-        message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+        message: options.readonlyReason?.trim() || HOST_HARNESS_READONLY_SEND_MESSAGE,
       }))
     }
 
@@ -763,19 +825,38 @@ export function createHostHarnessConversation(
       matrixAccess: options.matrixAccess,
     })
 
-    const continueUrl = `${gatewayOrigin}/api/host-sessions/${encodeURIComponent(threadId)}/continue`
-    const response = await session.fetch(continueUrl, {
+    const router = options.transportRouter ?? defaultHostSessionTransportRouter
+    const transportTarget = {
+      deviceId: options.deviceId?.trim() || '',
+      webrtcSupported: options.webrtcSupported === true,
+      ...(options.directBaseUrl?.trim() ? { directBaseUrl: options.directBaseUrl.trim() } : {}),
+      gatewayOrigin,
+      podBaseUrl,
+      session,
+    }
+    const continuePath = `/api/host-sessions/${encodeURIComponent(threadId)}/continue`
+    const canUseTypedContinue = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
+    const { response, mode: transportMode } = await router.request(transportTarget, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-Xpod-Pod-Url': podBaseUrl,
-      },
-      body: JSON.stringify({ prompt, mode, waitMs }),
-      ...(signal ? { signal } : {}),
+      path: continuePath,
+      body: { prompt, mode, waitMs },
+      ...(canUseTypedContinue
+        ? {
+            op: 'continue' as const,
+            payload: {
+              harnessId: options.harnessId!.trim(),
+              nativeSessionId: options.nativeSessionId!.trim(),
+              prompt,
+              mode,
+              ...(options.cwd?.trim() ? { cwd: options.cwd.trim() } : {}),
+            },
+          }
+        : {}),
+      signal,
     })
+    options.onTransportModeChange?.(transportMode)
 
-    const payload = await readJsonSafely(response)
+    const payload = parseMetadataRecord(response.body)
     if (signal?.aborted) throw createAbortError()
     if (response.status === 409) {
       const details = extractErrorDetails(payload)
@@ -818,6 +899,7 @@ export function createHostHarnessConversation(
         const remainingMs = Math.max(0, deadline - Date.now())
         await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
 
+        // Broker job status remains HTTP; do not route it through host transports.
         if (Date.now() >= deadline) continue
 
         let pollResponse: Response
@@ -955,7 +1037,17 @@ export function createHostHarnessConversation(
           session,
           podBaseUrl,
           effectiveSessionKey,
-          { after, limit: 50 },
+          {
+            after,
+            limit: 50,
+            deviceId: options.deviceId?.trim() || undefined,
+            harnessId: options.harnessId?.trim() || undefined,
+            nativeSessionId: options.nativeSessionId?.trim() || undefined,
+            webrtcSupported: options.webrtcSupported === true,
+            directBaseUrl: options.directBaseUrl?.trim() || undefined,
+            transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
+            onTransportMode: (mode) => options.onTransportModeChange?.(mode),
+          },
         )
         const { messages } = mergeHostSessionMessages(inMemoryMessages, response.messages)
         inMemoryMessages = messages

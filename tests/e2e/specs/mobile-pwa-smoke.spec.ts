@@ -274,7 +274,10 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (list -> general -> runtime), Model Services (list <-> detail)
+    // 6. Verify secondary mobile surfaces via ⋯ menu (after backing out of detail views where global nav/⋯ is hidden):
+    //    Settings (list -> general -> runtime), Model Services (list <-> detail)
+    await page.getByRole('button', { name: '返回聊天列表' }).click()
+    await expect(nav).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '设置' }).click()
     await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
@@ -297,6 +300,8 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '11-mobile-settings-runtime.png')
 
+    await page.getByRole('button', { name: '设置' }).first().click()
+    await expect(nav).toBeVisible({ timeout: 10_000 })
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '模型连接' }).click()
     await expect(page).toHaveURL(/\/model-services/, { timeout: 15_000 })

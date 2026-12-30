@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { Bot, HardDrive, Info, MonitorCog, Palette, RefreshCcw, ShieldCheck, Wifi } from 'lucide-react'
+import { Bot, HardDrive, Info, MonitorCog, Palette, RefreshCcw, Wifi } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
@@ -13,7 +13,6 @@ const icons: Record<SettingsSectionIcon, typeof Palette> = {
   space: HardDrive,
   palette: Palette,
   models: Bot,
-  grants: ShieldCheck,
   runtime: MonitorCog,
   network: Wifi,
   updates: RefreshCcw,

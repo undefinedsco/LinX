@@ -166,6 +166,83 @@ export function InboxDetail({
 }: InboxDetailProps) {
   // Its answer is a sealed login code, not a note, and handing one in approves nothing.
   const isSignInApproval = isAgentSignInAction(selectedItem.approval?.action)
+
+  if (isPendingSignIn && selectedItem.signIn) {
+    return (
+      <ScrollArea className="h-full">
+        <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <CardTitle className="truncate text-base">{selectedItem.title}</CardTitle>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">需要登录验证</span>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm">
+              {offline && (
+                <p role="status" className="rounded-xl border border-border/50 bg-muted/30 px-4 py-2.5 text-sm text-muted-foreground">
+                  没有网络，恢复后才能处理
+                </p>
+              )}
+
+              <AgentSignInForm
+                key={selectedItem.id}
+                signIn={selectedItem.signIn}
+                disabled={isMutating}
+                busy={signInBusy}
+                error={signInError}
+                onSubmitCode={(code, publicKey) => handleSubmitSignInCode?.(code, publicKey)}
+                onGiveUp={() => handleGiveUpSignIn?.()}
+              />
+
+              {(selectedItem.chatId || approvalMeta?.createdAt) ? (
+                <div className="space-y-2 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+                  {selectedItem.chatId ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground max-md:min-h-11"
+                      onClick={handleOpenConversation}
+                    >
+                      <MessageSquareText className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      打开会话
+                    </Button>
+                  ) : null}
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer select-none">详细信息</summary>
+                    <div className="mt-2 grid gap-2 rounded-lg border border-border/50 bg-muted/20 p-3">
+                      {selectedItem.description ? (
+                        <div>
+                          <div className="text-muted-foreground">说明</div>
+                          <div className="mt-0.5 text-foreground">{selectedItem.description}</div>
+                        </div>
+                      ) : null}
+                      {approvalMeta?.createdAt ? (
+                        <div>
+                          <div className="text-muted-foreground">创建时间</div>
+                          <div className="mt-0.5 text-foreground">{approvalMeta.createdAt}</div>
+                        </div>
+                      ) : null}
+                      {statusLabel ? (
+                        <div>
+                          <div className="text-muted-foreground">状态</div>
+                          <div className="mt-0.5 text-foreground">{statusLabel}</div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        </div>
+      </ScrollArea>
+    )
+  }
+
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">

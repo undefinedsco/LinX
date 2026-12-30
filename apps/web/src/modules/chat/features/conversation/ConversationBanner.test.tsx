@@ -37,8 +37,8 @@ describe('ConversationBanner flow layout', () => {
     },
   )
 
-  it('renders calm readonly banner without action buttons', () => {
-    render(
+  it('renders calm readonly banner with explicit reason or descriptive fallback', () => {
+    const { rerender } = render(
       <ConversationBanner
         kind="host-session-readonly"
         runtime={runtime}
@@ -48,9 +48,20 @@ describe('ConversationBanner flow layout', () => {
       />,
     )
     const banner = screen.getByRole('status')
-    expect(banner).toHaveTextContent('此会话为只读记录，不支持直接续聊')
+    expect(banner).toHaveTextContent('该工具暂未开放原地续聊接口，当前仅支持查看历史记录，不支持直接续聊')
     expect(banner).not.toHaveClass('absolute')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+    rerender(
+      <ConversationBanner
+        kind="host-session-readonly"
+        runtime={{ ...runtime, hostSessionReadOnlyReason: '当前历史记录已归档，仅支持只读查看' }}
+        loadErrorMessage={null}
+        onRetryLoad={() => undefined}
+        onSynchronize={async () => undefined}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('当前历史记录已归档，仅支持只读查看')
   })
 
   it('renders session_busy banner with fork/takeover confirmation/resume/dismiss and loading states', () => {
@@ -76,7 +87,10 @@ describe('ConversationBanner flow layout', () => {
       />,
     )
 
-    expect(screen.getByText('电脑端正在使用此会话，无法原地续聊')).toBeInTheDocument()
+    const banner = screen.getByTestId('host-session-continuation-banner')
+    expect(banner.className).toContain('flex-col')
+    expect(banner.className).toContain('sm:flex-row')
+    expect(screen.getByText('电脑端正在运行此会话，直接续聊会冲突')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'FORK 出来' }))
     expect(onRetry).toHaveBeenCalledWith('fork')
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
@@ -128,6 +142,7 @@ describe('ConversationBanner flow layout', () => {
       />,
     )
 
+    expect(screen.getByText('电脑端远程托管/锁定中，无法直接接管，请点「FORK 出来」基于当前上下文新开分支继续。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'FORK 出来' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
   })

@@ -27,6 +27,7 @@ import {
   chatResource,
   contactResource,
   extractChatIdFromChatRef,
+  extractChatThreadRef,
   grantResource,
   normalizeAIConfigProviderId,
   normalizeAIConfigResourceId,
@@ -1101,16 +1102,36 @@ export class LocalChatKitService {
   private async chatThreadIds(chatId: string, currentThreadId: string, context: StoreContext): Promise<string[]> {
     const normalizedChatId = extractChatIdFromChatRef(chatId) ?? chatId
     const seeded = this.store.getSeededThreadIdsForChat?.(normalizedChatId)
-    if (seeded && seeded.length > 0) {
-      if (!seeded.includes(currentThreadId)) seeded.push(currentThreadId)
-      return seeded
+    const ids = seeded?.length
+      ? [...seeded]
+      : (await this.store.loadThreads(1000, undefined, 'asc', context)).data
+        .filter((thread) => readChatIdFromThread(thread) === normalizedChatId)
+        .map((thread) => thread.id)
+    const identity = (id: string) => {
+      if (/^[a-z][a-z\d+.-]*:/iu.test(id)) {
+        try {
+          const pod = resolveCurrentPodBaseUrl(this.db)
+          const podPrefix = pod ? `${new URL(pod).href.replace(/\/+$/u, '')}/` : null
+          const absolute = new URL(id).href
+          if (!podPrefix || !absolute.startsWith(podPrefix)) return JSON.stringify(['foreign', absolute])
+        } catch {
+          return JSON.stringify(['opaque', id])
+        }
+      }
+      const ref = extractChatThreadRef(id)
+      return JSON.stringify([ref.chatId ?? normalizedChatId, ref.threadId ?? id])
     }
-    const listed = await this.store.loadThreads(1000, undefined, 'asc', context)
-    const ids = listed.data
-      .filter((thread) => readChatIdFromThread(thread) === normalizedChatId)
-      .map((thread) => thread.id)
-    if (!ids.includes(currentThreadId)) ids.push(currentThreadId)
-    return ids
+    const currentIdentity = identity(currentThreadId)
+    const currentIndex = ids.findIndex((id) => identity(id) === currentIdentity)
+    if (currentIndex === -1) ids.push(currentThreadId)
+    else ids[currentIndex] = currentThreadId
+    const seen = new Set<string>()
+    return ids.filter((id) => {
+      const key = identity(id)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   }
 
   /**
@@ -2298,13 +2319,17 @@ export class LocalChatKitService {
             message: userFacingMessage,
             retryable: retryableGenerationFailure,
           }
-      void persistAssistant(assistantItem)
+      const assistantPersist = persistAssistant(assistantItem)
       // ChatKit owns the UI transition for a cancelled request. Sending a
       // terminal item event after its fetch was aborted makes the embedded
       // renderer process the same cancellation twice and can trigger a React
       // update loop. Persist the partial item for refresh recovery, then let
       // the cancelled stream close without another UI event.
       if (aborted) return
+      // Wait for queued user/assistant writes before emitting the terminal
+      // failure event so an immediate reload after seeing the error cannot
+      // abort the in-flight user message PUT and lose the turn.
+      await assistantPersist
       yield { type: 'thread.item.done', item: assistantItem }
       if (retryableGenerationFailure || serviceAccessRequired || error instanceof ToolTextError) return
       if (webSearchFailed) return

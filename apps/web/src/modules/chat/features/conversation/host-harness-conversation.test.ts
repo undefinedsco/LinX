@@ -16,6 +16,7 @@ import {
   HOST_HARNESS_SESSION_BUSY_MESSAGE,
   HostHarnessContinuationError,
   createHostHarnessConversation,
+  describeHostSessionReadOnlyReason,
   getHostHarnessControlCapabilities,
   getHostHarnessStatusBadgeKind,
   isHideableWorkerChat,
@@ -142,6 +143,7 @@ describe('host-harness metadata helpers', () => {
       canTakeover: false,
       canFork: true,
       sessionStatus: 'completed',
+      readonlyReason: '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
     })
 
     // Older metadata omitting canTakeover/canFork falls back safely.
@@ -153,6 +155,7 @@ describe('host-harness metadata helpers', () => {
       canTakeover: false,
       canFork: true,
       sessionStatus: null,
+      readonlyReason: '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
     })
 
     expect(getHostHarnessControlCapabilities({
@@ -164,6 +167,9 @@ describe('host-harness metadata helpers', () => {
       canFork: true,
       sessionStatus: 'active',
     })
+    expect(getHostHarnessControlCapabilities({
+      metadata: { protocols: { hostHarness: { source: 'host-harness', sessionStatus: 'active' } } },
+    })).not.toHaveProperty('readonlyReason')
 
     // Explicit canFork: false and chat-level fallback are honored.
     expect(getHostHarnessControlCapabilities(
@@ -180,6 +186,30 @@ describe('host-harness metadata helpers', () => {
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: true, resumable: false, canTakeover: false, canFork: true, sessionStatus: 'active' })).toBe('readonly')
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'active' })).toBe('active')
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'completed' })).toBeNull()
+  })
+
+  it('describes read-only reasons declaratively from readonlyReason, harnessName, chat title, or fallback', () => {
+    expect(describeHostSessionReadOnlyReason({
+      metadata: { protocols: { hostHarness: { readonlyReason: '原会话已完成归档，不支持原地续聊', harnessName: 'Antigravity' } } },
+    })).toBe('原会话已完成归档，不支持原地续聊')
+
+    expect(describeHostSessionReadOnlyReason(
+      { metadata: { protocols: { hostHarness: { resumable: false } } } },
+      { metadata: { protocols: { hostHarness: { readonlyReason: '远端设备仅同步日志副本' } } } },
+    )).toBe('远端设备仅同步日志副本')
+
+    expect(describeHostSessionReadOnlyReason({
+      metadata: { protocols: { hostHarness: { harnessName: 'Antigravity' } } },
+    })).toBe('Antigravity 暂未开放原地续聊接口，当前仅同步历史记录')
+
+    expect(describeHostSessionReadOnlyReason(
+      { metadata: { protocols: { hostHarness: { resumable: false } } } },
+      { title: 'My Tool', metadata: {} },
+    )).toBe('My Tool 暂未开放原地续聊接口，当前仅同步历史记录')
+
+    expect(describeHostSessionReadOnlyReason({ metadata: {} })).toBe(
+      '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
+    )
   })
 
   it('resolves declarative harness SVG icons from structured metadata first, then exact normalized title', () => {
@@ -679,6 +709,20 @@ describe('createHostHarnessConversation', () => {
     })
     await expect(collectEvents(busyConversation.run(makeRequest()))).rejects.toThrow(HOST_HARNESS_SESSION_BUSY_MESSAGE)
 
+    const detailedBusyFetch = vi.fn(async () => jsonResponse({
+      error: { code: 'session_busy', message: 'Claude 远程托管进程正占用此会话' },
+    }, 409))
+    const detailedBusy = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: detailedBusyFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(detailedBusy.run(makeRequest()))).rejects.toMatchObject({
+      code: 'session_busy',
+      message: 'Claude 远程托管进程正占用此会话',
+    })
+
     const handoffFetch = vi.fn(async () => jsonResponse({ status: 'pending_handoff' }, 202))
     const handoffConversation = createHostHarnessConversation({
       baseConversation: createBaseConversation(),
@@ -1089,5 +1133,138 @@ describe('createHostHarnessConversation', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const done = events[2] as { item: { content: Array<{ text: string }> } }
     expect(done.item.content[0].text).toBe('FORK 成功')
+
+    // Explicit readonlyReason is forwarded into the session_readonly error message.
+    const withReason = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      isReadOnly: true,
+      readonlyReason: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录',
+      canFork: true,
+    })
+    await expect(collectEvents(withReason.run(makeRequest('再试')))).rejects.toMatchObject({
+      code: 'session_readonly',
+      message: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录',
+    })
+  })
+
+  it('routes load and continue through injected transportRouter, emits mode, and never retries relay on 409 session_busy', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const webrtcRequest = vi.fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        body: {
+          sessionKey: 'codex:dev-1:rtc',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          nativeSessionId: 'rtc',
+          deviceId: 'dev-1',
+          messages: [{ key: 'm1', role: 'assistant', content: 'from-webrtc', createdAt: '2026-12-30T00:00:00Z' }],
+          nextCursor: 'c1',
+          hasMore: false,
+          deviceOnline: true,
+          transportId: 'webrtc-direct',
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        body: { error: { code: 'session_busy' } },
+      })
+    const relayRequest = vi.fn()
+    const router = new HostClientTransportRouter([
+      {
+        id: 'webrtc-direct',
+        priority: 10,
+        mode: 'webrtc',
+        supports: (device) => device.webrtcSupported === true,
+        request: webrtcRequest,
+        dispose: vi.fn(),
+      },
+      {
+        id: 'cloud-relay-http',
+        priority: 90,
+        mode: 'relay',
+        supports: () => true,
+        request: relayRequest,
+        dispose: vi.fn(),
+      },
+    ])
+    const onTransportModeChange = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      threadId: THREAD_ID,
+      sessionKey: 'codex:dev-1:rtc',
+      deviceId: 'dev-1',
+      webrtcSupported: true,
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      onTransportModeChange,
+    })
+
+    const loaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(loaded.items).toHaveLength(1)
+    expect(onTransportModeChange).toHaveBeenLastCalledWith('webrtc')
+
+    await expect(collectEvents(conversation.run(makeRequest('继续')))).rejects.toMatchObject({
+      code: 'session_busy',
+      status: 409,
+    })
+    expect(webrtcRequest).toHaveBeenCalledTimes(2)
+    expect(relayRequest).not.toHaveBeenCalled()
+  })
+
+  it('polls 202 cloud-broker job pollUrl directly via session.fetch and never routes it through WebRtcDirectTransport', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const webrtcRequest = vi.fn().mockResolvedValueOnce({
+      status: 202,
+      ok: true,
+      body: {
+        status: 'queued',
+        jobId: 'job-cloud-1',
+        pollPath: '/api/host-sessions/jobs/job-cloud-1',
+      },
+    })
+    const router = new HostClientTransportRouter([
+      {
+        id: 'webrtc-direct',
+        priority: 10,
+        mode: 'webrtc',
+        supports: (device) => device.webrtcSupported === true,
+        request: webrtcRequest,
+        dispose: vi.fn(),
+      },
+    ])
+    const sessionFetch = vi.fn(async () => jsonResponse({
+      job: {
+        status: 'completed',
+        jobId: 'job-cloud-1',
+        result: { replyText: '云端 broker 轮询完成' },
+      },
+    }, 200))
+
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: sessionFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      deviceId: 'dev-1',
+      webrtcSupported: true,
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest('走云端轮询')))
+    // Only the initial POST /continue hits WebRTC; GET /jobs/:jobId hits session.fetch directly!
+    expect(webrtcRequest).toHaveBeenCalledTimes(1)
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+    expect(String(sessionFetch.mock.calls[0]?.[0])).toBe('https://api.undefineds.cn/api/host-sessions/jobs/job-cloud-1')
+    const done = events.find((e) => e.type === 'thread.item.done') as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('云端 broker 轮询完成')
   })
 })

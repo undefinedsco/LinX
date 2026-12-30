@@ -17,6 +17,7 @@ import { useSendThreadRollover } from './useSendThreadRollover'
 import { useConversationUpdates, useLiveChatSync } from './useLiveChatSync'
 import { usePodWorkerResults } from './usePodWorkerResults'
 import { useHasConnectedRemoteHost } from './useHasConnectedRemoteHost'
+import { HOST_TRANSPORT_MODE_LABELS } from '../../data/host-session-transport'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { useChatConnectivity } from './useChatConnectivity'
 import { LinxConversationAgent } from './ag-ui/agent'
@@ -234,7 +235,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
       <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshExplicitly() }} onSynchronize={() => refreshExplicitly(true)} onRetryHostSessionContinuation={retryHostContinuation} />
-      {runtime.hostSessionOfflineNotice ? <div role="status" data-testid="host-session-offline-notice" className="mx-3 mt-2 shrink-0 rounded-lg border border-border/60 bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{runtime.hostSessionOfflineNotice}</div> : null}
+      {runtime.hostSessionOfflineNotice || (runtime.isHostHarness && runtime.hostSessionTransportMode) ? <div className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2">{runtime.hostSessionOfflineNotice ? <div role="status" data-testid="host-session-offline-notice" className="min-w-0 flex-1 rounded-lg border border-border/60 bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{runtime.hostSessionOfflineNotice}</div> : <span />}{runtime.isHostHarness && runtime.hostSessionTransportMode ? <span data-testid="host-session-transport-mode" className="shrink-0 rounded-full border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] leading-none text-muted-foreground">{HOST_TRANSPORT_MODE_LABELS[runtime.hostSessionTransportMode]}</span> : null}</div> : null}
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>

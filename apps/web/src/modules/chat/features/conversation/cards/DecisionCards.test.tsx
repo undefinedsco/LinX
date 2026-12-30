@@ -133,7 +133,7 @@ describe('login card', () => {
 })
 
 describe('agent sign-in card', () => {
-  const codeBox = () => screen.getByLabelText(/验证码粘贴到这里/u) as HTMLInputElement
+  const codeBox = () => screen.getByLabelText('验证码') as HTMLInputElement
 
   it('hands the code back sealed, never as typed', async () => {
     resetInbox([signInItem()])
@@ -141,10 +141,12 @@ describe('agent sign-in card', () => {
     const link = screen.getByRole('link', { name: /去登录 Claude/u })
     expect(link.getAttribute('href')).toBe('https://claude.com/cai/oauth/authorize?state=1')
     expect(link.getAttribute('rel')).toContain('noopener')
-    // The address stays readable; opening it still carries the whole request.
-    expect(screen.getByRole('link', { name: 'https://claude.com/cai/oauth/authorize' }).getAttribute('href')).toBe(link.getAttribute('href'))
+    // Single quiet host caption instead of redundant raw URL row.
+    expect(screen.getByText(/claude\.com · 仅在官方页输入密码/)).toBeTruthy()
+    expect(screen.getAllByRole('link')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: '批准这一次' })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(codeBox().getAttribute('placeholder')).toBe('粘贴登录页显示的验证码')
     fireEvent.change(codeBox(), { target: { value: ' secret-code#state ' } })
     fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
     await waitFor(() => expect(inbox.resolveApproval).toHaveBeenCalledTimes(1))
@@ -160,13 +162,15 @@ describe('agent sign-in card', () => {
     const request = { ...signInItem().signIn!.request!, url: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345' }
     resetInbox([signInItem('pending', { signIn: { agentName: 'Codex', request } })])
     render(<LoginCard uri={SIGN_IN_URI} />)
+    expect(screen.getByText('一次性设备码')).toBeTruthy()
     expect(screen.getByText('ABCD-12345')).toBeTruthy()
     expect(screen.queryByRole('textbox')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '复制' }))
     expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
     expect(writeText).toHaveBeenCalledWith('ABCD-12345')
     expect(screen.getByRole('link', { name: /去登录 Codex/u }).getAttribute('href')).toBe(request.url)
-    expect(screen.getByRole('link', { name: 'https://auth.openai.com/codex/device' }).getAttribute('href')).toBe(request.url)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.getByText(/auth\.openai\.com · 仅在官方页输入密码/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '复制链接' }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(request.url))
     fireEvent.click(screen.getByRole('button', { name: '登录好了' }))
