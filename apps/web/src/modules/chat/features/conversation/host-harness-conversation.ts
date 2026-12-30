@@ -107,6 +107,7 @@ export interface HostHarnessControlCapabilities {
   canTakeover: boolean
   canFork: boolean
   sessionStatus: string | null
+  readonlyReason?: string
 }
 
 export type HostHarnessContinuationErrorCode =
@@ -148,6 +149,7 @@ export class HostHarnessContinuationError extends Error {
 }
 
 export interface HostHarnessMetadataCandidate {
+  title?: string | null
   metadata?: Record<string, unknown> | string | null
 }
 
@@ -165,6 +167,7 @@ export interface HostHarnessConversationOptions {
   messagesPollIntervalMs?: number
   waitMs?: number
   isReadOnly?: boolean
+  readonlyReason?: string | null
   canFork?: boolean
   takeModeOverride?: () => HostHarnessContinuationMode | undefined
   onContinuationFailure?: (error: HostHarnessContinuationError) => void
@@ -264,6 +267,34 @@ function readOptionalTrimmedString(
 }
 
 /**
+ * Explains why a host-harness session is read-only using declarative structured
+ * metadata only (no hardcoded harness/provider branches).
+ */
+export function describeHostSessionReadOnlyReason(
+  thread: HostHarnessMetadataCandidate | null | undefined,
+  chat?: HostHarnessMetadataCandidate | null,
+): string {
+  const threadProtocol = readHostHarnessRecord(thread?.metadata)
+  const threadRoot = parseMetadataRecord(thread?.metadata)
+  const chatProtocol = readHostHarnessRecord(chat?.metadata)
+  const chatRoot = parseMetadataRecord(chat?.metadata)
+  const explicitReason = readOptionalTrimmedString(
+    [threadProtocol, threadRoot, chatProtocol, chatRoot],
+    ['readonlyReason'],
+  )
+  if (explicitReason) return explicitReason
+
+  const harnessName = readOptionalTrimmedString(
+    [threadProtocol, threadRoot, chatProtocol, chatRoot],
+    ['harnessName'],
+  ) ?? (typeof chat?.title === 'string' && chat.title.trim() ? chat.title.trim() : null)
+  if (harnessName) {
+    return `${harnessName} 暂未开放原地续聊接口，当前仅同步历史记录`
+  }
+  return '该工具暂未开放原地续聊接口，当前仅支持查看历史记录'
+}
+
+/**
  * Declarative control capabilities for a host-harness session read strictly
  * from structured metadata (never from harness IDs or filenames).
  */
@@ -284,7 +315,14 @@ export function getHostHarnessControlCapabilities(
     [threadProtocol, threadRoot],
     ['sessionStatus', 'status'],
   )
-  return { isReadOnly, resumable, canTakeover, canFork, sessionStatus }
+  return {
+    isReadOnly,
+    resumable,
+    canTakeover,
+    canFork,
+    sessionStatus,
+    ...(isReadOnly ? { readonlyReason: describeHostSessionReadOnlyReason(thread, chat) } : {}),
+  }
 }
 
 export function getHostHarnessStatusBadgeKind(
@@ -416,7 +454,7 @@ function createContinuationError(params: {
       prompt,
       canFork: canFork ?? true,
       canTakeover: canTakeover ?? true,
-      message: HOST_HARNESS_SESSION_BUSY_MESSAGE,
+      message: message?.trim() || HOST_HARNESS_SESSION_BUSY_MESSAGE,
       status,
     })
   }
@@ -747,7 +785,7 @@ export function createHostHarnessConversation(
         prompt,
         canFork: defaultCanFork,
         canTakeover: false,
-        message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+        message: options.readonlyReason?.trim() || HOST_HARNESS_READONLY_SEND_MESSAGE,
       }))
     }
 

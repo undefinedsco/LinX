@@ -400,11 +400,28 @@ describe('InboxContentPane', () => {
       expect(screen.queryByText('批准这一次')).not.toBeInTheDocument()
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
       expect(screen.queryByText('还需要你验证一次登录')).not.toBeInTheDocument()
-      fireEvent.change(screen.getByLabelText(/验证码粘贴到这里/u), { target: { value: 'secret-code' } })
+      fireEvent.change(screen.getByLabelText('验证码'), { target: { value: 'secret-code' } })
       fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
       await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1))
       expect(mockMutateAsync.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: expect.stringMatching(/^v1\./u) })
       expect(JSON.stringify(mockMutateAsync.mock.calls[0][0])).not.toContain('secret-code')
+    })
+
+    it('renders pending device-code sign-in as a focused single card without tinted wrapper or duplicate description box', () => {
+      const item = signInItem('pending')
+      const request = { ...item.signIn!.request!, url: 'https://auth.openai.com/codex/device', userCode: 'WXYZ-98765' }
+      const { container } = show('pending', {
+        title: '登录 Codex',
+        description: '请在浏览器里完成 Codex 登录',
+        signIn: { agentName: 'Codex', request },
+      })
+      expect(container.querySelector('.max-w-md')).not.toBeNull()
+      expect(container.querySelector('.bg-primary\\/5')).toBeNull()
+      expect(screen.getByText('一次性设备码')).toBeInTheDocument()
+      expect(screen.getByText('WXYZ-98765')).toBeInTheDocument()
+      expect(screen.getByText(/auth\.openai\.com · 仅在官方页输入密码/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '复制链接' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '登录好了' })).toBeInTheDocument()
     })
 
     it('hides the sealed answer afterwards and does not say it was approved', () => {

@@ -1,5 +1,5 @@
-import { useId, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Check, Copy, ExternalLink } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { normalizeSignInCode, type AgentSignIn } from '../domain/agent-sign-in'
@@ -17,28 +17,61 @@ export interface AgentSignInFormProps {
   onLater?: () => void
 }
 
+function shouldShowRequestMessage(message: string | null | undefined, retry: boolean | undefined, userCode: string | null | undefined): boolean {
+  const trimmed = message?.trim() ?? ''
+  if (!trimmed) return false
+  if (retry) return true
+  if (userCode && trimmed.includes(userCode)) return false
+  return trimmed.length <= 120
+}
+
 /** Sign in on the official page. Its code goes back to the device, or the device's code goes there. */
 export function AgentSignInForm({ signIn, disabled = false, busy = null, error = null, onSubmitCode, onGiveUp, onLater }: AgentSignInFormProps) {
   const inputId = useId()
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
   const [copied, setCopied] = useState<'code' | 'link' | null>(null)
+  const copiedTimerRef = useRef<number | null>(null)
   const { agentName, request } = signIn
   const locked = disabled || busy !== null
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
+
   const giveUp = (
-    <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onGiveUp}>
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={locked}
+      onClick={onGiveUp}
+      className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11 max-md:px-3"
+    >
       {busy === 'reject' ? '正在停止…' : '不登录了'}
     </Button>
   )
-  const later = onLater ? <Button type="button" size="sm" variant="ghost" onClick={onLater}>稍后</Button> : null
+  const later = onLater ? (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      onClick={onLater}
+      className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11 max-md:px-3"
+    >
+      稍后
+    </Button>
+  ) : null
   const problem = error ?? (invalid ? '验证码里不能有空格或中文，请重新复制一次。' : null)
 
   if (!request) {
     return (
       <div className="space-y-3">
-        <p className="text-xs text-muted-foreground">这个登录请求不完整，没法在这里登录。停止后让助手重新开始即可。</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">这个登录请求不完整，没法在这里登录。停止后让助手重新开始即可。</p>
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-        <div className="flex flex-wrap items-center gap-2">{giveUp}{later}</div>
+        <div className="flex flex-wrap items-center gap-1">{giveUp}{later}</div>
       </div>
     )
   }
@@ -49,15 +82,41 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
     try {
       await navigator.clipboard.writeText(what === 'code' ? userCode ?? '' : request.url)
       setCopied(what)
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current)
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied((current) => (current === what ? null : current))
+      }, 2000)
     } catch {
       // Code and link stay on screen and can still be used by hand.
       setCopied(null)
     }
   }
 
+  const showMessage = shouldShowRequestMessage(request.message, request.retry, userCode)
+  const captionLine = (
+    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+      <span className="min-w-0 truncate">{page.host} · 仅在官方页输入密码</span>
+      <button
+        type="button"
+        aria-label="复制链接"
+        title={copied === 'link' ? '已复制链接' : '复制链接'}
+        onClick={() => void copy('link')}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:h-11 max-md:w-11"
+      >
+        {copied === 'link' ? (
+          <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  )
+
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault()
         if (userCode) {
@@ -69,55 +128,97 @@ export function AgentSignInForm({ signIn, disabled = false, busy = null, error =
         if (code !== null) onSubmitCode(code, request.publicKey)
       }}
     >
-      {request.message ? (
-        <p role={request.retry ? 'alert' : undefined} className={request.retry ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-          {request.message}
+      {showMessage ? (
+        <p
+          role={request.retry ? 'alert' : undefined}
+          className={request.retry ? 'text-xs leading-relaxed text-destructive' : 'text-xs leading-relaxed text-muted-foreground'}
+        >
+          {request.message.trim()}
         </p>
       ) : null}
+
       {userCode ? (
-        <div className="space-y-1">
-          <p className="text-xs text-foreground">在登录页面输入这个验证码</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="select-all text-lg font-semibold tracking-wider text-foreground">{userCode}</code>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void copy('code')}>{copied === 'code' ? '已复制' : '复制'}</Button>
+        <>
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/30 px-4 py-3.5">
+            <div className="min-w-0 space-y-1">
+              <p className="text-[11px] text-muted-foreground">一次性设备码</p>
+              <code className="block select-all font-mono text-2xl font-semibold tracking-[0.16em] tabular-nums text-foreground">
+                {userCode}
+              </code>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void copy('code')}
+              className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs max-md:min-h-11 max-md:px-4"
+            >
+              {copied === 'code' ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  已复制
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  复制
+                </>
+              )}
+            </Button>
           </div>
-        </div>
-      ) : null}
-      <div className="space-y-1">
-        <Button asChild size="sm" variant="outline">
-          <a href={request.url} target="_blank" rel="noopener noreferrer">
-            去登录 {agentName} <ExternalLink className="ml-1 h-3 w-3" aria-hidden="true" />
-          </a>
-        </Button>
-        <div className="flex flex-wrap items-center gap-x-2">
-          {/* The query of a sign-in link is long and says nothing to the owner; the link keeps it. */}
-          <a href={request.url} target="_blank" rel="noopener noreferrer" className="break-all text-xs text-foreground underline underline-offset-2">
-            {`${page.origin}${page.pathname}`}
-          </a>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void copy('link')}>{copied === 'link' ? '已复制' : '复制链接'}</Button>
-        </div>
-        <p className="text-xs text-muted-foreground">密码只在这个官方页面输入</p>
-      </div>
-      {userCode ? null : <div className="space-y-1">
-        <label htmlFor={inputId} className="text-xs text-foreground">登录后，把页面上的验证码粘贴到这里</label>
-        <Input
-          id={inputId}
-          value={value}
-          disabled={locked}
-          autoComplete="off"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-invalid={invalid}
-          onChange={(event) => { setValue(event.target.value); setInvalid(false) }}
-          className="text-base sm:text-sm"
-        />
-      </div>}
+
+          <div className="space-y-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button asChild size="sm" variant="outline" className="h-9 flex-1 max-md:min-h-11">
+                <a href={request.url} target="_blank" rel="noopener noreferrer">
+                  去登录 {agentName}
+                  <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button type="submit" size="sm" disabled={locked} className="h-9 flex-1 max-md:min-h-11">
+                {busy === 'code' ? '正在提交…' : error ? '再试一次' : '登录好了'}
+              </Button>
+            </div>
+            {captionLine}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="space-y-2">
+            <Button asChild size="sm" variant="outline" className="h-9 w-full max-md:min-h-11">
+              <a href={request.url} target="_blank" rel="noopener noreferrer">
+                去登录 {agentName}
+                <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </Button>
+            {captionLine}
+          </div>
+
+          <div className="space-y-2">
+            <Input
+              id={inputId}
+              value={value}
+              disabled={locked}
+              placeholder="粘贴登录页显示的验证码"
+              aria-label="验证码"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-invalid={invalid}
+              onChange={(event) => { setValue(event.target.value); setInvalid(false) }}
+              className="h-9 text-base sm:text-sm max-md:min-h-11"
+            />
+            <Button type="submit" size="sm" disabled={locked || !value.trim()} className="h-9 w-full max-md:min-h-11">
+              {busy === 'code' ? '正在提交…' : error ? '再试一次' : '提交验证码'}
+            </Button>
+          </div>
+        </>
+      )}
+
       {problem ? <p role="alert" className="text-xs text-destructive">{problem}</p> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={locked || (!userCode && !value.trim())}>
-          {busy === 'code' ? '正在提交…' : error ? '再试一次' : userCode ? '登录好了' : '提交验证码'}
-        </Button>
+
+      <div className="flex items-center gap-1">
         {giveUp}
         {later}
       </div>
