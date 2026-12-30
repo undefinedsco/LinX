@@ -1,3 +1,4 @@
+import linxLogoUrl from '@/assets/linx-logo.png'
 import { formatListTime, listTimeValue } from './list-time'
 import type { TopicStatus } from './topic-status'
 
@@ -50,10 +51,7 @@ export interface ChatListEntry {
 
 export { LINX_ASSISTANT_DISPLAY_NAME, displayAssistantName } from '@/lib/assistant-name'
 
-const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
-  ? import.meta.env.BASE_URL
-  : '/'
-export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = `${viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`}linx-logo.svg`
+export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = linxLogoUrl
 
 export function avatarTextFor(kind: ChatIdentityKind, title: string): string {
   if (kind === 'assistant') return 'AI'

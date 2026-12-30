@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import linxLogoUrl from '@/assets/linx-logo.png'
 import { ChatListPane } from './ChatListPane'
 import { projectChatListEntry, type ChatListEntrySource } from '../domain/chat-list-model'
 
@@ -346,7 +347,7 @@ describe('ChatListPane', () => {
 
   it('keeps LinX 助手 sticky outside ScrollArea with pinned styling, Pin icon, and default logo avatar', () => {
     const pinnedEntry = entry({ id: '__secretary__/index.ttl#this', title: 'LinX 助手', kind: 'assistant', isProtected: true })
-    expect(pinnedEntry.avatarUrl).toBe('/linx-logo.svg')
+    expect(pinnedEntry.avatarUrl).toBe(linxLogoUrl)
 
     listState.entries = [
       pinnedEntry,
