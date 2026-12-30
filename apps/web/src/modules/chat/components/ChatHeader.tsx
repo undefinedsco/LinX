@@ -44,7 +44,14 @@ import {
 import { agentCollection } from '../contacts-port'
 import { useEntity } from '@/lib/data/use-entity'
 import { LINX_ASSISTANT_DEFAULT_AVATAR_URL, avatarTextFor, displayAssistantName } from '../domain/chat-list-model'
-import { hasMemberRoles } from '../domain/chat-identity'
+import { hasMatrixRoomMetadata, hasMemberRoles } from '../domain/chat-identity'
+import {
+  buildHostHarnessCatalogChats,
+  buildHostHarnessCatalogThreads,
+  isCatalogOnlyHostHarnessChat,
+  readChatHarnessId,
+  useHostSessionsCatalog,
+} from '../features/host-sessions/host-harness-catalog'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
 import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
@@ -154,18 +161,31 @@ export function ChatHeader() {
   }>>([])
 
   const { data: chats } = useChatList()
-  const { data: threads = [] } = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
+  const hostCatalog = useHostSessionsCatalog()
+  const resolvedChats = useMemo(() => {
+    const podChats = chats ?? []
+    const catalogChats = buildHostHarnessCatalogChats(hostCatalog.entries, podChats)
+    return catalogChats.length > 0 ? [...podChats, ...catalogChats] : podChats
+  }, [chats, hostCatalog.entries])
+  const chat = useMemo(
+    () => resolvedChats.find((c) => c.id === selectedChatId) ?? null,
+    [resolvedChats, selectedChatId],
+  )
+  const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(chat)
+  const { data: podThreads = [] } = useThreadList(selectedChatId || '', {
+    enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
+  })
+  const threads = useMemo(() => {
+    if (!isActiveCatalogOnly) return podThreads
+    const harnessId = readChatHarnessId(chat)
+    return harnessId ? buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId) : []
+  }, [chat, hostCatalog.entries, isActiveCatalogOnly, podThreads, selectedChatId])
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
-
-  const chat = useMemo(
-    () => chats?.find((c) => c.id === selectedChatId) ?? null,
-    [chats, selectedChatId],
-  )
   const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId
   const isMultiSessionWorker = useMemo(
-    () => resolveIsMultiSessionWorkerChat(chat, threads, { isSecretary: isSecretaryChat }),
-    [chat, isSecretaryChat, threads],
+    () => isActiveCatalogOnly || resolveIsMultiSessionWorkerChat(chat, threads, { isSecretary: isSecretaryChat }),
+    [chat, isActiveCatalogOnly, isSecretaryChat, threads],
   )
   const activeHostSessionThread = useMemo(() => {
     if (!isMultiSessionWorker || !selectedThreadId) return null
@@ -188,8 +208,8 @@ export function ChatHeader() {
   const counterparts = participantList.filter((participant) => participant !== session.info.webId)
   const contactUri = getPrimaryParticipantUri(chat, session.info.webId)
   const { data: contact, refresh: refreshContact } = useEntity(contactResource, contactUri)
-  const isGroup = counterparts.length > 1 || hasMemberRoles(chat?.metadata) || Boolean(contact && isGroupContact(contact))
-  const memberCount = Math.max(participantList.length, counterparts.length + 1)
+  const isGroup = counterparts.length > 1 || hasMemberRoles(chat?.metadata) || hasMatrixRoomMetadata(chat?.metadata) || Boolean(contact && isGroupContact(contact))
+  const memberCount = Math.max(participantList.length, counterparts.length + 1, 1)
   const canManageInviteLinks = Boolean(
     chat
     && isGroup

@@ -41,6 +41,11 @@ import { resolveThreadChatId } from '@/lib/data/resource-identity'
 import { deleteChatCopy, type ChatListEntry } from '../domain/chat-list-model'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { useHostSessionThreads } from '../features/host-sessions/direct-chat-threads'
+import {
+  buildHostHarnessCatalogChats,
+  isCatalogOnlyHostHarnessChat,
+  useHostSessionsCatalog,
+} from '../features/host-sessions/host-harness-catalog'
 import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
@@ -100,17 +105,28 @@ export function ChatListPane(props: ChatListPaneProps) {
   const mutations = useChatMutations()
   const { entries, isLoading, isError, isForbidden, refetch } = useChatListEntries()
   const { data: chats = [] } = useChatList()
+  const hostCatalog = useHostSessionsCatalog()
   const { data: allThreads = [] } = useThreadIndex()
-  const threadsQuery = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
-
+  const catalogChats = useMemo(
+    () => buildHostHarnessCatalogChats(hostCatalog.entries, chats),
+    [chats, hostCatalog.entries],
+  )
+  const resolvedChats = useMemo(
+    () => (catalogChats.length > 0 ? [...chats, ...catalogChats] : chats),
+    [catalogChats, chats],
+  )
   const activeEntry = useMemo(
     () => (selectedChatId ? entries.find((entry) => entry.id === selectedChatId) ?? null : null),
     [entries, selectedChatId],
   )
   const activeChat = useMemo(
-    () => (selectedChatId ? chats.find((chat) => chat.id === selectedChatId) ?? null : null),
-    [chats, selectedChatId],
+    () => (selectedChatId ? resolvedChats.find((chat) => chat.id === selectedChatId) ?? null : null),
+    [resolvedChats, selectedChatId],
   )
+  const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
+  const threadsQuery = useThreadList(selectedChatId || '', {
+    enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
+  })
   const isActiveSecretary = Boolean(
     selectedChatId === LINX_DEFAULT_SECRETARY.chatId
     || activeEntry?.isProtected
@@ -151,14 +167,15 @@ export function ChatListPane(props: ChatListPaneProps) {
     isProtected?: boolean
     isMultiSessionWorker?: boolean
   }) => {
-    const liveChat = chats.find((chat) => chat.id === entry.id) ?? null
+    const liveChat = resolvedChats.find((chat) => chat.id === entry.id) ?? null
     const chatThreads = allThreads.filter((thread) => resolveThreadChatId(thread as never) === entry.id)
     const shouldResetThread = entry.isMultiSessionWorker === true
+      || isCatalogOnlyHostHarnessChat(liveChat)
       || resolveIsMultiSessionWorkerChat(liveChat, chatThreads, { isSecretary: entry.isProtected })
       || (entry.isMultiSessionWorker === undefined && !entry.isProtected && entry.kind === 'assistant')
     if (shouldResetThread) selectChat(entry.id, { resetThread: true })
     else selectChat(entry.id)
-  }, [allThreads, chats, selectChat])
+  }, [allThreads, resolvedChats, selectChat])
 
   const onItemKeyDown = useCallback((index: number, event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
@@ -173,13 +190,18 @@ export function ChatListPane(props: ChatListPaneProps) {
   }, [openChatEntry, orderedVisible])
 
   const updateFlag = useCallback(async (chatId: string, values: { starred?: boolean; muted?: boolean; unreadCount?: number }) => {
+    const targetChat = resolvedChats.find((chat) => chat.id === chatId) ?? null
+    if (isCatalogOnlyHostHarnessChat(targetChat)) {
+      toast({ description: '实时会话列表暂不支持修改该标记。' })
+      return
+    }
     try {
       await mutations.updateChat.mutateAsync({ id: chatId, ...values })
     } catch (error) {
       console.error('Update chat failed:', error)
       toast({ description: '没能保存，请稍后再试。', variant: 'destructive' })
     }
-  }, [mutations.updateChat, toast])
+  }, [mutations.updateChat, resolvedChats, toast])
 
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null)
   const pendingRemove = pendingRemoveId ? entries.find((entry) => entry.id === pendingRemoveId) ?? null : null
@@ -188,13 +210,15 @@ export function ChatListPane(props: ChatListPaneProps) {
   const requestRemove = useCallback((chatId: string) => {
     const entry = entries.find((item) => item.id === chatId)
     if (!entry) return
+    const targetChat = resolvedChats.find((chat) => chat.id === chatId) ?? null
+    if (isCatalogOnlyHostHarnessChat(targetChat)) return
     if (entry.isProtected) {
       toast({ description: 'LinX 助手不能删除。' })
       return
     }
     // Let the menu close and hand focus back before the dialog traps it.
     window.setTimeout(() => setPendingRemoveId(chatId), 0)
-  }, [entries, toast])
+  }, [entries, resolvedChats, toast])
 
   const confirmRemove = useCallback(async () => {
     const chatId = pendingRemoveId
@@ -265,7 +289,7 @@ export function ChatListPane(props: ChatListPaneProps) {
           })
         }}
         onSelectThread={selectThread}
-        onToggleStar={(threadId, currentStarred) => {
+        onToggleStar={isActiveCatalogOnly ? undefined : (threadId, currentStarred) => {
           void handleToggleThreadStar(threadId, currentStarred)
         }}
       />

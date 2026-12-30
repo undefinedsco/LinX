@@ -23,6 +23,12 @@ import {
   type HostHarnessContinuationMode,
 } from './host-harness-conversation'
 import { readHostHarnessRecord } from '../../domain/host-session-chat'
+import {
+  buildHostHarnessCatalogChats,
+  findHostHarnessCatalogThread,
+  isCatalogOnlyHostHarnessChat,
+  useHostSessionsCatalog,
+} from '../host-sessions/host-harness-catalog'
 import { useChatStore } from '../../store'
 import {
   createSharedRoomConversation,
@@ -94,14 +100,33 @@ export function useLocalChatRuntime({
   const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
-  const selectedChatRow = (chatQuery.data ?? []).find(
-    (chat: { id: string }) => chat.id === selectedChatId,
-  ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
+  const hostCatalog = useHostSessionsCatalog()
+  const podChats = (chatQuery.data ?? []) as Array<{ id: string; title?: string | null; metadata?: Record<string, unknown> | null }>
+  const selectedChatRow = useMemo(() => {
+    const podChat = podChats.find((chat) => chat.id === selectedChatId)
+    if (podChat) return podChat
+    return buildHostHarnessCatalogChats(hostCatalog.entries, podChats as never).find(
+      (chat) => chat.id === selectedChatId,
+    ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
+  }, [hostCatalog.entries, podChats, selectedChatId])
+  const isCatalogOnly = isCatalogOnlyHostHarnessChat(selectedChatRow)
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
-  const threadsQuery = useThreadList(selectedChatId, { enabled: Boolean(selectedChatId) && !isSharedRoom })
-  const selectedThreadRow = (threadsQuery.data ?? []).find(
-    (thread: { id?: string }) => thread.id === selectedThreadId,
-  ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
+  const threadsQuery = useThreadList(selectedChatId, {
+    enabled: Boolean(selectedChatId) && !isSharedRoom && !isCatalogOnly,
+  })
+  const selectedThreadRow = useMemo(() => {
+    const podThread = (threadsQuery.data ?? []).find(
+      (thread: { id?: string }) => thread.id === selectedThreadId,
+    ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
+    if (podThread) return podThread
+    if (!isCatalogOnly) return undefined
+    return findHostHarnessCatalogThread(
+      hostCatalog.entries,
+      selectedChatId,
+      selectedThreadId,
+      selectedChatRow,
+    ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
+  }, [hostCatalog.entries, isCatalogOnly, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
   const isHostHarness = Boolean(!isSharedRoom && isHostHarnessThread(selectedThreadRow, selectedChatRow))
   const hostSessionCapabilities = useMemo(
     () => getHostHarnessControlCapabilities(selectedThreadRow, selectedChatRow),
