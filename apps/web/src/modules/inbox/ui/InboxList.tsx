@@ -23,7 +23,6 @@ export interface InboxListProps {
   items: InboxListItemView[]
   isLoading: boolean
   isError?: boolean
-  liveUnavailable?: boolean
   isRefreshing?: boolean
   onRefresh?: () => void
   summary: { total: number; pending: number; audit: number; autoWaiting: number; autoApproved: number }
@@ -110,7 +109,6 @@ export function InboxList({
   items,
   isLoading,
   isError = false,
-  liveUnavailable = false,
   isRefreshing = false,
   onRefresh,
   summary,
@@ -205,7 +203,7 @@ export function InboxList({
       </div>
 
       {isError ? <div role="alert" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">
-        {liveUnavailable ? '实时更新暂不可用，请刷新收件箱获取最新内容。' : '收件箱读取失败，显示的内容可能不是最新的。'}
+        收件箱读取失败，显示的内容可能不是最新的。
         <button type="button" onClick={onRefresh} className="ml-2 text-primary max-md:min-h-11 max-md:min-w-11">重试</button>
       </div> : null}
       {offline ? (

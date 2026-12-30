@@ -1,0 +1,106 @@
+import { expect, test, type Page } from '@playwright/test'
+import { startSeededXpodRuntime, type SeededXpodRuntime } from '../helpers/seeded-xpod-runtime'
+import { loginToSeededXpod } from '../helpers/seeded-auth-flow'
+import { expectSecretaryInitialized } from '../helpers/secretary-bootstrap'
+
+/**
+ * What a worker on the person's computer stopped to ask, on a phone: the page
+ * reads what the computer wrote and writes only what the computer acts on. The
+ * computer's half is covered by xpod `WorkerAssistantDecision.integration.test.ts`.
+ */
+test.describe.configure({ mode: 'serial' })
+test.setTimeout(240_000)
+
+let runtime: SeededXpodRuntime
+
+test.beforeAll(async () => {
+  runtime = await startSeededXpodRuntime()
+})
+
+test.afterAll(async () => {
+  await runtime?.stop?.()
+})
+
+const DAY = '2026/12/30'
+
+/** Puts one request in the Pod the way the computer leaves it. */
+async function writeRequest(page: Page, key: string, state: Record<string, unknown>, decided = false) {
+  const status = await page.evaluate(async ({ key, day, context, decided }) => {
+    const w = window as any
+    const base = String(w.__SOLID_DB_POD_URL__).replace(/\/?$/, '/')
+    const owner = `${base}profile/card#me`
+    const now = new Date().toISOString()
+    const date = (value: string) => `"${value}"^^<http://www.w3.org/2001/XMLSchema#dateTime>`
+    const body = [
+      '@prefix udfs: <https://undefineds.co/ns#> .',
+      '@prefix odrl: <http://www.w3.org/ns/odrl/2/> .',
+      '@prefix dct: <http://purl.org/dc/terms/> .',
+      `<#${key}> a udfs:ApprovalRequest ;`,
+      `  udfs:session <${base}.data/sessions/s.ttl> ; udfs:toolCallId "${key}" ; udfs:toolName "request_approval" ;`,
+      `  odrl:target <${base}.data/run.ttl> ; odrl:action <urn:xpod:acp:permission:execute> ; udfs:risk "high" ;`,
+      `  udfs:status "${decided ? 'approved' : 'pending'}" ; udfs:assignedTo <${owner}> ; dct:created ${date(now)} ;`,
+      decided ? `  udfs:decisionBy <${base}agents/__secretary__/> ; udfs:decisionRole "secretary" ; udfs:resolvedAt ${date(now)} ;` : '',
+      `  udfs:context ${JSON.stringify(context)} .`,
+    ].join('\n')
+    const response = await w.__SOLID_DB__.getDialect().getAuthenticatedFetch()(`${base}.data/approvals/${day}/${key}.ttl`, {
+      method: 'PUT', headers: { 'Content-Type': 'text/turtle' }, body,
+    })
+    return response.status
+  }, {
+    key, day: DAY, decided,
+    context: JSON.stringify({ text: 'x', assistantDecision: {
+      v: 1, why: '不装的话，测试跑不起来。', action: '只写进这份副本。', kind: 'install', kindLabel: '装依赖',
+      lean: 'approved', confidence: 'low', reason: '测试需要它。', ...state,
+    } }),
+  })
+  expect(status).toBeLessThan(300)
+}
+
+async function read(page: Page, path: string): Promise<string> {
+  return page.evaluate(async (path) => {
+    const w = window as any
+    const base = String(w.__SOLID_DB_POD_URL__).replace(/\/?$/, '/')
+    return (await w.__SOLID_DB__.getDialect().getAuthenticatedFetch()(base + path, { headers: { Accept: 'text/turtle' } })).text()
+  }, path)
+}
+
+test('answers, hands over and takes back on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginToSeededXpod(page, runtime)
+  await expectSecretaryInitialized(page)
+  await writeRequest(page, 'mine', { phase: 'asking', question: '要装依赖吗？' })
+  await writeRequest(page, 'over', { phase: 'asking', question: '要删旧接口吗？' })
+  await writeRequest(page, 'done', { phase: 'decided', how: 'waited', question: '要看公开文档吗？' }, true)
+  await page.getByRole('button', { name: /收件箱/ }).first().click()
+
+  await page.getByRole('option', { name: /要装依赖吗/ }).click({ timeout: 60_000 })
+  await page.getByRole('button', { name: '不同意' }).click()
+  await expect(page.getByRole('img', { name: '我定的：不同意' })).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => read(page, `.data/approvals/${DAY}/mine.ttl`), { timeout: 30_000 }).toMatch(/status[^.;]*rejected/)
+  await page.getByRole('button', { name: '返回收件箱' }).click()
+
+  await page.getByRole('option', { name: /要删旧接口吗/ }).click()
+  await page.getByRole('button', { name: '让 LinX 定' }).click()
+  // The computer takes the reassignment as "decide it now".
+  await expect.poll(() => read(page, `.data/approvals/${DAY}/over.ttl`), { timeout: 30_000 }).toMatch(/assignedTo[^;.]*__secretary__/)
+  await page.getByRole('button', { name: '返回收件箱' }).click()
+
+  await page.getByRole('button', { name: '已处理' }).click()
+  await page.getByRole('option', { name: /要看公开文档吗/ }).click()
+  await expect(page.getByRole('img', { name: 'LinX 定的：同意' })).toBeVisible()
+  await page.getByRole('button', { name: '以后这类问我' }).click()
+  await expect(page.getByRole('button', { name: '交还给 LinX' })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: '返回收件箱' }).click()
+  await page.getByRole('button', { name: '把“装依赖”交还给 LinX' }).click()
+  await expect(page.getByText('只问你的')).toBeHidden({ timeout: 30_000 })
+})
+
+test('has no 授权 page in 设置', async ({ page }) => {
+  await loginToSeededXpod(page, runtime)
+  await expectSecretaryInitialized(page)
+  await page.getByRole('button', { name: /设置与更多/ }).click()
+  await page.getByRole('menuitem', { name: '设置' }).click()
+  const nav = page.getByRole('navigation', { name: '设置分类' })
+  await expect(nav.getByRole('button', { name: '模型连接' })).toBeVisible({ timeout: 20_000 })
+  await expect(nav.getByRole('button', { name: '授权' })).toHaveCount(0)
+})

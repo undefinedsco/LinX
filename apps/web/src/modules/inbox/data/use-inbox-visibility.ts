@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import type { Query } from '@tanstack/react-query'
 import { queryClient } from '@/providers/query-provider'
-import { approvalCollection, inputRequestCollection, isInboxDatabaseCurrent } from './collections'
+import { approvalCollection, inputRequestCollection, isInboxDatabaseCurrent, refreshInboxRequests } from './collections'
 import { inboxReadQueryFilter, useInboxReadState } from './query-state'
+
+/** Without live updates a request, and the countdown on it, would only show after a manual refresh. */
+const FALLBACK_REFRESH_MS = 4_000
 
 /** Own only the two actionable request channels while the inbox is mounted. */
 export function useInboxVisibility() {
@@ -92,6 +95,14 @@ export function useInboxVisibility() {
     }
   }, [db])
 
+  useEffect(() => {
+    if (!db || !liveUnavailable) return undefined
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshInboxRequests()
+    }, FALLBACK_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [db, liveUnavailable])
+
   return { onRefresh, isRefreshing: readState.isRefreshing, liveUnavailable,
-    isError: readState.isError || liveUnavailable }
+    isError: readState.isError }
 }

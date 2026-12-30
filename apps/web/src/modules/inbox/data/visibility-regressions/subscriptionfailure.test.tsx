@@ -30,11 +30,12 @@ const settle = async () => { await act(async () => { await new Promise(r=>setTim
 async function warm(f: ReturnType<typeof makeDb>) { state.db=f.db; setInboxDatabaseGetter(()=>f.db); queryClient.setDefaultOptions({queries:{staleTime:300_000,retry:false}}); await approvalCollection.fetch(); }
 afterEach(()=>cleanup())
 
-it('exposes failed live subscription instead of silently reporting current empty state', async()=>{
+it('reads again by itself after a failed live subscription instead of keeping an old empty state', async()=>{
   vi.spyOn(console,'error').mockImplementation(()=>{})
   const f=makeDb(); await warm(f); f.failSubscription()
   const view=open(); await settle()
+  expect(view.result.current.liveUnavailable).toBe(true)
   f.rows.push(row('never-delivered'))
-  console.log(JSON.stringify({scenario:'subscription-failure',channels:f.channels.size,queryError:view.result.current.isError,serverRows:f.rows.length,visibleRows:view.result.current.data.length}))
-  const error=view.result.current.isError; act(()=>view.result.current.onRefresh()); await waitFor(()=>expect(view.result.current.data.length).toBe(1)); expect(f.channels.size).toBe(0); console.log('control: explicit refresh reads row but leaves live channel disconnected'); expect(error).toBe(true)
+  await waitFor(()=>expect(view.result.current.data.length).toBe(1),{timeout:8_000})
+  expect(f.channels.size).toBe(0)
 })
