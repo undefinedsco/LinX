@@ -40,8 +40,8 @@ function Row({ label, onClick, tone }: { label: string; onClick: () => void; ton
 }
 
 /**
- * S5b 我 (narrow windows, like WeChat's phone tab): who you are, then 收藏 and
- * 设置, then account actions. A problem adds one row with one action.
+ * S5b 我 (narrow windows, like WeChat's phone tab): who you are, then 项目 /
+ * 联系人 / 收藏 and 设置, then account actions. A problem adds one row with one action.
  */
 export function MePage(_props: MicroAppPaneProps) {
   const navigate = useNavigate()
@@ -95,6 +95,8 @@ export function MePage(_props: MicroAppPaneProps) {
 
       <div className="mt-3 space-y-3">
         <Group>
+          <Row label="项目" onClick={() => go('projects')} />
+          <Row label="联系人" onClick={() => go('contacts')} />
           <Row label="收藏" onClick={() => go('favorites')} />
         </Group>
         <Group>

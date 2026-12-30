@@ -136,6 +136,7 @@ describe('matrix-room-invites API client', () => {
       access,
       fetchImpl: fetchMock,
       input: {
+        roomName: '产品共创群',
         joinMode: 'auto_grant',
         storageBinding: 'https://pod.example/alice/',
         allowSuperAgentJoin: true,
@@ -154,6 +155,7 @@ describe('matrix-room-invites API client', () => {
     expect(createReq.headers.get('X-Xpod-Pod-Url')).toBe('https://pod.example/alice/')
     expect(createReq.credentials).toBe('omit')
     expect(await createReq.json()).toMatchObject({
+      roomName: '产品共创群',
       joinMode: 'auto_grant',
       storageBinding: 'https://pod.example/alice/',
       allowSuperAgentJoin: true,
@@ -218,18 +220,85 @@ describe('matrix-room-invites API client', () => {
     expect(preview.superAgentCount).toBe(2)
   })
 
-  it('never leaks matrix sk credential to a mismatched issuer origin on redeem', async () => {
-    const sessionFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
-      status: 'pending_acl',
-      roomId: '!room:other',
-      message: '已提交入群申请，等待群主确认',
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  it('parses numeric epoch ms timestamps, usesCount, and inviterDisplayName from xpod', async () => {
+    const expMs = Date.UTC(2027, 0, 15, 12, 0, 0)
+    const createdMs = Date.UTC(2026, 11, 30, 8, 0, 0)
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        invites: [{
+          inviteId: 'inv-num',
+          roomId: '!room:example',
+          joinMode: 'auto_grant',
+          allowSuperAgentJoin: true,
+          expiresAt: expMs,
+          createdAt: createdMs,
+          maxUses: 20,
+          usesCount: 3,
+          status: 'active',
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        token: 'tok_num',
+        roomId: '!room:example',
+        roomName: '数字时间戳群',
+        inviterDisplayName: '王小二',
+        expiresAt: expMs,
+        maxUses: 20,
+        usesCount: 3,
+        status: 'active',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+
+    const access = makeMockAccess(credential)
+    const listed = await listRoomInvites({
+      apiBaseUrl: 'https://id.undefineds.co',
+      roomId: '!room:example',
+      access,
+      fetchImpl: fetchMock,
+    })
+    expect(listed[0]).toMatchObject({
+      inviteId: 'inv-num',
+      expiresAt: new Date(expMs).toISOString(),
+      createdAt: new Date(createdMs).toISOString(),
+      usedCount: 3,
+      token: '',
+    })
+
+    const preview = await fetchPublicInvitePreview({
+      issuerOrigin: 'https://id.undefineds.co',
+      token: 'tok_num',
+      fetchImpl: fetchMock,
+    })
+    expect(preview).toMatchObject({
+      inviterName: '王小二',
+      expiresAt: new Date(expMs).toISOString(),
+      usedCount: 3,
+      remainingUses: 17,
+    })
+  })
+
+  it('never leaks matrix sk credential to a mismatched issuer origin on redeem and sends valid bringSuperAgent payload', async () => {
+    const sessionFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'pending_acl',
+        roomId: '!room:other',
+        message: '已提交入群申请，等待群主确认',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'joined',
+        roomId: '!room:other',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
 
     const access = makeMockAccess(credential)
     const result = await redeemRoomInvite({
       issuerOrigin: 'https://other-pod.example',
       token: 'tok_cross',
-      input: { bringSuperAgent: true },
+      input: {
+        bringSuperAgent: {
+          kind: 'superagent',
+          agentUri: 'https://bob.example/agents/sec#this',
+          displayName: 'LinX 助手',
+        },
+      },
       access,
       sessionFetch,
     })
@@ -238,7 +307,22 @@ describe('matrix-room-invites API client', () => {
     const [, init] = sessionFetch.mock.calls[0]
     const headers = new Headers(init?.headers)
     expect(headers.get('Authorization')).toBeNull()
-    expect(JSON.parse(String(init?.body))).toEqual({ bringSuperAgent: true })
+    expect(JSON.parse(String(init?.body))).toEqual({
+      bringSuperAgent: {
+        kind: 'superagent',
+        agentUri: 'https://bob.example/agents/sec#this',
+        displayName: 'LinX 助手',
+      },
+    })
+
+    await redeemRoomInvite({
+      issuerOrigin: 'https://other-pod.example',
+      token: 'tok_cross',
+      access,
+      sessionFetch,
+    })
+    const [, secondInit] = sessionFetch.mock.calls[1]
+    expect(JSON.parse(String(secondInit?.body))).toEqual({})
   })
 
   it('rejects insecure issuer origins and wraps API error responses', async () => {

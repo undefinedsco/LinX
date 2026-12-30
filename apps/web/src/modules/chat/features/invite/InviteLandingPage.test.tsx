@@ -12,14 +12,36 @@ const mocks = vi.hoisted(() => ({
   isMobile: false,
   isLoggedIn: false,
   sessionFetch: vi.fn(),
+  db: {} as unknown,
+  dbStatus: 'ready' as 'ready' | 'initializing' | 'idle' | 'error',
+  podBaseUrl: 'https://pod.example/bob/' as string | null,
+  chatRows: [] as Array<{ id: string; metadata?: Record<string, unknown> | null }>,
+  secretaryAgent: { id: 'https://pod.example/bob/.data/agents/__secretary__#this', name: 'LinX 助手' } as { id: string; name?: string } | undefined,
+  matrixAccess: null as null | {
+    get: () => unknown
+    authorize: ReturnType<typeof vi.fn>
+    accountOrigin: () => string | null
+  },
 }))
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
 }))
 
-vi.mock('@tanstack/react-db', () => ({
-  useLiveQuery: () => ({ data: [] }),
+vi.mock('@tanstack/react-db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-db')>()
+  return {
+    ...actual,
+    useLiveQuery: () => ({ data: mocks.chatRows }),
+  }
+})
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => ({ db: mocks.db, status: mocks.dbStatus }),
+}))
+
+vi.mock('@/lib/data/current-pod-base', () => ({
+  resolveCurrentPodBaseUrl: () => mocks.podBaseUrl,
 }))
 
 vi.mock('@/providers/solid-session-context', () => ({
@@ -41,7 +63,7 @@ vi.mock('@/modules/login/login-utils', () => ({
 }))
 
 vi.mock('@/lib/matrix/usePodInterfaceAccess', () => ({
-  usePodInterfaceAccess: () => null,
+  usePodInterfaceAccess: () => mocks.matrixAccess,
 }))
 
 vi.mock('@/lib/pwa/pwa-runtime', () => ({
@@ -66,16 +88,28 @@ vi.mock('@/modules/layout/PwaGuideDialog', () => ({
 }))
 
 vi.mock('../../collections', () => ({
+  LINX_DEFAULT_SECRETARY: { agentId: '__secretary__' },
   chatCollection: {},
+}))
+
+vi.mock('../../contacts-port', () => ({
+  agentCollection: {
+    get: () => mocks.secretaryAgent,
+    state: { values: () => (mocks.secretaryAgent ? [mocks.secretaryAgent] : []) },
+  },
 }))
 
 vi.mock('../../store', () => ({
   useChatStore: (selector: (state: unknown) => unknown) => selector({ selectChat: mocks.selectChat }),
 }))
 
-vi.mock('../../data/shared-room-index', () => ({
-  rememberSharedRoom: mocks.rememberSharedRoom,
-}))
+vi.mock('../../data/shared-room-index', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../data/shared-room-index')>()
+  return {
+    ...actual,
+    rememberSharedRoom: mocks.rememberSharedRoom,
+  }
+})
 
 vi.mock('../../data/matrix-room-invites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../data/matrix-room-invites')>()
@@ -120,6 +154,12 @@ describe('InviteLandingPage', () => {
     window.sessionStorage.clear()
     mocks.isLoggedIn = false
     mocks.isMobile = false
+    mocks.db = {}
+    mocks.dbStatus = 'ready'
+    mocks.podBaseUrl = 'https://pod.example/bob/'
+    mocks.chatRows = []
+    mocks.secretaryAgent = { id: 'https://pod.example/bob/.data/agents/__secretary__#this', name: 'LinX 助手' }
+    mocks.matrixAccess = null
     mocks.fetchPublicInvitePreview.mockResolvedValue(basePreview)
     mocks.connect.mockResolvedValue(undefined)
     mocks.rememberSharedRoom.mockResolvedValue({ id: 'local-shared-chat-1' })
@@ -217,13 +257,158 @@ describe('InviteLandingPage', () => {
       expect(mocks.redeemRoomInvite).toHaveBeenCalledWith(expect.objectContaining({
         issuerOrigin: 'https://id.undefineds.co',
         token: 'tok_hello',
-        input: { bringSuperAgent: true },
+        input: {
+          bringSuperAgent: {
+            kind: 'superagent',
+            agentUri: 'https://pod.example/bob/.data/agents/__secretary__#this',
+            displayName: 'LinX 助手',
+          },
+        },
       }))
       expect(mocks.rememberSharedRoom).toHaveBeenCalledTimes(1)
       expect(mocks.selectChat).toHaveBeenCalledWith('local-shared-chat-1')
       expect(isInviteJoinBannerPending('local-shared-chat-1')).toBe(true)
       expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
     })
+  })
+
+  it('disables SuperAgent checkbox when unavailable and deduplicates existing owner rooms', async () => {
+    mocks.isLoggedIn = true
+    mocks.secretaryAgent = undefined
+    mocks.podBaseUrl = null
+    mocks.chatRows = [{
+      id: 'existing-owner-chat',
+      metadata: { protocols: { matrix: { roomId: '!room:example' } } },
+    }]
+    mocks.redeemRoomInvite.mockResolvedValue({
+      status: 'joined',
+      roomId: '!room:example',
+      roomName: '设计评审群',
+      storageBinding: basePreview.storageBinding,
+      roomContainer: basePreview.roomContainer,
+      chatIri: basePreview.chatIri,
+      threadIri: basePreview.threadIri,
+      message: null,
+    })
+
+    render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+
+    const checkbox = screen.getByRole('checkbox', { name: /同时携带我的 AI 助手加入群聊/ })
+    expect(checkbox).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+
+    await waitFor(() => {
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledWith(expect.objectContaining({
+        input: undefined,
+      }))
+      expect(mocks.rememberSharedRoom).not.toHaveBeenCalled()
+      expect(mocks.selectChat).toHaveBeenCalledWith('existing-owner-chat')
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
+    })
+  })
+
+  it('hands off joined shared room via sessionStorage when Solid database is not ready yet', async () => {
+    const { readPendingSharedRoomJoin } = await import('../../data/shared-room-index')
+    mocks.isLoggedIn = true
+    mocks.db = null
+    mocks.dbStatus = 'error'
+    mocks.redeemRoomInvite.mockResolvedValue({
+      status: 'joined',
+      roomId: '!room:example',
+      roomName: '设计评审群',
+      storageBinding: basePreview.storageBinding,
+      roomContainer: basePreview.roomContainer,
+      chatIri: basePreview.chatIri,
+      threadIri: basePreview.threadIri,
+      message: null,
+    })
+
+    render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+
+    fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+    await waitFor(() => {
+      expect(mocks.rememberSharedRoom).not.toHaveBeenCalled()
+      expect(readPendingSharedRoomJoin()).toMatchObject({
+        roomId: '!room:example',
+        storageBinding: basePreview.storageBinding,
+      })
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
+    })
+  })
+
+  it('authorizes matrixAccess before redeeming when no credential is cached, and aborts on auth failure', async () => {
+    mocks.isLoggedIn = true
+    let credential: unknown = null
+    const authorize = vi.fn().mockImplementation(async () => {
+      credential = {
+        apiKey: 'sk-authorized',
+        webId: 'https://bob.example/profile/card#me',
+        accountOrigin: 'https://id.undefineds.co',
+        origin: 'https://id.undefineds.co',
+        podUrl: 'https://pod.example/bob/',
+      }
+    })
+    const access = {
+      get: () => credential,
+      authorize,
+      accountOrigin: () => 'https://id.undefineds.co',
+    }
+    mocks.matrixAccess = access
+    mocks.redeemRoomInvite.mockResolvedValueOnce({
+      status: 'joined',
+      roomId: '!room:example',
+      roomName: '设计评审群',
+      storageBinding: basePreview.storageBinding,
+      roomContainer: basePreview.roomContainer,
+      chatIri: basePreview.chatIri,
+      threadIri: basePreview.threadIri,
+      message: null,
+    })
+
+    const { unmount } = render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+    fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+
+    await waitFor(() => {
+      expect(authorize).toHaveBeenCalledTimes(1)
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledWith(expect.objectContaining({
+        access,
+      }))
+    })
+    expect(authorize.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.redeemRoomInvite.mock.invocationCallOrder[0],
+    )
+    unmount()
+
+    // On authorization failure, never fall back to DPoP redeemRoomInvite
+    mocks.redeemRoomInvite.mockClear()
+    const failAuthorize = vi.fn().mockRejectedValueOnce(new Error('用户取消了授权'))
+    mocks.matrixAccess = {
+      get: () => null,
+      authorize: failAuthorize,
+      accountOrigin: () => 'https://id.undefineds.co',
+    }
+    render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+    fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('用户取消了授权')
+    expect(failAuthorize).toHaveBeenCalledTimes(1)
+    expect(mocks.redeemRoomInvite).not.toHaveBeenCalled()
+  })
+
+  it('shows waiting state when logged in and matrixAccess is not ready yet during db init', async () => {
+    mocks.isLoggedIn = true
+    mocks.db = null
+    mocks.dbStatus = 'initializing'
+    mocks.matrixAccess = null
+    render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
+    await screen.findByText('设计评审群')
+
+    const button = screen.getByRole('button', { name: '正在准备空间授权…' })
+    expect(button).toBeDisabled()
   })
 
   it('auto-redeems once when returning signed in with a matching pendingAutoJoinToken on auto_grant', async () => {

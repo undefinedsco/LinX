@@ -184,12 +184,6 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                   </button>
                 </div>
               </InfoGroup>
-              <InfoGroup>
-                <InfoRow label="群名称" value={identity.name} onClick={() => { setNameDraft(identity.name); setRenameOpen(true) }} />
-                <InfoRow label="群里的文件" value={String(assetCount)} onClick={() => setHistoryOpen(true)} />
-                <InfoRow label="查找聊天记录" onClick={() => setHistoryOpen(true)} />
-                <InfoRow label="助手在这个群里" value="需要时接话" last />
-              </InfoGroup>
               {canManageInviteLinks && matrixRoomId ? (
                 <GroupInviteLinkSection
                   roomId={matrixRoomId}
@@ -199,6 +193,12 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                   onOpenRequestConsumed={consumeInviteLinksRequest}
                 />
               ) : null}
+              <InfoGroup>
+                <InfoRow label="群名称" value={identity.name} onClick={() => { setNameDraft(identity.name); setRenameOpen(true) }} />
+                <InfoRow label="群里的文件" value={String(assetCount)} onClick={() => setHistoryOpen(true)} />
+                <InfoRow label="查找聊天记录" onClick={() => setHistoryOpen(true)} />
+                <InfoRow label="助手在这个群里" value="需要时接话" last />
+              </InfoGroup>
             </>
           ) : (
             <>
@@ -241,7 +241,7 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
 
           <InfoGroup>
             {!isSecretary ? (
-              <InfoSwitchRow label="标星" checked={Boolean(chat.starred)} onCheckedChange={(checked) => { void updateFlags({ starred: checked }) }} />
+              <InfoSwitchRow label="收藏" checked={Boolean(chat.starred)} onCheckedChange={(checked) => { void updateFlags({ starred: checked }) }} />
             ) : null}
             <InfoSwitchRow label="免打扰" checked={Boolean(chat.muted)} onCheckedChange={(checked) => { void updateFlags({ muted: checked }) }} last />
           </InfoGroup>

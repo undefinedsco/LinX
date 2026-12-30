@@ -16,6 +16,11 @@ import {
   useThreadList,
 } from '../collections'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
+import {
+  buildHostHarnessCatalogChats,
+  isCatalogOnlyHostHarnessChat,
+  useHostSessionsCatalog,
+} from '../features/host-sessions/host-harness-catalog'
 import { useChatHistorySync, useCompactViewport } from '../app/useChatHistorySync'
 import { ChatRightSidebar } from '../components/ChatRightSidebar'
 import { ChatHeader } from '../components/ChatHeader'
@@ -26,21 +31,31 @@ export const useChatLayoutConfig = () => {
   const showRightSidebar = useChatStore((state) => state.showRightSidebar)
   const toggleRightSidebar = useChatStore((state) => state.toggleRightSidebar)
 
-  // Use new collection-based hook
+  // Use new collection-based hook merged with host-sessions catalog for Zero-Pod harnesses.
   const { data: chats } = useChatList()
-  const { data: threads = [] } = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
+  const hostCatalog = useHostSessionsCatalog()
+  const resolvedChats = useMemo(() => {
+    const podChats = chats ?? []
+    const catalogChats = buildHostHarnessCatalogChats(hostCatalog.entries, podChats)
+    return catalogChats.length > 0 ? [...podChats, ...catalogChats] : podChats
+  }, [chats, hostCatalog.entries])
 
   const activeChat = useMemo(() => {
-    if (!chats || !selectedChatId) return null
-    return chats.find((chat) => chat.id === selectedChatId) ?? null
-  }, [chats, selectedChatId])
+    if (!selectedChatId) return null
+    return resolvedChats.find((chat) => chat.id === selectedChatId) ?? null
+  }, [resolvedChats, selectedChatId])
+
+  const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
+  const { data: threads = [] } = useThreadList(selectedChatId || '', {
+    enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
+  })
 
   const isSecretary = Boolean(
     selectedChatId === LINX_DEFAULT_SECRETARY.chatId || isLinxDefaultSecretaryChat(activeChat),
   )
   const isMultiSessionWorker = useMemo(
-    () => resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary }),
-    [activeChat, isSecretary, threads],
+    () => isActiveCatalogOnly || resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary }),
+    [activeChat, isActiveCatalogOnly, isSecretary, threads],
   )
   const isCompactViewport = useCompactViewport()
   // On compact viewports, Level 1 (ChatListPane) and Level 2 (HostSessionListView)

@@ -303,7 +303,7 @@ describe('ChatListPane', () => {
     mutations.updateChat.mutateAsync.mockResolvedValue(undefined)
     render(<ChatListPane theme="light" />)
     fireEvent.contextMenu(screen.getByRole('option', { name: '周禾' }))
-    fireEvent.click(await screen.findByText('标星'))
+    fireEvent.click(await screen.findByText('收藏'))
     await waitFor(() => expect(mutations.updateChat.mutateAsync).toHaveBeenCalledWith({ id: 'b', starred: true }))
   })
 
@@ -426,17 +426,15 @@ describe('ChatListPane', () => {
     render(<ChatListPane theme="light" />)
 
     expect(screen.getByTestId('host-session-list-view')).toBeInTheDocument()
-    const searchHeader = screen.getByTestId('host-session-search-header')
-    const breadcrumbHeader = screen.getByTestId('host-session-list-header')
-    expect(searchHeader).toHaveClass('h-12')
-    expect(breadcrumbHeader).toHaveClass('h-9')
-    expect(searchHeader.compareDocumentPosition(breadcrumbHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByTestId('host-session-search-header')).not.toBeInTheDocument()
+    const header = screen.getByTestId('host-session-list-header')
+    expect(header).toHaveClass('h-12')
     expect(screen.getByText('Worker Surface')).toBeInTheDocument()
     expect(screen.getByLabelText('共 2 个会话')).toHaveTextContent('2')
 
-    // ⌘K focuses the Level 2 search input.
+    // ⌘K expands and focuses the Level 2 inline search input.
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
-    expect(screen.getByLabelText('搜索会话')).toHaveFocus()
+    expect(await screen.findByRole('textbox', { name: '搜索会话' })).toHaveFocus()
 
     const rows = screen.getAllByTestId('host-session-row')
     expect(rows).toHaveLength(2)

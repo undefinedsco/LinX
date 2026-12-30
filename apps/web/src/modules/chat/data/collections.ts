@@ -2044,7 +2044,7 @@ export const chatOps = {
   },
 
   /**
-   * 标星 == 收藏 (docs/feature-plan/wave-b/13-favorites-hub.md): every path that
+   * 收藏 == starred (docs/feature-plan/wave-b/13-favorites-hub.md): every path that
    * changes a chat's starred flag reports it to the favorites hub (CP1).
    */
   syncStarFavorite(id: string, starred: boolean): void {
@@ -2911,7 +2911,7 @@ export function useChatMutations() {
   const updateChat = useMutation({
     mutationFn: async ({ id, ...data }: { id: string } & Partial<ChatRow>) => {
       await chatOps.updateChat(id, data)
-      // 标星 from the list menu and from 聊天信息 both land here.
+      // 收藏 from the list menu and from 聊天信息 both land here.
       if (typeof data.starred === 'boolean') chatOps.syncStarFavorite(id, data.starred)
     },
   })

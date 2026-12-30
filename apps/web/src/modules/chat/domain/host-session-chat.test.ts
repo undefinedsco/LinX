@@ -148,7 +148,7 @@ describe('host-session-chat domain helpers', () => {
     expect(formatHostSessionRelativeTime(0, now)).toBe('')
   })
 
-  it('pins starred sessions first and matches 收藏 / 标星 in search', () => {
+  it('pins starred sessions first and matches 收藏 in search', () => {
     const sorted = listHostSessionThreads([
       { id: 'newest', title: 'Latest regular', updatedAt: '2026-12-29T09:00:00.000Z', starred: false, metadata: {} },
       { id: 'older-star', title: 'Pinned favorite', updatedAt: '2026-12-20T09:00:00.000Z', starred: true, metadata: {} },
@@ -159,6 +159,5 @@ describe('host-session-chat domain helpers', () => {
     expect(sorted[1].starred).toBe(true)
     expect(sorted[2].starred).toBe(false)
     expect(filterHostSessionThreads(sorted, '收藏').map((item) => item.id)).toEqual(['older-star', 'string-star'])
-    expect(filterHostSessionThreads(sorted, '标星').map((item) => item.id)).toEqual(['older-star', 'string-star'])
   })
 })

@@ -2,6 +2,7 @@ import {
   Bot,
   Compass,
   Cpu,
+  FolderKanban,
   LogOut,
   MoreHorizontal,
   QrCode,
@@ -37,7 +38,7 @@ export interface CompactMoreMenuProps {
 
 /**
  * Narrow-viewport utility menu (⋯): holds secondary and demoted entries so the
- * mobile bottom bar stays strictly focused on 对话 / 文件 / 项目.
+ * mobile bottom bar stays strictly focused on 对话 / 文件 / 收件箱 / 我.
  */
 export function CompactMoreMenu({
   onNavigate,
@@ -82,6 +83,10 @@ export function CompactMoreMenu({
             <DropdownMenuSeparator />
           </>
         ) : null}
+        <DropdownMenuItem onSelect={() => onNavigate('projects')} className="cursor-pointer">
+          <FolderKanban className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>项目</span>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">
           <Users className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>联系人</span>

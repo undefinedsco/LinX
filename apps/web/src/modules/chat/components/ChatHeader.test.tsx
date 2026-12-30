@@ -767,7 +767,7 @@ describe('ChatHeader', () => {
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
   })
 
-  it('classifies a 1-member owner-only Matrix group as a group and exposes 邀请进群 CTA', () => {
+  it('classifies a 1-member owner-only Matrix group as a group with inline member count and no 邀请进群 CTA', () => {
     mockUseChatList.mockReturnValue({
       data: [{
         id: 'matrix-solo/index.ttl#this',
@@ -797,9 +797,9 @@ describe('ChatHeader', () => {
     render(<ChatHeader />)
 
     expect(screen.getByText('新建邀请群')).toBeInTheDocument()
-    expect(screen.getByText('1 人')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '邀请进群' }))
-    expect(mockRequestInviteLinks).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('(1)')).toBeInTheDocument()
+    expect(screen.queryByText('1 人')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '邀请进群' })).not.toBeInTheDocument()
   })
 
   it('hides 邀请进群 button for joined shared rooms (non-owner)', () => {

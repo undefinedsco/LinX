@@ -126,7 +126,7 @@ export function ChatListRow({
         {!entry.isProtected ? (
           <ContextMenuItem onSelect={onToggleStar}>
             <Star className={cn('mr-2 h-4 w-4', entry.starred && 'fill-primary text-primary')} aria-hidden="true" />
-            {entry.starred ? '取消标星' : '标星'}
+            {entry.starred ? '取消收藏' : '收藏'}
           </ContextMenuItem>
         ) : null}
         <ContextMenuItem onSelect={onMarkUnread}>

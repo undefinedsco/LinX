@@ -98,7 +98,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
 }
 
 /**
- * LinX 助手 first, then 标星 (there is no separate 置顶), then the most recent
+ * LinX 助手 first, then 收藏 (there is no separate 置顶), then the most recent
  * conversation.
  */
 export function orderChatListEntries<T extends Pick<ChatListEntry, 'starred' | 'sortTime' | 'isProtected'>>(entries: readonly T[]): T[] {

@@ -24,7 +24,6 @@ import { useSecretaryChatController } from '../features/secretary/useSecretaryCh
 import { isSharedRoomChatRow, sharedRoomReferenceFromChatRow } from '../data/shared-room-runtime'
 import { hasChatHistoryCache } from '../features/conversation/chat-history-cache'
 import { InviteJoinBanner } from '../features/invite/InviteJoinBanner'
-import { SoloGroupInviteBanner } from '../features/invite/SoloGroupInviteBanner'
 import { threadRepository } from '@undefineds.co/models'
 
 export { chatThreadRefsMatch, readActiveBranchSelections } from '../domain/thread-selection'
@@ -368,11 +367,6 @@ export function ChatContentPane(props: ChatContentPaneProps) {
           workspaceUri={activeThread?.workspace}
         />
         <InviteJoinBanner chatId={selectedChatId} />
-        <SoloGroupInviteBanner
-          chat={activeChat}
-          isSharedRoomChat={isSharedRoomChat}
-          selfWebId={session.info.webId}
-        />
         {readyWarning ? (
           <div role="alert" className="flex items-center justify-between gap-3 border-b border-warning/20 bg-warning/5 px-4 py-3">
             <div className="min-w-0">

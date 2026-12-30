@@ -36,12 +36,12 @@ describe('MePage', () => {
     useShellStore.setState({ signOutOpen: false })
   })
 
-  it('shows who you are and 收藏 / 设置 / account actions, but no 我的 AI', () => {
+  it('shows who you are and 项目 / 联系人 / 收藏 / 设置 / account actions, but no 我的 AI', () => {
     render(<MePage theme="light" />)
 
     expect(screen.getByText('林舟')).toBeInTheDocument()
     expect(screen.getByText('linzhou@undefineds.co')).toBeInTheDocument()
-    for (const name of ['收藏', '设置', '切换账号', '退出登录']) {
+    for (const name of ['项目', '联系人', '收藏', '设置', '切换账号', '退出登录']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
     expect(screen.queryByText('我的 AI')).toBeNull()

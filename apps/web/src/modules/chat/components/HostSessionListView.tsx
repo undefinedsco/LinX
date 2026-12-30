@@ -6,9 +6,9 @@
  * Driven purely by `threads` metadata — ZERO message queries are executed
  * until the user clicks into a specific session thread.
  */
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
-import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Search, Star, X } from 'lucide-react'
+import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -48,10 +48,13 @@ export interface HostSessionListViewProps {
   selectedThreadId?: string | null
   isLoading?: boolean
   isCompact?: boolean
+  /** Accepted for interface compatibility; Level-2 never renders global root navigation. */
   compactNavigation?: ReactNode
   searchInputRef?: RefObject<HTMLInputElement | null>
+  searchOpenRequest?: number
   onBack: () => void
   onSelectThread: (threadId: string) => void
+  onNewSession?: () => void
   onToggleStar?: (threadId: string, currentStarred: boolean) => void
 }
 
@@ -60,17 +63,38 @@ export function HostSessionListView({
   threads,
   selectedThreadId = null,
   isLoading = false,
-  isCompact = false,
-  compactNavigation = null,
   searchInputRef,
+  searchOpenRequest = 0,
   onBack,
   onSelectThread,
+  onNewSession,
   onToggleStar,
 }: HostSessionListViewProps) {
   const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const localSearchInputRef = useRef<HTMLInputElement | null>(null)
   const resolvedSearchInputRef = searchInputRef ?? localSearchInputRef
+  const lastSearchOpenRequestRef = useRef(searchOpenRequest)
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
+
+  const openSearch = useCallback(() => {
+    setSearchOpen(true)
+    window.setTimeout(() => {
+      resolvedSearchInputRef.current?.focus()
+      resolvedSearchInputRef.current?.select()
+    }, 0)
+  }, [resolvedSearchInputRef])
+
+  useEffect(() => {
+    if (searchOpenRequest === lastSearchOpenRequestRef.current) return
+    lastSearchOpenRequestRef.current = searchOpenRequest
+    openSearch()
+  }, [openSearch, searchOpenRequest])
+
+  useEffect(() => {
+    if (!searchOpen) return
+    resolvedSearchInputRef.current?.focus()
+  }, [resolvedSearchInputRef, searchOpen])
   const sessions = useMemo(() => listHostSessionThreads(threads), [threads])
   const rawThreadById = useMemo(
     () => new Map(threads.map((thread) => [thread.id ?? '', thread])),
@@ -104,62 +128,90 @@ export function HostSessionListView({
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item"
     >
       <div
-        data-testid="host-session-search-header"
-        className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-layout-list-header px-2 sm:gap-2 sm:px-3"
+        data-testid="host-session-list-header"
+        className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-layout-list-header px-2 sm:gap-1.5 sm:px-3"
       >
-        <div className="relative min-w-0 flex-1">
-          <Search
-            strokeWidth={1.5}
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            ref={resolvedSearchInputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
-            placeholder="搜索会话"
-            aria-label="搜索会话"
-            className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 sm:pr-14"
-          />
-          {query ? (
+        <button
+          type="button"
+          aria-label="返回聊天列表"
+          onClick={onBack}
+          className="-ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:h-11 max-md:w-11"
+        >
+          <ChevronLeft strokeWidth={1.75} className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </button>
+
+        {searchOpen ? (
+          <div className="relative min-w-0 flex-1">
+            <Search
+              strokeWidth={1.5}
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              ref={resolvedSearchInputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setQuery('')
+                  setSearchOpen(false)
+                }
+              }}
+              onBlur={() => {
+                if (!query.trim()) setSearchOpen(false)
+              }}
+              placeholder="搜索会话"
+              aria-label="搜索会话"
+              className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1"
+            />
             <button
               type="button"
-              aria-label="清除会话搜索"
-              onClick={() => setQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center max-md:hover:bg-transparent"
+              aria-label={query ? '清除会话搜索' : '收起搜索'}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setQuery('')
+                setSearchOpen(false)
+              }}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1 hover:bg-muted-foreground/20 max-md:right-0 max-md:flex max-md:h-11 max-md:w-11 max-md:items-center max-md:justify-center max-md:hover:bg-transparent"
             >
-              <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
+              <X strokeWidth={1.5} className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
             </button>
-          ) : (
-            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded bg-background/70 px-1 text-[10px] text-muted-foreground sm:inline-block">⌘K</kbd>
-          )}
-        </div>
-        {isCompact ? compactNavigation : null}
-      </div>
+          </div>
+        ) : (
+          <div data-testid="host-session-breadcrumb" className="flex min-w-0 flex-1 items-baseline gap-1.5 px-0.5">
+            <span className="min-w-0 truncate text-sm font-medium text-foreground">
+              {displayTitle}
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-label={`共 ${sessions.length} 个会话`}>
+              {sessions.length}
+            </span>
+          </div>
+        )}
 
-      <div
-        data-testid="host-session-list-header"
-        className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 bg-layout-list-header/70 px-3"
-      >
-        <div data-testid="host-session-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="返回聊天列表"
-            onClick={onBack}
-            className="-ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:h-9 max-md:px-1.5"
-          >
-            <ChevronLeft strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>聊天</span>
-          </button>
-          <span className="shrink-0 text-xs text-muted-foreground/50" aria-hidden="true">/</span>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-            {displayTitle}
-          </span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {!searchOpen ? (
+            <button
+              type="button"
+              aria-label="搜索会话"
+              title="搜索会话"
+              onClick={openSearch}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:h-11 max-md:w-11"
+            >
+              <Search strokeWidth={1.5} className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
+          {onNewSession ? (
+            <button
+              type="button"
+              aria-label="新建会话"
+              title="新建会话"
+              onClick={onNewSession}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:h-11 max-md:w-11"
+            >
+              <Plus strokeWidth={1.5} className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-label={`共 ${sessions.length} 个会话`}>
-          {sessions.length}
-        </span>
       </div>
 
       <ScrollArea className="min-h-0 flex-1">

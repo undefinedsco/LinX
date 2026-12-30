@@ -18,6 +18,7 @@ export interface InviteStorageBinding {
 }
 
 export interface CreateRoomInviteInput {
+  roomName?: string
   joinMode?: InviteJoinMode
   storageBinding?: string | null
   roomContainer?: string | null
@@ -66,8 +67,14 @@ export interface PublicInvitePreview {
   threadIri: string | null
 }
 
+export interface RedeemInviteSuperAgentInput {
+  kind: 'superagent'
+  agentUri: string
+  displayName?: string
+}
+
 export interface RedeemInviteInput {
-  bringSuperAgent?: boolean
+  bringSuperAgent?: RedeemInviteSuperAgentInput | null
 }
 
 export interface RedeemInviteResult {
@@ -235,6 +242,16 @@ function readOptionalString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+function readOptionalTimestamp(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim()
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString()
+  }
+  return null
+}
+
 function readOptionalNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
@@ -282,9 +299,9 @@ function extractBindingFields(record: Record<string, unknown>): {
 
 function parseRoomInviteRecord(raw: unknown, fallbackRoomId: string): RoomInviteRecord {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const expiresAt = readOptionalString(record.expiresAt ?? record.expires_at)
+  const expiresAt = readOptionalTimestamp(record.expiresAt ?? record.expires_at)
   const maxUses = readOptionalNumber(record.maxUses ?? record.max_uses)
-  const usedCount = readOptionalNumber(record.usedCount ?? record.used_count) ?? 0
+  const usedCount = readOptionalNumber(record.usesCount ?? record.usedCount ?? record.used_count) ?? 0
   const binding = extractBindingFields(record)
   return {
     inviteId: readOptionalString(record.inviteId ?? record.invite_id ?? record.id) ?? '',
@@ -296,16 +313,16 @@ function parseRoomInviteRecord(raw: unknown, fallbackRoomId: string): RoomInvite
     maxUses,
     usedCount,
     status: readInviteStatus(record.status, { expiresAt, maxUses, usedCount }),
-    createdAt: readOptionalString(record.createdAt ?? record.created_at),
+    createdAt: readOptionalTimestamp(record.createdAt ?? record.created_at),
     ...binding,
   }
 }
 
 function parsePublicInvitePreview(raw: unknown, token: string, issuerOrigin: string): PublicInvitePreview {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const expiresAt = readOptionalString(record.expiresAt ?? record.expires_at)
+  const expiresAt = readOptionalTimestamp(record.expiresAt ?? record.expires_at)
   const maxUses = readOptionalNumber(record.maxUses ?? record.max_uses)
-  const usedCount = readOptionalNumber(record.usedCount ?? record.used_count) ?? 0
+  const usedCount = readOptionalNumber(record.usesCount ?? record.usedCount ?? record.used_count) ?? 0
   const remainingFromPayload = readOptionalNumber(record.remainingUses ?? record.remaining_uses)
   const remainingUses = remainingFromPayload !== null
     ? Math.max(0, remainingFromPayload)
@@ -317,7 +334,9 @@ function parsePublicInvitePreview(raw: unknown, token: string, issuerOrigin: str
     token: readOptionalString(record.token) ?? token,
     roomId: readOptionalString(record.roomId ?? record.room_id) ?? '',
     roomName: readOptionalString(record.roomName ?? record.room_name ?? record.name) ?? '群聊',
-    inviterName: readOptionalString(record.inviterName ?? record.inviter_name),
+    inviterName: readOptionalString(
+      record.inviterDisplayName ?? record.inviterName ?? record.inviter_name ?? record.creatorDisplayName,
+    ),
     memberCount: readOptionalNumber(record.memberCount ?? record.member_count) ?? 0,
     superAgentCount: readOptionalNumber(record.superAgentCount ?? record.super_agent_count) ?? 0,
     joinMode: readJoinMode(record.joinMode ?? record.join_mode),
@@ -390,6 +409,7 @@ export async function createRoomInvite(params: {
   const body: Record<string, unknown> = {
     joinMode: input.joinMode ?? 'auto_grant',
     allowSuperAgentJoin: input.allowSuperAgentJoin ?? true,
+    ...(input.roomName?.trim() ? { roomName: input.roomName.trim() } : {}),
     ...(typeof input.expiresInSeconds === 'number' ? { expiresInSeconds: input.expiresInSeconds } : {}),
     ...(typeof input.maxUses === 'number' ? { maxUses: input.maxUses } : {}),
     ...(input.storageBinding ? { storageBinding: input.storageBinding } : {}),
@@ -531,15 +551,16 @@ export async function redeemRoomInvite(params: {
     sessionFetch: params.sessionFetch,
     fetchImpl: params.fetchImpl,
   })
+  const body: Record<string, unknown> = params.input?.bringSuperAgent
+    ? { bringSuperAgent: params.input.bringSuperAgent }
+    : {}
   const response = await transport(`${origin}/api/matrix/invites/${encodeURIComponent(token)}/redeem`, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      bringSuperAgent: Boolean(params.input?.bringSuperAgent),
-    }),
+    body: JSON.stringify(body),
   })
   if (!response.ok) {
     throw await readApiError(response, '加入群聊失败')

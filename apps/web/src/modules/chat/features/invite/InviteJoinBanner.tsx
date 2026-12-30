@@ -42,13 +42,13 @@ export function InviteJoinBanner({ chatId }: InviteJoinBannerProps) {
       <div
         data-testid="invite-join-banner"
         role="status"
-        className="flex items-center justify-between gap-3 border-b border-primary/20 bg-primary/5 px-4 py-2.5 text-xs"
+        className="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-xs"
       >
-        <div className="flex min-w-0 flex-1 items-start gap-2 text-foreground">
+        <div className="flex min-w-0 flex-1 items-start gap-2 text-muted-foreground">
           {env.isMobile ? (
-            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <Download className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <Download className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
           <span className="line-clamp-2 leading-snug">
             {env.isMobile

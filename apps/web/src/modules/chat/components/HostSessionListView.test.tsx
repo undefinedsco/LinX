@@ -27,8 +27,9 @@ function makeSession(index: number, overrides: Partial<HostSessionMetadataCandid
 }
 
 describe('HostSessionListView', () => {
-  it('places the search bar in the top h-12 slot above the breadcrumb even when empty', () => {
+  it('renders a single h-12 header bar with back, title, count, collapsible search, and + button without global compactNavigation', () => {
     const onBack = vi.fn()
+    const onNewSession = vi.fn()
     render(
       <HostSessionListView
         chatTitle="Worker Surface"
@@ -37,23 +38,31 @@ describe('HostSessionListView', () => {
         compactNavigation={<button type="button" aria-label="收件箱">铃铛</button>}
         onBack={onBack}
         onSelectThread={vi.fn()}
+        onNewSession={onNewSession}
       />,
     )
-    const searchHeader = screen.getByTestId('host-session-search-header')
-    const breadcrumbHeader = screen.getByTestId('host-session-list-header')
-    expect(searchHeader).toHaveClass('h-12')
-    expect(searchHeader).toContainElement(screen.getByLabelText('搜索会话'))
-    expect(searchHeader).toContainElement(screen.getByRole('button', { name: '收件箱' }))
-    expect(breadcrumbHeader).toHaveClass('h-9')
-    expect(searchHeader.compareDocumentPosition(breadcrumbHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByTestId('host-session-breadcrumb')).toHaveTextContent('聊天')
+    expect(screen.queryByTestId('host-session-search-header')).not.toBeInTheDocument()
+    const header = screen.getByTestId('host-session-list-header')
+    expect(header).toHaveClass('h-12')
+    expect(header).not.toContainElement(screen.queryByRole('button', { name: '收件箱' }))
     expect(screen.getByTestId('host-session-breadcrumb')).toHaveTextContent('Worker Surface')
     expect(screen.getByTestId('host-session-list-empty')).toBeInTheDocument()
     expect(screen.getByText('暂无会话记录')).toBeInTheDocument()
     expect(screen.getByText('电脑上的对话同步后会显示在这里')).toBeInTheDocument()
 
+    // Expand inline search, then close it on Escape
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    const searchInput = screen.getByRole('textbox', { name: '搜索会话' })
+    expect(header).toContainElement(searchInput)
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: '搜索会话' })).not.toBeInTheDocument()
+
+    // New session (+) button invokes handler
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }))
+    expect(onNewSession).toHaveBeenCalledTimes(1)
+
     const backButton = screen.getByRole('button', { name: '返回聊天列表' })
-    expect(backButton).toHaveClass('max-md:h-9')
+    expect(backButton).toHaveClass('max-md:h-11')
     fireEvent.click(backButton)
     expect(onBack).toHaveBeenCalledTimes(1)
   })
@@ -210,9 +219,10 @@ describe('HostSessionListView', () => {
       />,
     )
 
-    const searchInput = screen.getByLabelText('搜索会话')
     expect(screen.getAllByTestId('host-session-row')).toHaveLength(10)
 
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    const searchInput = screen.getByRole('textbox', { name: '搜索会话' })
     fireEvent.change(searchInput, { target: { value: 'branch-10' } })
     const filtered = screen.getAllByTestId('host-session-row')
     expect(filtered).toHaveLength(1)
@@ -225,7 +235,7 @@ describe('HostSessionListView', () => {
     expect(screen.getAllByTestId('host-session-row')).toHaveLength(10)
   })
 
-  it('pins starred sessions, renders star indicator, filters by "收藏"/"标星", and toggles via context menu and action button', async () => {
+  it('pins starred sessions, renders star indicator, filters by "收藏", and toggles via context menu and action button', async () => {
     const onSelectThread = vi.fn()
     const onToggleStar = vi.fn()
     const threads: HostSessionMetadataCandidate[] = [
@@ -261,14 +271,12 @@ describe('HostSessionListView', () => {
     expect(rows[0]).toHaveAttribute('data-starred', 'true')
     expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
 
-    // Search "收藏" and "标星" match starred session.
-    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '收藏' } })
+    // Search "收藏" matches starred session.
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索会话' }), { target: { value: '收藏' } })
     expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
     expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_starred')
-    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '标星' } })
-    expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
-    expect(screen.getByTestId('host-session-row')).toHaveAttribute('data-thread-id', 'hs_starred')
-    fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: '' } })
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '搜索会话' }), { key: 'Escape' })
 
     const refreshedRows = screen.getAllByTestId('host-session-row')
     // Desktop right-click ContextMenu toggles star on normal row.
