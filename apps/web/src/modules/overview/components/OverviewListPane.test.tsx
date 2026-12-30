@@ -67,11 +67,13 @@ describe('OverviewListPane', () => {
     })
   })
 
-  it('renders 64px project rows under 项目 header with pending badge, weak AI decision count, uncategorized row, and no device strip', () => {
+  it('renders 64px project rows under unified search header with pending badge, weak AI decision count, uncategorized row, and no device strip', () => {
     render(<OverviewListPane />)
 
-    expect(screen.getByTestId('overview-list-header')).toHaveClass('h-12')
-    expect(screen.getByTestId('overview-list-header')).toHaveTextContent('项目')
+    const header = screen.getByTestId('overview-list-header')
+    expect(header).toHaveClass('h-12')
+    expect(header.firstElementChild?.querySelector('input')).not.toBeNull()
+    expect(screen.getByLabelText('搜索项目')).toHaveClass('h-8')
     const projectRow = screen.getByTestId('overview-project-row')
     expect(projectRow).toHaveClass('h-16')
     expect(projectRow).toHaveTextContent('trip')
@@ -125,5 +127,26 @@ describe('OverviewListPane', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(mockRefetchFolders).toHaveBeenCalledTimes(1)
     expect(mockRefetchTracks).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters projects and shows an empty-search state with clear button', () => {
+    render(<OverviewListPane />)
+
+    const searchInput = screen.getByLabelText('搜索项目')
+    // Matches linked track title even when folder slug differs.
+    fireEvent.change(searchInput, { target: { value: '定机票' } })
+    expect(screen.getByTestId('overview-project-row')).toHaveTextContent('trip')
+    expect(screen.queryByTestId('overview-uncategorized-row')).not.toBeInTheDocument()
+
+    // No matches → clean empty-search state with clear button.
+    fireEvent.change(searchInput, { target: { value: '不存在的项目XYZ' } })
+    expect(screen.queryByTestId('overview-project-row')).not.toBeInTheDocument()
+    expect(screen.getByText('没找到匹配的项目')).toBeInTheDocument()
+
+    const clearButtons = screen.getAllByRole('button', { name: '清除搜索' })
+    expect(clearButtons.length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(clearButtons[clearButtons.length - 1])
+    expect(screen.getByTestId('overview-project-row')).toHaveTextContent('trip')
+    expect(screen.getByTestId('overview-uncategorized-row')).toBeInTheDocument()
   })
 })

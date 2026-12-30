@@ -1,0 +1,157 @@
+import { useMemo, type ReactNode, type Ref } from 'react'
+import { MoreHorizontal } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
+import {
+  LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+  LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+  ListPaneSearchHeader,
+} from './ListPaneSearchHeader'
+import { useRegisterCompactMoreMenuExtras } from './compact-more-menu-extras'
+
+export interface ListPaneShellProps {
+  /** Outer pane testid / accessible label. */
+  testId?: string
+  ariaLabel?: string
+  className?: string
+
+  /** Unified search bar config. */
+  headerTestId?: string
+  headerAriaLabel?: string
+  searchValue: string
+  onSearchChange: (value: string) => void
+  searchPlaceholder?: string
+  searchInputAriaLabel?: string
+  clearSearchLabel?: string
+  searchShortcutHint?: string
+  searchInputRef?: Ref<HTMLInputElement>
+
+  /** Optional single primary right-side action (typically `+`). */
+  primaryAction?: ReactNode
+
+  /**
+   * Pane-specific filter/sort/browse actions tucked inside `⋯` (更多).
+   * - On desktop (`!compact`), rendered inside the trailing `⋯` button.
+   * - On compact/mobile inside `PrimaryLayout`, merged into the top of the
+   *   single existing `CompactMoreMenu` (no duplicate `⋯` buttons).
+   * - On compact/mobile rendered standalone without provider, falls back to a
+   *   trailing `⋯` button so tests and isolated previews remain interactive.
+   */
+  moreMenuContent?: ReactNode
+  moreMenuActive?: boolean
+  moreMenuLabel?: string
+  moreMenuTitle?: string
+  moreMenuContentClassName?: string
+
+  /** Compact/mobile shell flag and right-side shell navigation (bell + ⋯). */
+  compact?: boolean
+  compactNavigation?: ReactNode
+
+  /** Optional sub-header strip (breadcrumbs, inline create form, status banner). */
+  subHeader?: ReactNode
+
+  /** Main list body slot. */
+  children: ReactNode
+
+  /** Optional footer, overlays, and dialogs. */
+  footer?: ReactNode
+}
+
+/**
+ * Unified frame for every list pane across LinX (Chat, Files, FilesTree,
+ * Projects, Contacts, Favorites).
+ *
+ * Top bar grammar everywhere:
+ *   `[ 搜索框 (flush-left, h-8) ] [ + ] [ (🔔) ⋯ 更多 ]`
+ */
+export function ListPaneShell({
+  testId,
+  ariaLabel,
+  className,
+  headerTestId,
+  headerAriaLabel,
+  searchValue,
+  onSearchChange,
+  searchPlaceholder = '搜索',
+  searchInputAriaLabel,
+  clearSearchLabel = '清除搜索',
+  searchShortcutHint,
+  searchInputRef,
+  primaryAction,
+  moreMenuContent,
+  moreMenuActive = false,
+  moreMenuLabel = '更多',
+  moreMenuTitle,
+  moreMenuContentClassName = 'min-w-48',
+  compact = false,
+  compactNavigation,
+  subHeader,
+  children,
+  footer,
+}: ListPaneShellProps) {
+  const extrasEntry = useMemo(
+    () => (moreMenuContent ? { content: moreMenuContent, active: moreMenuActive } : null),
+    [moreMenuActive, moreMenuContent],
+  )
+  const hasCompactMenuProvider = useRegisterCompactMoreMenuExtras(
+    Boolean(compact && compactNavigation && moreMenuContent),
+    extrasEntry,
+  )
+
+  const shouldRenderLocalMoreButton = Boolean(
+    moreMenuContent && !(compact && compactNavigation && hasCompactMenuProvider),
+  )
+
+  return (
+    <div
+      data-testid={testId}
+      aria-label={ariaLabel}
+      className={cn('flex h-full w-full min-w-0 flex-1 flex-col bg-layout-list-item', className)}
+    >
+      <ListPaneSearchHeader
+        testId={headerTestId}
+        ariaLabel={headerAriaLabel}
+        value={searchValue}
+        onChange={onSearchChange}
+        placeholder={searchPlaceholder}
+        inputAriaLabel={searchInputAriaLabel}
+        clearLabel={clearSearchLabel}
+        shortcutHint={searchShortcutHint}
+        inputRef={searchInputRef}
+        actions={(
+          <>
+            {primaryAction}
+            {shouldRenderLocalMoreButton ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={moreMenuLabel}
+                    title={moreMenuTitle ?? moreMenuLabel}
+                    className={cn(
+                      LIST_PANE_HEADER_ICON_BUTTON_CLASS,
+                      moreMenuActive && LIST_PANE_HEADER_ICON_BUTTON_ACTIVE_CLASS,
+                    )}
+                  >
+                    <MoreHorizontal strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className={moreMenuContentClassName}>
+                  {moreMenuContent}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {compact ? compactNavigation : null}
+          </>
+        )}
+      />
+      {subHeader}
+      {children}
+      {footer}
+    </div>
+  )
+}

@@ -137,58 +137,57 @@ describe('ChatListPane', () => {
     expect(screen.queryByText(/每周排班提醒/)).not.toBeInTheDocument()
   })
 
-  it('filters to unread conversations', async () => {
+  it('filters to unread chats from the unified trailing ⋯ menu', async () => {
     listState.entries = [
       entry({ id: 'a', title: '有未读', unreadCount: 1 }),
       entry({ id: 'b', title: '已读' }),
     ]
     render(<ChatListPane theme="light" />)
-    const toggle = screen.getByRole('button', { name: '只看未读' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(toggle)
-    expect(screen.getByRole('button', { name: '显示全部对话' })).toHaveAttribute('aria-pressed', 'true')
+    const addButton = screen.getByRole('button', { name: '新建聊天' })
+    const moreButton = screen.getByRole('button', { name: '筛选对话' })
+    // Order: + then ⋯ (unified ListPaneShell frame).
+    expect(addButton.compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    fireEvent.pointerDown(moreButton, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '只看未读' }))
     expect(screen.queryByText('已读')).not.toBeInTheDocument()
     expect(screen.getByText('有未读')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '显示全部对话' }))
-    expect(screen.getByRole('button', { name: '只看未读' })).toHaveAttribute('aria-pressed', 'false')
+
+    const activeMore = screen.getByRole('button', { name: '筛选对话（只看未读）' })
+    fireEvent.pointerDown(activeMore, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '只看未读' }))
+    expect(screen.getByRole('button', { name: '筛选对话' })).toBeInTheDocument()
     expect(screen.getByText('已读')).toBeInTheDocument()
   })
 
-  it('toggles hiding worker chats using hideableAsWorker only', () => {
+  it('toggles hiding worker chats from the unified ⋯ menu using hideableAsWorker only', async () => {
     listState.entries = [
       entry({ id: 'worker-row', title: '子任务执行器', hideableAsWorker: true }),
       entry({ id: 'worker-named-regular', title: 'worker 讨论组', hideableAsWorker: false }),
     ]
     render(<ChatListPane theme="light" />)
-    const toggle = screen.getByRole('button', { name: '隐藏后台助手' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    expect(toggle).toHaveAttribute('data-icon', 'eye')
-    expect(toggle).toHaveAttribute('title', '隐藏后台助手')
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-label', '显示后台助手')
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    expect(toggle).toHaveAttribute('data-icon', 'eye-off')
-    expect(toggle).toHaveAttribute('title', '显示后台助手')
+    fireEvent.pointerDown(screen.getByRole('button', { name: '筛选对话' }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '隐藏后台助手' }))
     expect(screen.queryByText('子任务执行器')).not.toBeInTheDocument()
     expect(screen.getByText('worker 讨论组')).toBeInTheDocument()
 
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-label', '隐藏后台助手')
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    expect(toggle).toHaveAttribute('data-icon', 'eye')
-    expect(toggle).toHaveAttribute('title', '隐藏后台助手')
+    const activeMore = screen.getByRole('button', { name: '筛选对话（已隐藏后台助手）' })
+    fireEvent.pointerDown(activeMore, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '显示后台助手' }))
+    expect(screen.getByRole('button', { name: '筛选对话' })).toBeInTheDocument()
     expect(screen.getByText('子任务执行器')).toBeInTheDocument()
   })
 
-  it('shows a clear empty state when all visible entries are hidden workers', () => {
+  it('shows a clear empty state when all visible entries are hidden workers', async () => {
     listState.entries = [
       entry({ id: 'w1', title: 'Worker 1', hideableAsWorker: true }),
     ]
     render(<ChatListPane theme="light" />)
-    fireEvent.click(screen.getByRole('button', { name: '隐藏后台助手' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: '筛选对话' }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '隐藏后台助手' }))
     expect(screen.getByText('暂时没有其他对话')).toBeInTheDocument()
   })
 

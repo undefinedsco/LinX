@@ -343,7 +343,7 @@ describe('FilesListPane', () => {
     expect(screen.getByRole('treeitem', { name: 'README' }).className).toContain('h-7')
   })
 
-  it('drills into a folder on single tap in compact mode without opening detail, while files open detail', () => {
+  it('drills into a folder on single tap in compact mode without opening detail, while files open detail', async () => {
     const onOpenCompactTree = vi.fn()
     render(
       <FilesListPane
@@ -354,9 +354,20 @@ describe('FilesListPane', () => {
       />,
     )
 
-    fireEvent.click(within(screen.getByLabelText('资源工具栏')).getByRole('button', { name: '浏览文件夹' }))
+    const toolbar = screen.getByLabelText('资源工具栏')
+    // Search input must be the first child (no stray left icon button).
+    expect(toolbar.firstElementChild?.querySelector('input')).not.toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '浏览文件夹' })).not.toBeInTheDocument()
+    const addButton = within(toolbar).getByRole('button', { name: '添加' })
+    const moreButton = within(toolbar).getByRole('button', { name: '筛选和排序' })
+    // Unified ListPaneShell order: + button comes before trailing ⋯ menu.
+    expect(addButton.compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(toolbar).getByRole('button', { name: '切换' })).toBeInTheDocument()
+
+    // Compact folder tree entry lives inside the ⋯ menu.
+    fireEvent.pointerDown(moreButton)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '浏览文件夹' }))
     expect(onOpenCompactTree).toHaveBeenCalledTimes(1)
-    expect(within(screen.getByLabelText('资源工具栏')).getByRole('button', { name: '切换' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('treeitem', { name: 'public' }))
     expect(useFilesStore.getState()).toMatchObject({

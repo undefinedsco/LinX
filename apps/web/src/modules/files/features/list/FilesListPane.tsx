@@ -7,13 +7,12 @@ import {
   Trash2,
   Search,
   X,
-  ListFilter,
   ChevronLeft,
   ChevronRight,
   FolderTree,
   RefreshCw,
 } from 'lucide-react'
-import { Input } from '@/components/ui/input'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   ContextMenuContent,
@@ -30,7 +29,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import type {
   FilesListEmptyStateIconKind,
@@ -65,10 +63,8 @@ const LIST_EMPTY_STATE_ICON = {
 // Search Bar
 // ============================================================================
 
-function ListSearchBar({
+function buildFilesMoreMenuContent({
   toolbarChrome,
-  value,
-  onChange,
   mimeTypeFilter,
   mimeTypeOptions,
   onMimeTypeFilterChange,
@@ -82,17 +78,10 @@ function ListSearchBar({
   onSort,
   scopeControl,
   onScopeChange,
-  addContainerUri,
-  addEntries,
-  addMenuOpen,
-  onAddMenuOpenChange,
   compact,
-  compactNavigation,
   onOpenCompactTree,
 }: {
   toolbarChrome: FilesListToolbarChromeModel
-  value: string
-  onChange: (v: string) => void
   mimeTypeFilter: string | null
   mimeTypeOptions: string[]
   onMimeTypeFilterChange: (filter: string | null) => void
@@ -106,134 +95,78 @@ function ListSearchBar({
   onSort: (field: FilesListSortField) => void
   scopeControl: FilesListScopeControlModel
   onScopeChange: (scope: FilesBrowserScopeId) => void
-  addContainerUri: string | null
-  addEntries: FilesEntry[]
-  addMenuOpen: boolean
-  onAddMenuOpenChange: (open: boolean) => void
   compact?: boolean
-  compactNavigation?: React.ReactNode
   onOpenCompactTree?: () => void
 }) {
-  const currentSortLabel = sortOptions.find((option) => option.id === sortField)?.label ?? sortField
   const directionActionLabel = sortDirection === 'desc' ? '升序' : '降序'
 
   return (
-    <div
-      aria-label={toolbarChrome.toolbarLabel}
-      className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-layout-list-header px-2 sm:gap-2 sm:px-3"
-    >
+    <>
       {compact && onOpenCompactTree ? (
-        <button
-          type="button"
-          onClick={onOpenCompactTree}
-          aria-label="浏览文件夹"
-          title="浏览文件夹"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
-        >
-          <FolderTree className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <>
+          <DropdownMenuItem onSelect={onOpenCompactTree}>
+            <FolderTree strokeWidth={1.5} className="mr-2 h-4 w-4" aria-hidden="true" />
+            浏览文件夹
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
       ) : null}
-      <div className="relative flex-1 min-w-0">
-        <div className="pointer-events-none absolute left-2.5 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground">
-          <Search strokeWidth={1.5} className="h-3.5 w-3.5" aria-hidden="true" />
-        </div>
-        <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={toolbarChrome.searchPlaceholder}
-          className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus:bg-background focus-visible:ring-1 max-md:min-h-11 max-md:pr-11"
-        />
-        {value && (
-          <button
-            type="button"
-            aria-label={toolbarChrome.clearSearchLabel}
-            title={toolbarChrome.clearSearchLabel}
-            onClick={() => onChange('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-muted-foreground/20 rounded-full max-md:right-0 max-md:flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
-          >
-            <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
-          </button>
+      <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+        范围
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={scopeControl.id} onValueChange={(next) => onScopeChange(next as FilesBrowserScopeId)}>
+        {scopeControl.options.map((option) => (
+          <DropdownMenuRadioItem key={option.id} value={option.id}>
+            {option.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+        {toolbarChrome.mimeTypeFilterLabel}
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={mimeTypeFilter ?? '__all__'}
+        onValueChange={(next) => onMimeTypeFilterChange(next === '__all__' ? null : next)}
+      >
+        <DropdownMenuRadioItem value="__all__">{toolbarChrome.allMimeTypesLabel}</DropdownMenuRadioItem>
+        {mimeTypeOptions.map((mimeType) => (
+          <DropdownMenuRadioItem key={mimeType} value={mimeType}>
+            {mimeType}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+        {toolbarChrome.tagFilterLabel}
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={tagFilter ?? '__all__'}
+        onValueChange={(next) => onTagFilterChange(next === '__all__' ? null : next)}
+      >
+        <DropdownMenuRadioItem value="__all__">{toolbarChrome.allTagsLabel}</DropdownMenuRadioItem>
+        {canFilterByTag ? tagOptions.map((tag) => (
+          <DropdownMenuRadioItem key={tag} value={tag}>
+            {tag}
+          </DropdownMenuRadioItem>
+        )) : (
+          <DropdownMenuRadioItem value="__none__" disabled>暂无标签</DropdownMenuRadioItem>
         )}
-      </div>
-      <FilesAddMenu
-        containerUri={addContainerUri}
-        entries={addEntries}
-        open={addMenuOpen}
-        onOpenChange={onAddMenuOpenChange}
-      />
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            aria-label={toolbarChrome.filterAndSortLabel}
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11',
-              (mimeTypeFilter || tagFilter) && 'bg-primary/10 text-primary',
-            )}
-            title={`${toolbarChrome.filterAndSortLabel} · ${currentSortLabel}`}
-          >
-            <ListFilter strokeWidth={1.5} className="h-3.5 w-3.5" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-52">
-          <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-            范围
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={scopeControl.id} onValueChange={(value) => onScopeChange(value as FilesBrowserScopeId)}>
-            {scopeControl.options.map((option) => (
-              <DropdownMenuRadioItem key={option.id} value={option.id}>
-                {option.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-            {toolbarChrome.mimeTypeFilterLabel}
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={mimeTypeFilter ?? '__all__'}
-            onValueChange={(value) => onMimeTypeFilterChange(value === '__all__' ? null : value)}
-          >
-            <DropdownMenuRadioItem value="__all__">{toolbarChrome.allMimeTypesLabel}</DropdownMenuRadioItem>
-            {mimeTypeOptions.map((mimeType) => (
-              <DropdownMenuRadioItem key={mimeType} value={mimeType}>
-                {mimeType}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-            {toolbarChrome.tagFilterLabel}
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={tagFilter ?? '__all__'}
-            onValueChange={(value) => onTagFilterChange(value === '__all__' ? null : value)}
-          >
-            <DropdownMenuRadioItem value="__all__">{toolbarChrome.allTagsLabel}</DropdownMenuRadioItem>
-            {canFilterByTag ? tagOptions.map((tag) => (
-              <DropdownMenuRadioItem key={tag} value={tag}>
-                {tag}
-              </DropdownMenuRadioItem>
-            )) : (
-              <DropdownMenuRadioItem value="__none__" disabled>暂无标签</DropdownMenuRadioItem>
-            )}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-            排序
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={sortField} onValueChange={(value) => onSort(value as FilesListSortField)}>
-            {sortOptions.map((option) => (
-              <DropdownMenuRadioItem key={option.id} value={option.id}>
-                {option.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => onSort(sortField)}>{directionActionLabel}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {compact ? compactNavigation : null}
-    </div>
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+        排序
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={sortField} onValueChange={(next) => onSort(next as FilesListSortField)}>
+        {sortOptions.map((option) => (
+          <DropdownMenuRadioItem key={option.id} value={option.id}>
+            {option.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={() => onSort(sortField)}>{directionActionLabel}</DropdownMenuItem>
+    </>
   )
 }
 
@@ -453,33 +386,65 @@ export function FilesListPane(props: FilesListPaneProps) {
     )
   }
 
+  const currentSortLabel = listPane.sortOptions.find((option) => option.id === listPane.sortField)?.label ?? listPane.sortField
+  const moreMenuContent = buildFilesMoreMenuContent({
+    toolbarChrome: listPane.toolbarChrome,
+    mimeTypeFilter: listPane.mimeTypeFilter,
+    mimeTypeOptions: listPane.mimeTypeOptions,
+    onMimeTypeFilterChange: listPane.setMimeTypeFilter,
+    tagFilter: listPane.tagFilter,
+    tagOptions: listPane.tagOptions,
+    canFilterByTag: listPane.canFilterByTag,
+    onTagFilterChange: listPane.setTagFilter,
+    sortField: listPane.sortField,
+    sortDirection: listPane.sortDirection,
+    sortOptions: listPane.sortOptions,
+    onSort: listPane.sortList,
+    scopeControl: listPane.scopeControl,
+    onScopeChange: listPane.changeBrowserScope,
+    compact: props.compact,
+    onOpenCompactTree: props.onOpenCompactTree,
+  })
+
   return (
-    <div aria-label="文件列表" className="flex h-full flex-col">
-      <ListSearchBar
-        toolbarChrome={listPane.toolbarChrome}
-        value={listPane.searchText}
-        onChange={listPane.setSearchText}
-        mimeTypeFilter={listPane.mimeTypeFilter}
-        mimeTypeOptions={listPane.mimeTypeOptions}
-        onMimeTypeFilterChange={listPane.setMimeTypeFilter}
-        tagFilter={listPane.tagFilter}
-        tagOptions={listPane.tagOptions}
-        canFilterByTag={listPane.canFilterByTag}
-        onTagFilterChange={listPane.setTagFilter}
-        sortField={listPane.sortField}
-        sortDirection={listPane.sortDirection}
-        sortOptions={listPane.sortOptions}
-        onSort={listPane.sortList}
-        scopeControl={listPane.scopeControl}
-        onScopeChange={listPane.changeBrowserScope}
-        addContainerUri={listPane.addContainerUri}
-        addEntries={listPane.baseEntries}
-        addMenuOpen={addMenuOpen}
-        onAddMenuOpenChange={setAddMenuOpen}
-        compact={props.compact}
-        compactNavigation={props.compactNavigation}
-        onOpenCompactTree={props.onOpenCompactTree}
-      />
+    <ListPaneShell
+      ariaLabel="文件列表"
+      headerAriaLabel={listPane.toolbarChrome.toolbarLabel}
+      searchValue={listPane.searchText}
+      onSearchChange={listPane.setSearchText}
+      searchPlaceholder={listPane.toolbarChrome.searchPlaceholder}
+      searchInputAriaLabel={listPane.toolbarChrome.searchPlaceholder}
+      clearSearchLabel={listPane.toolbarChrome.clearSearchLabel}
+      compact={props.compact}
+      compactNavigation={props.compactNavigation}
+      primaryAction={(
+        <FilesAddMenu
+          containerUri={listPane.addContainerUri}
+          entries={listPane.baseEntries}
+          open={addMenuOpen}
+          onOpenChange={setAddMenuOpen}
+        />
+      )}
+      moreMenuContent={moreMenuContent}
+      moreMenuActive={Boolean(listPane.mimeTypeFilter || listPane.tagFilter)}
+      moreMenuLabel={listPane.toolbarChrome.filterAndSortLabel}
+      moreMenuTitle={`${listPane.toolbarChrome.filterAndSortLabel} · ${currentSortLabel}`}
+      moreMenuContentClassName="min-w-52"
+      footer={(
+        <FilesOperationSheet
+          open={Boolean(listOperation.operationSheetModel)}
+          title={listOperation.operationSheetModel?.title ?? ''}
+          description={listOperation.operationSheetModel?.description ?? ''}
+          input={listOperation.operationSheetInput}
+          confirmLabel={listOperation.operationConfirmChrome.label}
+          confirmDisabled={listOperation.operationConfirmDisabled}
+          destructive={listOperation.operationSheetModel?.destructive}
+          validationMessage={listOperation.operationValidationMessage}
+          onClose={listOperation.closeOperationSheet}
+          onConfirm={() => void listOperation.confirmOperation()}
+        />
+      )}
+    >
       {listPane.showBreadcrumbs ? (
         <FolderBreadcrumbBar
           breadcrumbs={listPane.breadcrumbs}
@@ -701,19 +666,7 @@ export function FilesListPane(props: FilesListPaneProps) {
           </div>
         </ScrollArea>
       )}
-      <FilesOperationSheet
-        open={Boolean(listOperation.operationSheetModel)}
-        title={listOperation.operationSheetModel?.title ?? ''}
-        description={listOperation.operationSheetModel?.description ?? ''}
-        input={listOperation.operationSheetInput}
-        confirmLabel={listOperation.operationConfirmChrome.label}
-        confirmDisabled={listOperation.operationConfirmDisabled}
-        destructive={listOperation.operationSheetModel?.destructive}
-        validationMessage={listOperation.operationValidationMessage}
-        onClose={listOperation.closeOperationSheet}
-        onConfirm={() => void listOperation.confirmOperation()}
-      />
-    </div>
+    </ListPaneShell>
   )
 }
 

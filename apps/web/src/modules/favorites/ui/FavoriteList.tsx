@@ -1,11 +1,9 @@
 import type { KeyboardEvent } from 'react'
 import {
-  Search,
-  X,
   Loader2,
   Star,
 } from 'lucide-react'
-import { Input } from '@/components/ui/input'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { FAVORITE_GROUPS, type FavoriteGroupFilter } from '../domain/groups'
@@ -14,39 +12,6 @@ import { FAVORITE_GROUPS, type FavoriteGroupFilter } from '../domain/groups'
 // List Header
 // ============================================================================
 
-function FavoriteListHeader({
-  searchValue,
-  onSearchChange,
-}: {
-  searchValue: string
-  onSearchChange: (v: string) => void
-}) {
-  return (
-    <div className="h-12 flex items-center gap-2 px-3 border-b border-border bg-layout-list-header shrink-0">
-      <div className="relative flex-1 min-w-0">
-        <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 text-muted-foreground">
-          <Search strokeWidth={1.5} className="h-3.5 w-3.5" />
-        </div>
-        <Input
-          value={searchValue}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="搜索收藏"
-          className="pl-8 pr-8 h-8 bg-muted/50 hover:bg-muted/80 focus:bg-background rounded-sm text-xs border-0 focus-visible:ring-1 focus-visible:ring-offset-0 transition-colors"
-        />
-        {searchValue && (
-          <button
-            onClick={() => onSearchChange('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-muted-foreground/20 rounded-full"
-          >
-            <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" />
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// ============================================================================
 // Group strip (消息 / 会话 / 文件 / 卡片 / 联系人 with counts)
 // ============================================================================
 
@@ -206,10 +171,8 @@ export function FavoriteList({
   hasAnyFavorite = false,
   showSearch = true,
 }: FavoriteListProps) {
-  return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      {showSearch ? <FavoriteListHeader searchValue={searchText} onSearchChange={onSearchChange} /> : null}
-
+  const body = (
+    <>
       {counts && onGroupChange ? <FavoriteGroupNav group={group} counts={counts} onChange={onGroupChange} /> : null}
 
       <ScrollArea className="flex-1">
@@ -259,6 +222,21 @@ export function FavoriteList({
           </div>
         )}
       </ScrollArea>
-    </div>
+    </>
+  )
+
+  if (!showSearch) {
+    return <div className="flex h-full flex-col bg-layout-list-item">{body}</div>
+  }
+
+  return (
+    <ListPaneShell
+      searchValue={searchText}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索收藏"
+      clearSearchLabel="清除搜索"
+    >
+      {body}
+    </ListPaneShell>
   )
 }
