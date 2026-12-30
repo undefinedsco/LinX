@@ -10,6 +10,7 @@ import {
 import type { FilesDetail } from '../../domain/resource/resource-model'
 import { LockedVocabTablePreview } from '../structured/LockedVocabTablePreview'
 import { StructuredResourcePreview } from '../structured/StructuredTablePreview'
+import { StandaloneWhiteboardFilePreview } from '../structured/whiteboard/StandaloneWhiteboardFilePreview'
 import { DocumentEditorModal } from '../editor/DocumentEditorModal'
 import { FileEditorSurface, type FileEditorSurfaceHandle } from '../editor/FileEditorSurface'
 import { SourceLinkedCardPreview } from './FileDetailSourceLinkedCardPreview'
@@ -316,6 +317,8 @@ export function FileDetailPreview({
   const openMode = getFilesEntryOpenMode(file)
 
   switch (openMode) {
+    case 'whiteboard-canvas':
+      return <StandaloneWhiteboardFilePreview uri={file.uri} />
     case 'structured-data-table':
       return <StructuredResourcePreview file={file} />
     case 'locked-vocab-table':

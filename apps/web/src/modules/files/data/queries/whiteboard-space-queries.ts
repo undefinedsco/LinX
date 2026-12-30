@@ -24,6 +24,21 @@ const EMPTY_INDEX = new Map<string, string[]>()
 /** The index of other boards is cached for a minute; boards change rarely while you work on one. */
 const BOARD_INDEX_STALE_MS = 60_000
 
+function collectWhiteboardBoardFiles(
+  podEntries: ReadonlyArray<{ uri: string; kind: string }> | undefined,
+  legacyEntries: ReadonlyArray<{ uri: string; kind: string }> | undefined,
+): Array<{ uri: string }> {
+  const seen = new Set<string>()
+  const combined: Array<{ uri: string }> = []
+  for (const entry of [...(podEntries ?? []), ...(legacyEntries ?? [])]) {
+    if (entry.kind === 'container' || !entry.uri.toLowerCase().endsWith('.canvas')) continue
+    if (seen.has(entry.uri)) continue
+    seen.add(entry.uri)
+    combined.push(entry)
+  }
+  return combined.slice(0, WHITEBOARD_SPACE_MAX_BOARDS)
+}
+
 export interface WhiteboardSpace {
   /** Rows of the space's other tables (the structured-table discovery), ready to drag onto the board. */
   rows: WhiteboardSpaceRow[]
@@ -63,9 +78,10 @@ export function useWhiteboardSpace({
 
   const boardsContainer = podRootUri ? filesDataResourceUri(podRootUri, 'views/whiteboard/') : null
   const boardEntries = useFilesContainerEntries(boardsContainer, enabled)
-  const boardFiles = useMemo(() => (boardEntries.data ?? [])
-    .filter((entry) => entry.kind !== 'container' && entry.uri.endsWith('.canvas'))
-    .slice(0, WHITEBOARD_SPACE_MAX_BOARDS), [boardEntries.data])
+  const boardFiles = useMemo(
+    () => collectWhiteboardBoardFiles(entries.data, boardEntries.data),
+    [boardEntries.data, entries.data],
+  )
   const boardQueries = useQueries({
     queries: boardFiles.map((entry) => ({
       queryKey: ['files', 'whiteboard-index', entry.uri] as const,
@@ -175,11 +191,13 @@ const EMPTY_PLACEMENTS: WhiteboardPlacement[] = []
 export function useCardWhiteboardPlacements(cardUri: string, enabled: boolean): WhiteboardPlacement[] {
   const { db } = useSolidDatabase()
   const podRootUri = useFilesCurrentPodRootUri()
+  const entries = useFilesPodSearchEntries(enabled)
   const boardsContainer = podRootUri ? filesDataResourceUri(podRootUri, 'views/whiteboard/') : null
   const boardEntries = useFilesContainerEntries(boardsContainer, enabled)
-  const boardFiles = useMemo(() => (boardEntries.data ?? [])
-    .filter((entry) => entry.kind !== 'container' && entry.uri.endsWith('.canvas'))
-    .slice(0, WHITEBOARD_SPACE_MAX_BOARDS), [boardEntries.data])
+  const boardFiles = useMemo(
+    () => collectWhiteboardBoardFiles(entries.data, boardEntries.data),
+    [boardEntries.data, entries.data],
+  )
   const boardQueries = useQueries({
     queries: boardFiles.map((entry) => ({
       queryKey: ['files', 'whiteboard-index', entry.uri] as const,

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
   Brain,
   FileText,
+  LayoutGrid,
   Loader2,
   Plus,
   RefreshCw,
@@ -18,6 +19,18 @@ import { cn } from '@/lib/utils'
 import { MarkdownRenderer } from '@/modules/chat/components/Markdown'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import {
+  WHITEBOARD_PROJECT_FILE_NAME,
+  createEmptyWhiteboardCanvas,
+  legacyWhiteboardCanvasResourceUri,
+  parseWhiteboardCanvas,
+  serializeWhiteboardCanvas,
+} from '@/modules/files/domain/structured/structured-whiteboard-canvas'
+import {
+  readWhiteboardCanvasResource,
+  writeWhiteboardCanvasResource,
+} from '@/modules/files/data/whiteboard/whiteboard-canvas-resource'
 import {
   emptyProjectContext,
   readProjectContext,
@@ -35,6 +48,186 @@ import { normalizeContainerUri, sanitizeProjectSlug } from '../domain/overview-m
 export interface ProjectWikiTabProps {
   workspaceUri: string
   onOpenInFiles?: (workspaceUri: string) => void
+}
+
+const StandaloneWhiteboardFilePreview = lazy(() =>
+  import('@/modules/files/features/structured/whiteboard/StandaloneWhiteboardFilePreview').then((mod) => ({
+    default: mod.StandaloneWhiteboardFilePreview,
+  })),
+)
+
+interface ProjectWhiteboardSummary {
+  canonicalUri: string
+  state: 'exists' | 'legacy' | 'missing'
+  nodeCount: number
+  edgeCount: number
+}
+
+function ProjectWhiteboardCard({
+  workspaceUri,
+  onOpenInFiles,
+  onCanvasCreated,
+}: {
+  workspaceUri: string
+  onOpenInFiles?: (uri: string) => void
+  onCanvasCreated?: (canvasUri: string) => void
+}) {
+  const { db } = useSolidDatabase()
+  const [summary, setSummary] = useState<ProjectWhiteboardSummary | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const canonicalUri = `${normalizeContainerUri(workspaceUri)}${WHITEBOARD_PROJECT_FILE_NAME}`
+  const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
+
+  const loadSummary = useCallback(async () => {
+    if (!db || !workspaceUri) {
+      setSummary(null)
+      return
+    }
+    setLoading(true)
+    setError(null)
+    try {
+      const canonical = await readWhiteboardCanvasResource(db, canonicalUri)
+      if (canonical.state === 'exists') {
+        const parsed = parseWhiteboardCanvas(canonical.content)
+        setSummary({
+          canonicalUri,
+          state: 'exists',
+          nodeCount: parsed?.canvas.nodes.length ?? 0,
+          edgeCount: parsed?.canvas.edges.length ?? 0,
+        })
+        return
+      }
+      if (podBaseUrl) {
+        const legacyUri = legacyWhiteboardCanvasResourceUri(podBaseUrl, normalizeContainerUri(workspaceUri))
+        if (legacyUri !== canonicalUri) {
+          const legacyResource = await readWhiteboardCanvasResource(db, legacyUri)
+          if (legacyResource.state === 'exists') {
+            const parsed = parseWhiteboardCanvas(legacyResource.content)
+            setSummary({
+              canonicalUri,
+              state: 'legacy',
+              nodeCount: parsed?.canvas.nodes.length ?? 0,
+              edgeCount: parsed?.canvas.edges.length ?? 0,
+            })
+            return
+          }
+        }
+      }
+      setSummary({ canonicalUri, state: 'missing', nodeCount: 0, edgeCount: 0 })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '没能读取项目白板')
+      setSummary({ canonicalUri, state: 'missing', nodeCount: 0, edgeCount: 0 })
+    } finally {
+      setLoading(false)
+    }
+  }, [canonicalUri, db, podBaseUrl, workspaceUri])
+
+  useEffect(() => {
+    void loadSummary()
+  }, [loadSummary])
+
+  const handleCreate = async () => {
+    if (!db || creating) return
+    setCreating(true)
+    setError(null)
+    try {
+      await writeWhiteboardCanvasResource(db, {
+        uri: canonicalUri,
+        content: serializeWhiteboardCanvas(createEmptyWhiteboardCanvas(), {
+          viewOf: normalizeContainerUri(workspaceUri),
+        }),
+        expect: { kind: 'absent' },
+      })
+      setSummary({ canonicalUri, state: 'exists', nodeCount: 0, edgeCount: 0 })
+      setEditorOpen(true)
+      onCanvasCreated?.(canonicalUri)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '没能创建项目白板')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  return (
+    <section
+      data-testid="project-whiteboard-section"
+      aria-label="项目白板"
+      className="space-y-3 rounded-md border border-border/70 bg-background p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <LayoutGrid className="h-4 w-4 text-primary" aria-hidden="true" />
+            项目白板
+            <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10px] font-normal text-muted-foreground">
+              {WHITEBOARD_PROJECT_FILE_NAME}
+            </span>
+          </h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {loading
+              ? '正在检查白板状态…'
+              : summary?.state === 'exists'
+                ? `${summary.nodeCount} 个节点 · ${summary.edgeCount} 条连线`
+                : summary?.state === 'legacy'
+                  ? `旧版白板待迁移（${summary.nodeCount} 个节点 · ${summary.edgeCount} 条连线），编辑保存后写入项目目录`
+                  : '尚未创建项目白板，创建后可直接拖拽卡片与文档整理思路'}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {summary?.state === 'missing' ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={creating || loading || !db}
+              onClick={() => void handleCreate()}
+              className="h-7 gap-1 px-2.5 text-xs max-md:min-h-11"
+            >
+              {creating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Plus className="h-3 w-3" aria-hidden="true" />}
+              创建白板
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant={editorOpen ? 'outline' : 'default'}
+              disabled={loading || !db}
+              onClick={() => setEditorOpen((open) => !open)}
+              className="h-7 gap-1 px-2.5 text-xs max-md:min-h-11"
+            >
+              {editorOpen ? '收起白板' : '打开白板'}
+            </Button>
+          )}
+          {onOpenInFiles && summary?.state !== 'missing' ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => onOpenInFiles(canonicalUri)}
+              className="h-7 gap-1 px-2 text-xs max-md:min-h-11"
+            >
+              <span>在文件中查看</span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+
+      {editorOpen ? (
+        <div className="h-[480px] overflow-hidden rounded-md border border-border/60 bg-muted/10">
+          <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载白板编辑器…</div>}>
+            <StandaloneWhiteboardFilePreview uri={canonicalUri} />
+          </Suspense>
+        </div>
+      ) : null}
+    </section>
+  )
 }
 
 function ProjectContextSection({ workspaceUri }: { workspaceUri: string }) {
@@ -310,6 +503,14 @@ export function ProjectWikiTab({ workspaceUri, onOpenInFiles }: ProjectWikiTabPr
 
   return (
     <div data-testid="overview-wiki-tab" className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4">
+      <ProjectWhiteboardCard
+        workspaceUri={workspaceUri}
+        onOpenInFiles={onOpenInFiles}
+        onCanvasCreated={(uri) => {
+          void loadDocs().then(() => setSelectedDocUrl(uri))
+        }}
+      />
+
       <section aria-label="百科文档" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
@@ -455,6 +656,27 @@ export function ProjectWikiTab({ workspaceUri, onOpenInFiles }: ProjectWikiTabPr
                   <p className="text-xs text-muted-foreground">请选择左侧文档查看内容</p>
                 ) : selectedDoc?.extension === '.md' ? (
                   <MarkdownRenderer content={previewContent || '*（空文档）*'} />
+                ) : selectedDoc?.extension === '.canvas' ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs">
+                      <span className="text-muted-foreground">这是 JSON Canvas 白板文件</span>
+                      {onOpenInFiles ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 px-2 text-xs max-md:min-h-11"
+                          onClick={() => onOpenInFiles(selectedDoc.url)}
+                        >
+                          <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>打开白板</span>
+                        </Button>
+                      ) : null}
+                    </div>
+                    <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted/40 p-3 font-mono text-xs text-foreground">
+                      {previewContent || '（空文档）'}
+                    </pre>
+                  </div>
                 ) : (
                   <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted/40 p-3 font-mono text-xs text-foreground">
                     {previewContent || '（空文档）'}

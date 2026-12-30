@@ -7,6 +7,7 @@ import {
   migrateLegacyWhiteboardToCanvas,
   parseWhiteboardCanvas,
   serializeWhiteboardCanvas,
+  whiteboardCanvasFallbackUri,
   whiteboardCanvasResourceUri,
   whiteboardCanvasSignature,
   type WhiteboardCanvas,
@@ -46,11 +47,13 @@ export function useWhiteboardCanvasState({
   documentUri,
   legacy,
   access: accessOverride,
+  fallbackUri: fallbackUriOverride,
   saveDelayMs = SAVE_DELAY_MS,
 }: {
   documentUri: string
   legacy: WhiteboardLegacyInput
   access?: WhiteboardCanvasPodAccess
+  fallbackUri?: string | null
   saveDelayMs?: number
 }) {
   const podAccess = useWhiteboardCanvasPodAccess()
@@ -75,8 +78,17 @@ export function useWhiteboardCanvasState({
     () => (podRootUri ? whiteboardCanvasResourceUri(podRootUri, documentUri) : null),
     [documentUri, podRootUri],
   )
+  const fallbackUri = useMemo(
+    () => {
+      if (fallbackUriOverride !== undefined) return fallbackUriOverride
+      return podRootUri ? whiteboardCanvasFallbackUri(podRootUri, documentUri) : null
+    },
+    [documentUri, fallbackUriOverride, podRootUri],
+  )
   const resourceUriRef = useRef(resourceUri)
   resourceUriRef.current = resourceUri
+  const fallbackUriRef = useRef(fallbackUri)
+  fallbackUriRef.current = fallbackUri
 
   const applyLoaded = useCallback((next: WhiteboardCanvas, signature: string) => {
     canvasRef.current = next
@@ -157,6 +169,26 @@ export function useWhiteboardCanvasState({
           setStatus('saved')
           return
         }
+        // Read-fallback to legacy hidden /.data/views/whiteboard/<slug>-<hash>.canvas without deleting it.
+        const legacyFallbackUri = fallbackUriRef.current
+        if (legacyFallbackUri && legacyFallbackUri !== resourceUri) {
+          const legacyResource = await accessRef.current.read(legacyFallbackUri)
+          if (cancelled) return
+          if (legacyResource.state === 'exists') {
+            const parsedLegacy = parseWhiteboardCanvas(legacyResource.content)
+            if (parsedLegacy) {
+              etagRef.current = null
+              expectRef.current = { kind: 'absent' }
+              canvasRef.current = parsedLegacy.canvas
+              // Mark unsaved against the new canonical URI so saving/editing promotes a copy non-destructively.
+              savedSignatureRef.current = whiteboardCanvasSignature(createEmptyWhiteboardCanvas())
+              setCanvasState(parsedLegacy.canvas)
+              loadedRef.current = true
+              setStatus('saved')
+              return
+            }
+          }
+        }
         const input = legacyRef.current
         const migrated = migrateLegacyWhiteboardToCanvas({
           documentUri,
@@ -219,5 +251,13 @@ export function useWhiteboardCanvasState({
     void flush()
   }, [conflict, flush])
 
-  return { canvas, updateCanvas, status, conflict, takeLatest, keepMine, podRootUri }
+  const saveNow = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    return flush()
+  }, [flush])
+
+  return { canvas, updateCanvas, status, conflict, takeLatest, keepMine, podRootUri, resourceUri, saveNow }
 }
