@@ -140,7 +140,7 @@ const localRuntimeMock = {
   hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
   hostSessionOfflineNotice: null as string | null,
-  hostSessionTransportMode: null as 'webrtc' | 'relay' | null,
+  hostSessionTransportMode: null as 'webrtc' | 'direct' | 'relay' | null,
   requestReadOnlyHostSessionFork: vi.fn(),
   hostSessionContinuationError: null as HostHarnessContinuationError | null,
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
@@ -469,7 +469,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     expect(screen.getByTestId('host-session-offline-notice')).toHaveTextContent('宿主机当前离线，显示上次缓存记录')
   })
 
-  it('renders subtle transport mode hint for host sessions (局域网直连 / 云端中继)', () => {
+  it('renders subtle transport mode hint for host sessions (局域网直连 / 直连隧道 / 云端中继)', () => {
     localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionTransportMode = 'webrtc'
     const { rerender } = render(
@@ -484,6 +484,20 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       />,
     )
     expect(screen.getByTestId('host-session-transport-mode')).toHaveTextContent('局域网直连')
+
+    localRuntimeMock.hostSessionTransportMode = 'direct'
+    rerender(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_rtc"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+    expect(screen.getByTestId('host-session-transport-mode')).toHaveTextContent('直连隧道')
 
     localRuntimeMock.hostSessionTransportMode = 'relay'
     rerender(

@@ -64,6 +64,7 @@ export interface HostSessionCatalogEntry {
   syncedAt?: string
   deviceOnline: boolean
   webrtcSupported?: boolean
+  directBaseUrl?: string
   surfaceRole?: 'worker'
   hideableAsWorker?: true
   source?: 'host-harness'
@@ -290,6 +291,7 @@ export async function readHostSessionMessages(
     harnessId?: string
     nativeSessionId?: string
     webrtcSupported?: boolean
+    directBaseUrl?: string
     transportRouter?: HostClientTransportRouter
     onTransportMode?: (mode: HostTransportMode) => void
   } = {},
@@ -303,6 +305,7 @@ export async function readHostSessionMessages(
     {
       deviceId: options.deviceId?.trim() || '',
       webrtcSupported: options.webrtcSupported === true,
+      ...(options.directBaseUrl?.trim() ? { directBaseUrl: options.directBaseUrl.trim() } : {}),
       gatewayOrigin,
       podBaseUrl,
       session,
@@ -408,6 +411,7 @@ function buildCatalogProtocolMetadata(entry: HostSessionCatalogEntry, existingMe
         deviceId: entry.deviceId,
         deviceOnline: entry.deviceOnline,
         ...(entry.webrtcSupported !== undefined ? { webrtcSupported: entry.webrtcSupported } : {}),
+        ...(entry.directBaseUrl?.trim() ? { directBaseUrl: entry.directBaseUrl.trim() } : {}),
         status: entry.status,
         sessionStatus: entry.sessionStatus ?? entry.status,
         resumable: entry.resumable,

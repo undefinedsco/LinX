@@ -5,6 +5,9 @@
  * ascending priority:
  * - `WebRtcDirectTransport` (priority 10, mode `'webrtc'`): tried ONLY when
  *   the target device advertises `webrtcSupported: true`.
+ * - `DirectHttpTransport` (priority 20, mode `'direct'`): tried when the
+ *   target device advertises a valid, Mixed-Content-safe `directBaseUrl` (e.g.
+ *   `frp` tunnel endpoint).
  * - `CloudRelayHttpTransport` (priority 90, mode `'relay'`): default HTTP
  *   relay wrapper with zero behavior change.
  *
@@ -15,11 +18,76 @@
 
 import type { Session } from '@inrupt/solid-client-authn-browser'
 
-export type HostTransportMode = 'webrtc' | 'relay'
+export type HostTransportMode = 'webrtc' | 'direct' | 'relay'
 
 export const HOST_TRANSPORT_MODE_LABELS: Readonly<Record<HostTransportMode, string>> = {
   webrtc: '局域网直连',
+  direct: '直连隧道',
   relay: '云端中继',
+}
+
+export const HOST_DIRECT_HTTP_WIRE = {
+  TOKEN_PATH: '/api/host-sessions/direct/token',
+  RPC_PATH: '/rpc',
+  REQUEST_TIMEOUT_MS: 4_000,
+  TOKEN_REFRESH_SKEW_MS: 30_000,
+  DEFAULT_TOKEN_TTL_MS: 60_000,
+} as const
+
+/**
+ * Validates `directBaseUrl` against the Mixed Content guard:
+ * - On `https:` pages, `directBaseUrl` MUST use `https:`.
+ * - On `http:` pages, `https:` is allowed, and `http:` is allowed ONLY for
+ *   `localhost` or `127.0.0.1`.
+ * - All other schemes and insecure hosts are rejected.
+ */
+export function isAllowedDirectBaseUrl(
+  rawUrl: string | null | undefined,
+  pageProtocol?: string,
+): boolean {
+  const trimmed = rawUrl?.trim()
+  if (!trimmed) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.protocol === 'https:') return true
+  if (parsed.protocol === 'http:') {
+    const effectivePageProtocol = (pageProtocol ?? globalThis.location?.protocol ?? '').toLowerCase()
+    if (effectivePageProtocol !== 'http:') return false
+    const host = parsed.hostname.toLowerCase()
+    return host === 'localhost' || host === '127.0.0.1'
+  }
+  return false
+}
+
+function decodeTypedRpcResponsePayload(record: Record<string, unknown>): HostRpcResponse | null {
+  if (typeof record.ok !== 'boolean') return null
+  if (record.ok) {
+    return {
+      status: 200,
+      ok: true,
+      body: record.result ?? null,
+    }
+  }
+  const errObj = record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+    ? record.error as Record<string, unknown>
+    : null
+  const code = typeof errObj?.code === 'string' && errObj.code.trim()
+    ? errObj.code.trim()
+    : 'execution_failed'
+  const message = typeof errObj?.message === 'string' ? errObj.message : ''
+  const status = HOST_WEBRTC_WIRE.mapRpcErrorStatus(code)
+  return {
+    status,
+    ok: false,
+    body: {
+      error: { code, ...(message ? { message } : {}) },
+      ...(message ? { message } : {}),
+    },
+  }
 }
 
 /**
@@ -147,37 +215,10 @@ export const HOST_WEBRTC_WIRE = {
         data: record.data,
       }
     }
-    if (record.type === 'rpc_response' && typeof record.ok === 'boolean') {
-      if (record.ok) {
-        return {
-          kind: 'response',
-          id,
-          response: {
-            status: 200,
-            ok: true,
-            body: record.result ?? null,
-          },
-        }
-      }
-      const errObj = record.error && typeof record.error === 'object' && !Array.isArray(record.error)
-        ? record.error as Record<string, unknown>
-        : null
-      const code = typeof errObj?.code === 'string' && errObj.code.trim()
-        ? errObj.code.trim()
-        : 'execution_failed'
-      const message = typeof errObj?.message === 'string' ? errObj.message : ''
-      const status = HOST_WEBRTC_WIRE.mapRpcErrorStatus(code)
-      return {
-        kind: 'response',
-        id,
-        response: {
-          status,
-          ok: false,
-          body: {
-            error: { code, ...(message ? { message } : {}) },
-            ...(message ? { message } : {}),
-          },
-        },
+    if (record.type === 'rpc_response') {
+      const response = decodeTypedRpcResponsePayload(record)
+      if (response) {
+        return { kind: 'response', id, response }
       }
     }
     return { kind: 'unknown' }
@@ -196,6 +237,7 @@ export type HostRpcOp = 'read_messages' | 'continue'
 export interface HostTransportTarget {
   deviceId: string
   webrtcSupported?: boolean
+  directBaseUrl?: string
   gatewayOrigin: string
   podBaseUrl: string
   session: Pick<Session, 'fetch'>
@@ -909,6 +951,253 @@ export class WebRtcDirectTransport implements HostClientTransport {
   }
 }
 
+export interface DirectHttpTransportOptions {
+  requestTimeoutMs?: number
+  tokenRefreshSkewMs?: number
+  fetchImpl?: typeof fetch
+  now?: () => number
+  getPageProtocol?: () => string
+}
+
+interface CachedDirectToken {
+  targetBaseUrl: string
+  directBaseUrl: string
+  token: string
+  expiresAtMs: number
+}
+
+function parseTokenExpiresAtMs(raw: unknown, nowMs: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 1_000_000_000_000 ? raw : raw * 1_000
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw.trim())
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return nowMs + HOST_DIRECT_HTTP_WIRE.DEFAULT_TOKEN_TTL_MS
+}
+
+function createCombinedAbortSignal(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; didTimeout: () => boolean; cleanup: () => void } {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const onCallerAbort = () => {
+    controller.abort()
+  }
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort()
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+    }
+  }
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer)
+      callerSignal?.removeEventListener('abort', onCallerAbort)
+    },
+  }
+}
+
+export class DirectHttpTransport implements HostClientTransport {
+  public readonly id = 'direct-http'
+  public readonly priority = 20
+  public readonly mode: HostTransportMode = 'direct'
+
+  private readonly requestTimeoutMs: number
+  private readonly tokenRefreshSkewMs: number
+  private readonly fetchImpl: typeof fetch
+  private readonly now: () => number
+  private readonly getPageProtocol: () => string
+  private readonly tokenCache = new Map<string, CachedDirectToken>()
+
+  constructor(options: DirectHttpTransportOptions = {}) {
+    this.requestTimeoutMs = options.requestTimeoutMs ?? HOST_DIRECT_HTTP_WIRE.REQUEST_TIMEOUT_MS
+    this.tokenRefreshSkewMs = options.tokenRefreshSkewMs ?? HOST_DIRECT_HTTP_WIRE.TOKEN_REFRESH_SKEW_MS
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+    this.now = options.now ?? (() => Date.now())
+    this.getPageProtocol = options.getPageProtocol ?? (() => globalThis.location?.protocol ?? '')
+  }
+
+  supports(device: HostTransportTarget): boolean {
+    if (!device.deviceId?.trim()) return false
+    return isAllowedDirectBaseUrl(device.directBaseUrl, this.getPageProtocol())
+  }
+
+  async request(device: HostTransportTarget, req: HostRpcRequest): Promise<HostRpcResponse> {
+    if (req.signal?.aborted) throw createAbortError()
+    if (!this.supports(device)) {
+      throw new HostTransportUnavailableError(this.id, 'Direct HTTP transport is unavailable for this device.')
+    }
+    if (!req.op || !req.payload) {
+      throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC requires typed op and payload.')
+    }
+
+    const deviceId = device.deviceId.trim()
+    const targetBaseUrl = normalizeGatewayOrigin(device.directBaseUrl!)
+    const rpcId = req.id?.trim() || nextRpcId()
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const tokenEntry = await this.getOrFetchToken(device, deviceId, targetBaseUrl, req.signal)
+      const response = await this.sendDirectRpc(tokenEntry, rpcId, req.op, req.payload, req.signal)
+      if (response.status === 401) {
+        this.tokenCache.delete(deviceId)
+        if (attempt === 0) continue
+        throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC unauthorized after token refresh.')
+      }
+      if (response.status === 404 || response.status === 502 || response.status === 503 || response.status === 504) {
+        throw new HostTransportUnavailableError(
+          this.id,
+          `Direct HTTP RPC unavailable (HTTP ${response.status}).`,
+        )
+      }
+
+      const payload = await readJsonPayload(response)
+      if (!payload) {
+        throw new HostTransportUnavailableError(
+          this.id,
+          `Direct HTTP RPC returned non-JSON payload (HTTP ${response.status}).`,
+        )
+      }
+
+      const decoded = decodeTypedRpcResponsePayload(payload)
+      if (decoded) {
+        return decoded
+      }
+      if (!response.ok) {
+        return {
+          status: response.status,
+          ok: false,
+          body: payload,
+        }
+      }
+      throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC returned unrecognized response envelope.')
+    }
+
+    throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC exhausted retries.')
+  }
+
+  dispose(deviceId?: string): void {
+    if (deviceId) {
+      this.tokenCache.delete(deviceId.trim())
+      return
+    }
+    this.tokenCache.clear()
+  }
+
+  private async getOrFetchToken(
+    device: HostTransportTarget,
+    deviceId: string,
+    targetBaseUrl: string,
+    callerSignal?: AbortSignal,
+  ): Promise<CachedDirectToken> {
+    const cached = this.tokenCache.get(deviceId)
+    if (
+      cached
+      && cached.targetBaseUrl === targetBaseUrl
+      && cached.expiresAtMs - this.now() >= this.tokenRefreshSkewMs
+    ) {
+      return cached
+    }
+
+    const tokenUrl = buildRequestUrl(device.gatewayOrigin, HOST_DIRECT_HTTP_WIRE.TOKEN_PATH)
+    const combined = createCombinedAbortSignal(callerSignal, this.requestTimeoutMs)
+    try {
+      const response = await device.session.fetch(tokenUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Xpod-Pod-Url': device.podBaseUrl,
+        },
+        body: JSON.stringify({ deviceId }),
+        signal: combined.signal,
+      })
+      if (!response.ok) {
+        throw new HostTransportUnavailableError(
+          this.id,
+          `Direct HTTP token request failed (HTTP ${response.status}).`,
+        )
+      }
+      const payload = await readJsonPayload(response)
+      const token = typeof payload?.token === 'string' && payload.token.trim()
+        ? payload.token.trim()
+        : null
+      if (!token) {
+        throw new HostTransportUnavailableError(this.id, 'Direct HTTP token response missing token.')
+      }
+      const responseBaseUrl = typeof payload?.directBaseUrl === 'string' && payload.directBaseUrl.trim()
+        ? normalizeGatewayOrigin(payload.directBaseUrl)
+        : targetBaseUrl
+      const directBaseUrl = isAllowedDirectBaseUrl(responseBaseUrl, this.getPageProtocol())
+        ? responseBaseUrl
+        : targetBaseUrl
+      const entry: CachedDirectToken = {
+        targetBaseUrl,
+        directBaseUrl,
+        token,
+        expiresAtMs: parseTokenExpiresAtMs(payload?.expiresAt, this.now()),
+      }
+      this.tokenCache.set(deviceId, entry)
+      return entry
+    } catch (error) {
+      if (callerSignal?.aborted || (isAbortError(error) && !combined.didTimeout())) {
+        throw createAbortError()
+      }
+      if (error instanceof HostTransportUnavailableError) throw error
+      throw new HostTransportUnavailableError(
+        this.id,
+        combined.didTimeout() ? 'Direct HTTP token request timed out.' : 'Direct HTTP token request failed.',
+        error,
+      )
+    } finally {
+      combined.cleanup()
+    }
+  }
+
+  private async sendDirectRpc(
+    tokenEntry: CachedDirectToken,
+    id: string,
+    op: HostRpcOp,
+    payload: Record<string, unknown>,
+    callerSignal?: AbortSignal,
+  ): Promise<Response> {
+    const rpcUrl = `${tokenEntry.directBaseUrl}${HOST_DIRECT_HTTP_WIRE.RPC_PATH}`
+    const combined = createCombinedAbortSignal(callerSignal, this.requestTimeoutMs)
+    try {
+      return await this.fetchImpl(rpcUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenEntry.token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ id, op, payload }),
+        signal: combined.signal,
+      })
+    } catch (error) {
+      if (callerSignal?.aborted || (isAbortError(error) && !combined.didTimeout())) {
+        throw createAbortError()
+      }
+      throw new HostTransportUnavailableError(
+        this.id,
+        combined.didTimeout() ? `Direct HTTP RPC timed out after ${this.requestTimeoutMs}ms.` : 'Direct HTTP RPC network error.',
+        error,
+      )
+    } finally {
+      combined.cleanup()
+    }
+  }
+}
+
 export class CloudRelayHttpTransport implements HostClientTransport {
   public readonly id = 'cloud-relay-http'
   public readonly priority = 90
@@ -954,6 +1243,7 @@ export class HostClientTransportRouter {
   constructor(transports?: readonly HostClientTransport[]) {
     const list = transports ? [...transports] : [
       new WebRtcDirectTransport(),
+      new DirectHttpTransport(),
       new CloudRelayHttpTransport(),
     ]
     this.transports = list.sort((left, right) => left.priority - right.priority)

@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CloudRelayHttpTransport,
+  DirectHttpTransport,
+  HOST_DIRECT_HTTP_WIRE,
   HOST_TRANSPORT_MODE_LABELS,
   HOST_WEBRTC_WIRE,
   HostClientTransportRouter,
   HostRpcChunkReassembler,
   HostTransportUnavailableError,
   WebRtcDirectTransport,
+  isAllowedDirectBaseUrl,
   splitRpcPayloadIntoFrames,
   type HostClientTransport,
   type HostRpcRequest,
@@ -551,5 +554,266 @@ describe('host-session-transport (xpod#527 wire schema)', () => {
       webrtc.request(makeTarget(fetchMock), makeReadMessagesReq({ id: 'corrupt-1' })),
     ).rejects.toThrow('Failed to parse reassembled WebRTC RPC JSON.')
     webrtc.dispose()
+  })
+})
+
+describe('DirectHttpTransport (Track K4, priority 20)', () => {
+  const DIRECT_URL = 'https://mini.frp.undefineds.cn'
+
+  it('orders transports 10 (webrtc) -> 20 (direct) -> 90 (relay) and hits direct with zero relay call when webrtc fails/unavailable', async () => {
+    const order: string[] = []
+    const webrtc: HostClientTransport = {
+      id: 'webrtc-direct',
+      priority: 10,
+      mode: 'webrtc',
+      supports: () => true,
+      request: async () => {
+        order.push('webrtc')
+        throw new HostTransportUnavailableError('webrtc-direct', 'ice failed')
+      },
+      dispose: vi.fn(),
+    }
+    const relaySpy = vi.fn(async () => {
+      order.push('relay')
+      return { status: 200, ok: true, body: { relay: true } }
+    })
+    const relay: HostClientTransport = {
+      id: 'cloud-relay-http',
+      priority: 90,
+      mode: 'relay',
+      supports: () => true,
+      request: relaySpy,
+      dispose: vi.fn(),
+    }
+    const directFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      order.push('direct')
+      expect(String(input)).toBe(`${DIRECT_URL}${HOST_DIRECT_HTTP_WIRE.RPC_PATH}`)
+      const headers = init?.headers as Record<string, string>
+      expect(headers.Authorization).toBe('Bearer tok-1')
+      const body = JSON.parse(String(init?.body)) as { id: string; op: string; payload: Record<string, unknown> }
+      return jsonResponse({ id: body.id, ok: true, result: { messages: [], op: body.op } }, 200)
+    }) as unknown as typeof fetch
+    const sessionFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(`${GATEWAY}${HOST_DIRECT_HTTP_WIRE.TOKEN_PATH}`)
+      expect(JSON.parse(String(init?.body))).toEqual({ deviceId: 'dev-mini-1' })
+      return jsonResponse({ directBaseUrl: DIRECT_URL, token: 'tok-1', expiresAt: new Date(Date.now() + 120_000).toISOString() }, 200)
+    }) as unknown as typeof fetch
+
+    const direct = new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' })
+    const router = new HostClientTransportRouter([relay, direct, webrtc])
+    const res = await router.request(makeTarget(sessionFetch, { directBaseUrl: DIRECT_URL }), makeReadMessagesReq())
+
+    expect(order).toEqual(['webrtc', 'direct'])
+    expect(res.mode).toBe('direct')
+    expect(res.transportId).toBe('direct-http')
+    expect(HOST_TRANSPORT_MODE_LABELS[res.mode]).toBe('直连隧道')
+    expect(relaySpy).not.toHaveBeenCalled()
+    expect(router.getActiveMode('dev-mini-1')).toBe('direct')
+    router.dispose()
+  })
+
+  it('enforces Mixed Content guard on directBaseUrl', () => {
+    expect(isAllowedDirectBaseUrl('https://mini.frp.undefineds.cn', 'https:')).toBe(true)
+    expect(isAllowedDirectBaseUrl('http://mini.frp.undefineds.cn', 'https:')).toBe(false)
+    expect(isAllowedDirectBaseUrl('http://localhost:8787', 'https:')).toBe(false)
+    expect(isAllowedDirectBaseUrl('http://127.0.0.1:8787', 'https:')).toBe(false)
+    expect(isAllowedDirectBaseUrl('http://localhost:8787', 'http:')).toBe(true)
+    expect(isAllowedDirectBaseUrl('http://127.0.0.1:8787', 'http:')).toBe(true)
+    expect(isAllowedDirectBaseUrl('http://192.168.1.50:8787', 'http:')).toBe(false)
+    expect(isAllowedDirectBaseUrl('ws://localhost:8787', 'http:')).toBe(false)
+    expect(isAllowedDirectBaseUrl('not-a-url', 'https:')).toBe(false)
+
+    const httpsTransport = new DirectHttpTransport({ getPageProtocol: () => 'https:' })
+    const dummyFetch = vi.fn() as unknown as typeof fetch
+    expect(httpsTransport.supports(makeTarget(dummyFetch, { directBaseUrl: 'http://localhost:8787' }))).toBe(false)
+    expect(httpsTransport.supports(makeTarget(dummyFetch, { directBaseUrl: DIRECT_URL }))).toBe(true)
+    expect(httpsTransport.supports(makeTarget(dummyFetch, { directBaseUrl: undefined }))).toBe(false)
+  })
+
+  it('reuses cached token, refreshes proactively within 30s of expiry, retries once on 401, and clears on dispose', async () => {
+    let nowMs = 1_700_000_000_000
+    let tokenSeq = 0
+    const sessionFetch = vi.fn(async () => {
+      tokenSeq += 1
+      return jsonResponse({
+        directBaseUrl: DIRECT_URL,
+        token: `tok-${tokenSeq}`,
+        expiresAt: new Date(nowMs + 60_000).toISOString(),
+      }, 200)
+    }) as unknown as typeof fetch
+
+    const seenAuth: string[] = []
+    let force401Once = false
+    const directFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string>).Authorization
+      seenAuth.push(auth)
+      if (force401Once) {
+        force401Once = false
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      const body = JSON.parse(String(init?.body)) as { id: string }
+      return jsonResponse({ id: body.id, ok: true, result: { ok: true } }, 200)
+    }) as unknown as typeof fetch
+
+    const transport = new DirectHttpTransport({
+      fetchImpl: directFetch,
+      now: () => nowMs,
+      getPageProtocol: () => 'https:',
+    })
+    const target = makeTarget(sessionFetch, { directBaseUrl: DIRECT_URL, webrtcSupported: false })
+
+    await transport.request(target, makeReadMessagesReq({ id: 'r1' }))
+    await transport.request(target, makeReadMessagesReq({ id: 'r2' }))
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+    expect(seenAuth).toEqual(['Bearer tok-1', 'Bearer tok-1'])
+
+    // Advance so <30s remains before expiry (25s left) -> proactive refresh.
+    nowMs += 35_000
+    await transport.request(target, makeReadMessagesReq({ id: 'r3' }))
+    expect(sessionFetch).toHaveBeenCalledTimes(2)
+    expect(seenAuth[2]).toBe('Bearer tok-2')
+
+    // First RPC returns 401 -> clear cache, refetch token once, retry RPC once.
+    force401Once = true
+    await transport.request(target, makeReadMessagesReq({ id: 'r4' }))
+    expect(sessionFetch).toHaveBeenCalledTimes(3)
+    expect(seenAuth.slice(3)).toEqual(['Bearer tok-2', 'Bearer tok-3'])
+
+    // dispose() clears cached token.
+    transport.dispose()
+    await transport.request(target, makeReadMessagesReq({ id: 'r5' }))
+    expect(sessionFetch).toHaveBeenCalledTimes(4)
+    expect(seenAuth[5]).toBe('Bearer tok-4')
+  })
+
+  it('propagates domain errors (409 session_busy, 400 takeover_unsupported, 500 execution_failed) without falling back to relay', async () => {
+    const cases = [
+      { code: 'session_busy', status: 409, message: 'busy' },
+      { code: 'takeover_unsupported', status: 400, message: 'unsupported' },
+      { code: 'execution_failed', status: 500, message: 'boom' },
+    ]
+    for (const domainCase of cases) {
+      const relaySpy = vi.fn()
+      const sessionFetch = vi.fn(async () => jsonResponse({
+        directBaseUrl: DIRECT_URL,
+        token: 'tok-domain',
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      }, 200)) as unknown as typeof fetch
+      const directFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { id: string }
+        return jsonResponse({
+          id: body.id,
+          ok: false,
+          error: { code: domainCase.code, message: domainCase.message },
+        }, domainCase.status)
+      }) as unknown as typeof fetch
+
+      const router = new HostClientTransportRouter([
+        new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' }),
+        {
+          id: 'cloud-relay-http',
+          priority: 90,
+          mode: 'relay',
+          supports: () => true,
+          request: relaySpy,
+          dispose: vi.fn(),
+        },
+      ])
+      const result = await router.request(
+        makeTarget(sessionFetch, { directBaseUrl: DIRECT_URL, webrtcSupported: false }),
+        makeReadMessagesReq({ id: `dom-${domainCase.code}` }),
+      )
+      expect(result.mode).toBe('direct')
+      expect(result.response.status).toBe(domainCase.status)
+      expect(result.response.ok).toBe(false)
+      expect(result.response.body).toEqual({
+        error: { code: domainCase.code, message: domainCase.message },
+        message: domainCase.message,
+      })
+      expect(relaySpy).not.toHaveBeenCalled()
+    }
+  })
+
+  it('falls back to relay on timeout, network error, 502-504, 404 RPC, and 403/404 token errors', async () => {
+    const relaySpy = vi.fn(async () => ({ status: 200, ok: true, body: { relay: true } }))
+    const relay: HostClientTransport = {
+      id: 'cloud-relay-http',
+      priority: 90,
+      mode: 'relay',
+      supports: () => true,
+      request: relaySpy,
+      dispose: vi.fn(),
+    }
+    const okTokenFetch = vi.fn(async () => jsonResponse({
+      directBaseUrl: DIRECT_URL,
+      token: 'tok-fb',
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    }, 200)) as unknown as typeof fetch
+
+    const scenarios: Array<{
+      name: string
+      sessionFetch?: typeof fetch
+      directFetch: typeof fetch
+      timeoutMs?: number
+    }> = [
+      {
+        name: 'timeout',
+        timeoutMs: 25,
+        directFetch: vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        })) as unknown as typeof fetch,
+      },
+      {
+        name: 'network',
+        directFetch: vi.fn(async () => { throw new TypeError('Failed to fetch') }) as unknown as typeof fetch,
+      },
+      {
+        name: '502',
+        directFetch: vi.fn(async () => new Response('bad gateway', { status: 502 })) as unknown as typeof fetch,
+      },
+      {
+        name: '503',
+        directFetch: vi.fn(async () => new Response('unavailable', { status: 503 })) as unknown as typeof fetch,
+      },
+      {
+        name: '504',
+        directFetch: vi.fn(async () => new Response('timeout', { status: 504 })) as unknown as typeof fetch,
+      },
+      {
+        name: '404-rpc',
+        directFetch: vi.fn(async () => new Response('not found', { status: 404 })) as unknown as typeof fetch,
+      },
+      {
+        name: '403-token',
+        sessionFetch: vi.fn(async () => jsonResponse({ error: 'forbidden' }, 403)) as unknown as typeof fetch,
+        directFetch: vi.fn() as unknown as typeof fetch,
+      },
+      {
+        name: '404-token',
+        sessionFetch: vi.fn(async () => jsonResponse({ error: 'not_found' }, 404)) as unknown as typeof fetch,
+        directFetch: vi.fn() as unknown as typeof fetch,
+      },
+    ]
+
+    for (const scenario of scenarios) {
+      const router = new HostClientTransportRouter([
+        new DirectHttpTransport({
+          fetchImpl: scenario.directFetch,
+          requestTimeoutMs: scenario.timeoutMs ?? 4_000,
+          getPageProtocol: () => 'https:',
+        }),
+        relay,
+      ])
+      const res = await router.request(
+        makeTarget(scenario.sessionFetch ?? okTokenFetch, { directBaseUrl: DIRECT_URL, webrtcSupported: false }),
+        makeReadMessagesReq({ id: `fb-${scenario.name}` }),
+      )
+      expect(res.mode, scenario.name).toBe('relay')
+    }
+    expect(relaySpy).toHaveBeenCalledTimes(scenarios.length)
   })
 })
