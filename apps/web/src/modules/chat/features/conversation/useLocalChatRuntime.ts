@@ -14,6 +14,7 @@ import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useLiveQuery } from '@tanstack/react-db'
 import { chatCollection } from '../../collections'
 import { isSharedRoomChatRow, sharedRoomReferenceForSelection } from '../../data/shared-room-runtime'
+import { readMatrixRoomId } from '../../data/matrix-service'
 import {
   HOST_HARNESS_READONLY_SEND_MESSAGE,
   HostHarnessContinuationError,
@@ -114,6 +115,7 @@ export function useLocalChatRuntime({
   }, [hostCatalog.entries, podChats, selectedChatId])
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(selectedChatRow)
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
+  const isOwnerMatrixGroup = Boolean(selectedChatRow && !isSharedRoom && readMatrixRoomId(selectedChatRow.metadata))
   const threadsQuery = useThreadList(selectedChatId, {
     enabled: Boolean(selectedChatId) && !isSharedRoom && !isCatalogOnly,
   })
@@ -543,6 +545,7 @@ export function useLocalChatRuntime({
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
     conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
+    isOwnerMatrixGroup,
     isHostHarness,
     hostSessionCapabilities,
     hostSessionReadOnly,

@@ -1370,4 +1370,214 @@ describe('LocalChatKitStore storage routing', () => {
       warnSpy.mockRestore()
     }
   })
+
+  it('hides canonical PodMatrixStore state events while keeping real m.room.message rows and force-refreshing', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'matrix_group_1'
+    const threadId = `chat/${chatId}/index.ttl#thread`
+    const baseRows = [
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-create`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"creator":"@alice:localhost","room_version":"11"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.create', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:01.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-member`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"join"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.member', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:02.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-name`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"name":"群聊验收"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.name', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:03.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-1`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Alice M1',
+        richContent: null,
+        metadata: {
+          chatkitItemId: 'item-m1',
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.message', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:04.000Z'),
+      },
+    ]
+    let rows = baseRows
+    const execute = vi.fn(async () => rows)
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute,
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+    store.seedKnownThreads(chatId, [{
+      id: threadId,
+      title: '群聊验收',
+      status: 'active',
+      createdAt: new Date('2026-12-30T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-30T10:00:00.000Z'),
+    }])
+
+    const initial = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(initial.data.map((item) => item.id)).toEqual(['item-m1'])
+
+    // Simulate Bob's incoming reply arriving immediately inside the 5s dedup window.
+    rows = [
+      ...baseRows,
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-2`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Bob M2',
+        richContent: null,
+        metadata: {
+          chatkitItemId: 'item-m2',
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.message', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:05.000Z'),
+      },
+    ]
+
+    // Non-forced refresh hits the 5s dedup window.
+    await store.refreshThreadItems(threadId, {})
+    expect(execute).toHaveBeenCalledTimes(1)
+
+    // Forced refresh (used by owner Matrix group polling) bypasses cache + dedup window.
+    await store.refreshThreadItems(threadId, {}, { force: true })
+    expect(execute).toHaveBeenCalledTimes(2)
+    const afterPoll = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(afterPoll.data.map((item) => item.id)).toEqual(['item-m1', 'item-m2'])
+  })
+
+  it('hides raw Matrix state events when xpod SPARQL returns metadata as an unexpanded /metadata URI', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'matrix_group_uri_meta'
+    const threadId = `chat/${chatId}/index.ttl#thread`
+    const rows = [
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-member-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"join","displayname":"u_bob"}',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-member-uri/metadata`,
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:01.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"invite","displayname":"u_bob"}',
+        richContent: null,
+        metadata: {
+          '@id': `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri/metadata`,
+          protocol: 'matrix',
+          protocols: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri/metadata/protocols`,
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:02.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-notice`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '已切换到远程设备',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-notice/metadata`,
+        status: 'completed',
+        createdAt: new Date('2026-12-30T10:00:03.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Hello from Alice',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-msg-uri/metadata`,
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:04.000Z'),
+      },
+    ]
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute: vi.fn(async () => rows),
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+    store.seedKnownThreads(chatId, [{
+      id: threadId,
+      title: '群聊验收',
+      status: 'active',
+      createdAt: new Date('2026-12-30T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-30T10:00:00.000Z'),
+    }])
+
+    const page = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(page.data.map((item) => item.type)).toEqual(['system_notice', 'user_message'])
+    expect((page.data[0] as any).content).toBe('已切换到远程设备')
+    expect((page.data[1] as any).content[0].text).toBe('Hello from Alice')
+  })
 })

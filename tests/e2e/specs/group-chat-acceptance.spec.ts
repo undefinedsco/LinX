@@ -533,6 +533,10 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
       await inviteDialog.getByRole('button', { name: 'Close' }).click()
       await expect(inviteDialog).toHaveCount(0, { timeout: 10_000 })
       await sendMessageWithAck(alice, aliceMessage)
+      // Raw Matrix state events (m.room.create / m.room.member / m.room.name) must never render in Alice's timeline.
+      const aliceBodyBeforeReply = await alice.locator('[data-testid="conversation-surface-host"]').innerText()
+      expect(aliceBodyBeforeReply).not.toContain('"room_version"')
+      expect(aliceBodyBeforeReply).not.toContain('"membership"')
 
       await expect(bob.locator('[data-role="user"]').filter({ hasText: aliceMessage })).toBeVisible({ timeout: 60_000 })
       await bob.reload({ waitUntil: 'domcontentloaded' })
@@ -548,6 +552,9 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
       await openChatAndExpectGroup(alice)
       await chatRow(alice, groupName).click()
       await expect(alice.locator('[data-role="user"]').filter({ hasText: bobReply })).toBeVisible({ timeout: 60_000 })
+      const aliceBodyAfterReload = await alice.locator('[data-testid="conversation-surface-host"]').innerText()
+      expect(aliceBodyAfterReload).not.toContain('"room_version"')
+      expect(aliceBodyAfterReload).not.toContain('"membership"')
 
       // ── Stage 7: Invite revoke ──────────────────────────────────────────────
       await ensureInviteDialogOpen(alice)

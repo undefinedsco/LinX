@@ -222,8 +222,8 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
       )
     }
   }
-  localFetch.refreshThreadItems = async (threadId: string) => {
-    await store.refreshThreadItems(threadId, {})
+  localFetch.refreshThreadItems = async (threadId: string, options?: { force?: boolean }) => {
+    await store.refreshThreadItems(threadId, {}, options)
   }
   localFetch.seedKnownThreads = (chatId: string, threads: readonly Record<string, unknown>[]) => {
     store.seedKnownThreads(chatId, threads)
@@ -551,7 +551,7 @@ function createInitialServiceAcr(input: {
 
 export type LocalChatKitFetch = typeof fetch & {
   interrupt: () => void
-  refreshThreadItems: (threadId: string) => Promise<void>
+  refreshThreadItems: (threadId: string, options?: { force?: boolean }) => Promise<void>
   seedKnownThreads?: (chatId: string, threads: readonly Record<string, unknown>[]) => void
   ensureAiServiceAccess: () => Promise<void>
   loadAttachmentObjectUrl: (attachmentId: string) => Promise<string>
