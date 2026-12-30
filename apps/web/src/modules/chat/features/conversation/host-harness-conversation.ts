@@ -3,6 +3,16 @@ import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/x
 import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
+import {
+  HOST_SESSION_OFFLINE_CACHE_NOTICE,
+  HostSessionNotFoundError,
+  HostSessionOfflineError,
+  mergeHostSessionMessages,
+  readCachedHostSessionMessages,
+  readHostSessionMessages,
+  writeCachedHostSessionMessages,
+  type HostSessionMessageRecord,
+} from '../../data/host-session-api'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 
 export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
@@ -20,6 +30,7 @@ export const HOST_HARNESS_EXPIRED_MESSAGE =
 export const DEFAULT_HOST_HARNESS_WAIT_MS = 25_000
 export const DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS = 2_000
 export const DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS = 180_000
+export const DEFAULT_HOST_HARNESS_MESSAGES_POLL_MS = 3_000
 
 const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
   ? import.meta.env.BASE_URL
@@ -146,11 +157,14 @@ export interface HostHarnessConversationOptions {
   baseConversation: LocalConversationApi
   session: Session
   threadId: string
+  /** Optional zero-Pod sessionKey override; falls back to `threadId`. */
+  sessionKey?: string | null
   podBaseUrl: string
   gatewayOrigin?: string | null
   matrixAccess?: Pick<MatrixInterfaceAccess, 'accountOrigin'> | null
   pollIntervalMs?: number
   pollTimeoutMs?: number
+  messagesPollIntervalMs?: number
   waitMs?: number
   isReadOnly?: boolean
   canFork?: boolean
@@ -159,6 +173,7 @@ export interface HostHarnessConversationOptions {
   onContinuationSuccess?: () => void
   onContinuationSettled?: () => void
   onForkedThreadCreated?: (forkedThreadId: string, forkedThreadIri?: string) => void
+  onOfflineNotice?: (notice: string | null) => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -543,9 +558,11 @@ export function createHostHarnessConversation(
     baseConversation,
     session,
     threadId,
+    sessionKey,
     podBaseUrl,
     pollIntervalMs = DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS,
     pollTimeoutMs = DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS,
+    messagesPollIntervalMs = DEFAULT_HOST_HARNESS_MESSAGES_POLL_MS,
     waitMs = DEFAULT_HOST_HARNESS_WAIT_MS,
     isReadOnly = false,
     canFork: defaultCanFork = true,
@@ -554,7 +571,163 @@ export function createHostHarnessConversation(
     onContinuationSuccess,
     onContinuationSettled,
     onForkedThreadCreated,
+    onOfflineNotice,
   } = options
+
+  const effectiveSessionKey = (sessionKey?.trim() || threadId).trim()
+  let legacyPodOnly = false
+  let hasSyncedLive = false
+  let inMemoryMessages: HostSessionMessageRecord[] = []
+  let inMemoryCursor: string | null = null
+  const listeners = new Set<() => void>()
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+  let activePollController: AbortController | null = null
+  let visibilityListener: (() => void) | null = null
+
+  function hydrateFromCache(): void {
+    if (inMemoryMessages.length > 0 || inMemoryCursor !== null) return
+    const cached = readCachedHostSessionMessages(effectiveSessionKey)
+    if (!cached) return
+    inMemoryMessages = cached.messages
+    inMemoryCursor = cached.nextCursor
+  }
+
+  function toLoadedConversation(requestedThreadId: string, messages: readonly HostSessionMessageRecord[]) {
+    const items = messages.map((message) => {
+      const parsedTime = Date.parse(message.createdAt)
+      const createdAt = Number.isFinite(parsedTime) ? Math.floor(parsedTime / 1000) : 0
+      const item: ThreadItem = message.role === 'user'
+        ? {
+            id: message.key,
+            thread_id: requestedThreadId,
+            type: 'user_message',
+            content: [{ type: 'input_text', text: message.content }],
+            created_at: createdAt,
+          }
+        : message.role === 'system'
+          ? {
+              id: message.key,
+              thread_id: requestedThreadId,
+              type: 'system_notice',
+              content: [{ type: 'output_text', text: message.content }],
+              created_at: createdAt,
+            } as unknown as ThreadItem
+          : {
+              id: message.key,
+              thread_id: requestedThreadId,
+              type: 'assistant_message',
+              content: [{ type: 'output_text', text: message.content }],
+              status: 'completed',
+              created_at: createdAt,
+            }
+      return {
+        item,
+        uri: `${requestedThreadId}#${encodeURIComponent(message.key)}`,
+        threadId: requestedThreadId,
+      }
+    })
+    const lastCreatedAt = items.length > 0 ? items[items.length - 1].item.created_at : 0
+    return {
+      thread: {
+        id: requestedThreadId,
+        status: { type: 'active' as const },
+        created_at: items[0]?.item.created_at ?? 0,
+        updated_at: lastCreatedAt,
+      },
+      threadUri: requestedThreadId,
+      items,
+    }
+  }
+
+  function notifySubscribers(): void {
+    for (const listener of listeners) listener()
+  }
+
+  function stopPolling(): void {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+    if (activePollController) {
+      activePollController.abort()
+      activePollController = null
+    }
+    if (visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', visibilityListener)
+      visibilityListener = null
+    }
+  }
+
+  async function pollIncrementalOnce(): Promise<boolean> {
+    if (legacyPodOnly) return false
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false
+    hydrateFromCache()
+    let gatewayOrigin: string
+    try {
+      gatewayOrigin = resolveGatewayOrigin({
+        gatewayOrigin: options.gatewayOrigin,
+        podBaseUrl,
+        webId: session.info?.webId,
+        matrixAccess: options.matrixAccess,
+      })
+    } catch {
+      return false
+    }
+    activePollController?.abort()
+    const controller = new AbortController()
+    activePollController = controller
+    try {
+      const response = await readHostSessionMessages(
+        gatewayOrigin,
+        session,
+        podBaseUrl,
+        effectiveSessionKey,
+        { after: inMemoryCursor, limit: 50, signal: controller.signal },
+      )
+      if (controller.signal.aborted) return false
+      const { messages, changed } = mergeHostSessionMessages(inMemoryMessages, response.messages)
+      const cursorChanged = response.nextCursor !== null && response.nextCursor !== inMemoryCursor
+      inMemoryMessages = messages
+      if (response.nextCursor !== null) inMemoryCursor = response.nextCursor
+      hasSyncedLive = true
+      onOfflineNotice?.(response.deviceOnline ? null : HOST_SESSION_OFFLINE_CACHE_NOTICE)
+      if (changed || cursorChanged) {
+        writeCachedHostSessionMessages(effectiveSessionKey, inMemoryMessages, inMemoryCursor)
+      }
+      if (changed) notifySubscribers()
+      return changed
+    } catch (error) {
+      if (controller.signal.aborted) return false
+      if (error instanceof HostSessionNotFoundError) {
+        legacyPodOnly = true
+        stopPolling()
+        onOfflineNotice?.(null)
+        return false
+      }
+      if (error instanceof HostSessionOfflineError) {
+        onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
+        return false
+      }
+      return false
+    } finally {
+      if (activePollController === controller) activePollController = null
+    }
+  }
+
+  function startPollingIfNeeded(): void {
+    if (legacyPodOnly || pollTimer !== null || listeners.size === 0 || messagesPollIntervalMs <= 0) return
+    pollTimer = setInterval(() => {
+      void pollIncrementalOnce()
+    }, messagesPollIntervalMs)
+    if (typeof document !== 'undefined' && !visibilityListener) {
+      visibilityListener = () => {
+        if (document.visibilityState === 'visible') {
+          void pollIncrementalOnce()
+        }
+      }
+      document.addEventListener('visibilitychange', visibilityListener)
+    }
+  }
 
   async function* executeContinuation(
     prompt: string,
@@ -732,7 +905,64 @@ export function createHostHarnessConversation(
   }
 
   return {
-    load: (requestedThreadId, chatId) => baseConversation.load(requestedThreadId, chatId),
+    subscribe(listener) {
+      listeners.add(listener)
+      startPollingIfNeeded()
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) stopPolling()
+      }
+    },
+    async load(requestedThreadId, chatId) {
+      if (legacyPodOnly) return baseConversation.load(requestedThreadId, chatId)
+      hydrateFromCache()
+      let gatewayOrigin: string
+      try {
+        gatewayOrigin = resolveGatewayOrigin({
+          gatewayOrigin: options.gatewayOrigin,
+          podBaseUrl,
+          webId: session.info?.webId,
+          matrixAccess: options.matrixAccess,
+        })
+      } catch {
+        return inMemoryMessages.length > 0
+          ? toLoadedConversation(requestedThreadId, inMemoryMessages)
+          : baseConversation.load(requestedThreadId, chatId)
+      }
+      try {
+        const after = hasSyncedLive ? inMemoryCursor : (inMemoryCursor ?? undefined)
+        const response = await readHostSessionMessages(
+          gatewayOrigin,
+          session,
+          podBaseUrl,
+          effectiveSessionKey,
+          { after, limit: 50 },
+        )
+        const { messages } = mergeHostSessionMessages(inMemoryMessages, response.messages)
+        inMemoryMessages = messages
+        if (response.nextCursor !== null) inMemoryCursor = response.nextCursor
+        hasSyncedLive = true
+        writeCachedHostSessionMessages(effectiveSessionKey, inMemoryMessages, inMemoryCursor)
+        onOfflineNotice?.(response.deviceOnline ? null : HOST_SESSION_OFFLINE_CACHE_NOTICE)
+        return toLoadedConversation(requestedThreadId, inMemoryMessages)
+      } catch (error) {
+        if (error instanceof HostSessionNotFoundError) {
+          legacyPodOnly = true
+          stopPolling()
+          onOfflineNotice?.(null)
+          return baseConversation.load(requestedThreadId, chatId)
+        }
+        if (error instanceof HostSessionOfflineError) {
+          onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
+          return toLoadedConversation(requestedThreadId, inMemoryMessages)
+        }
+        if (inMemoryMessages.length > 0) {
+          onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
+          return toLoadedConversation(requestedThreadId, inMemoryMessages)
+        }
+        return baseConversation.load(requestedThreadId, chatId)
+      }
+    },
     resolveItemUri: (itemId) => baseConversation.resolveItemUri(itemId),
     uploadAttachment: async () => {
       throw new Error('宿主机直连续聊暂不支持附件上传。')

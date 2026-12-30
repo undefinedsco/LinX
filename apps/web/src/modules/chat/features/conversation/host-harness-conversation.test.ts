@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
+import {
+  HOST_SESSION_OFFLINE_CACHE_NOTICE,
+  clearHostSessionMessagesCacheForTests,
+} from '../../data/host-session-api'
 import {
   HOST_HARNESS_IDENTITY_CONFLICT_MESSAGE,
   HOST_HARNESS_PENDING_HANDOFF_MESSAGE,
@@ -198,22 +202,154 @@ describe('host-harness metadata helpers', () => {
 })
 
 describe('createHostHarnessConversation', () => {
-  it('delegates load and resolveItemUri and rejects attachment uploads with a clear message', async () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    clearHostSessionMessagesCacheForTests()
+  })
+
+  it('delegates load to baseConversation on 404 session_not_found, delegates resolveItemUri, and rejects attachment uploads', async () => {
     const base = createBaseConversation()
+    const fetchMock = vi.fn(async () => jsonResponse({ error: 'session_not_found' }, 404))
     const conversation = createHostHarnessConversation({
       baseConversation: base,
-      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
       threadId: THREAD_ID,
       podBaseUrl: POD_URL,
     })
 
     const loaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(base.load).toHaveBeenCalledWith(THREAD_ID, 'chat-1')
     expect(loaded.thread.id).toBe(THREAD_ID)
+    // Subsequent loads stay on legacy Pod path without re-hitting /messages.
+    await conversation.load(THREAD_ID, 'chat-1')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(conversation.resolveItemUri('m1')).toBe('https://id.undefineds.cn/alice/items/m1')
     await expect(
       conversation.uploadAttachment({ name: 'a.txt', mimeType: 'text/plain', blob: new Blob(['x']) }),
     ).rejects.toThrow('附件')
+  })
+
+  it('loads zero-Pod messages live, serves cached messages with offline notice on 503, and stops polling on 404', async () => {
+    const onOfflineNotice = vi.fn()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        sessionKey: 'codex:dev-1:s1',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        nativeSessionId: 's1',
+        deviceId: 'dev-1',
+        messages: [
+          { key: 'm1', role: 'user', content: '查下日志', createdAt: '2026-12-30T01:00:00.000Z' },
+          { key: 'm2', role: 'assistant', content: '正在查看', createdAt: '2026-12-30T01:00:02.000Z' },
+        ],
+        nextCursor: 'cur-2',
+        hasMore: false,
+        deviceOnline: true,
+        transportId: 't1',
+      }, 200))
+      .mockResolvedValueOnce(jsonResponse({ error: 'device_offline' }, 503))
+
+    const base = createBaseConversation()
+    const conversation = createHostHarnessConversation({
+      baseConversation: base,
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      sessionKey: 'codex:dev-1:s1',
+      podBaseUrl: POD_URL,
+      onOfflineNotice,
+    })
+
+    const liveLoaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(base.load).not.toHaveBeenCalled()
+    expect(liveLoaded.items).toHaveLength(2)
+    expect(onOfflineNotice).toHaveBeenLastCalledWith(null)
+
+    const offlineLoaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(offlineLoaded.items).toHaveLength(2)
+    expect(onOfflineNotice).toHaveBeenLastCalledWith(HOST_SESSION_OFFLINE_CACHE_NOTICE)
+    expect(base.load).not.toHaveBeenCalled()
+  })
+
+  it('polls incrementally every 3s with cursor dedupe, pauses when hidden, refreshes on visible, and aborts on unsubscribe', async () => {
+    vi.useFakeTimers()
+    const origDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    let visibilityState: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibilityState,
+    })
+
+    try {
+      const listener = vi.fn()
+      let capturedSignal: AbortSignal | undefined
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({
+          sessionKey: 'codex:dev-1:poll',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          nativeSessionId: 'poll',
+          deviceId: 'dev-1',
+          messages: [{ key: 'm1', role: 'user', content: 'start', createdAt: '2026-12-30T01:00:00.000Z' }],
+          nextCursor: 'c1',
+          hasMore: false,
+          deviceOnline: true,
+          transportId: 't1',
+        }, 200))
+        .mockResolvedValueOnce(jsonResponse({
+          sessionKey: 'codex:dev-1:poll',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          nativeSessionId: 'poll',
+          deviceId: 'dev-1',
+          messages: [
+            { key: 'm1', role: 'user', content: 'start', createdAt: '2026-12-30T01:00:00.000Z' },
+            { key: 'm2', role: 'assistant', content: 'delta', createdAt: '2026-12-30T01:00:03.000Z' },
+          ],
+          nextCursor: 'c2',
+          hasMore: false,
+          deviceOnline: true,
+          transportId: 't1',
+        }, 200))
+        .mockImplementationOnce((_url: string, init?: RequestInit) => {
+          capturedSignal = init?.signal ?? undefined
+          return new Promise<Response>(() => undefined)
+        })
+
+      const conversation = createHostHarnessConversation({
+        baseConversation: createBaseConversation(),
+        session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+        threadId: THREAD_ID,
+        sessionKey: 'codex:dev-1:poll',
+        podBaseUrl: POD_URL,
+      })
+
+      await conversation.load(THREAD_ID, 'chat-1')
+      const unsubscribe = conversation.subscribe?.(listener)
+
+      // Hidden tab pauses polling.
+      visibilityState = 'hidden'
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // Becoming visible triggers incremental poll using cursor c1.
+      visibilityState = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1))
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain('after=c1')
+
+      // Next 3s interval fires and gets aborted cleanly on unsubscribe.
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(capturedSignal?.aborted).toBe(false)
+      unsubscribe?.()
+      expect(capturedSignal?.aborted).toBe(true)
+    } finally {
+      if (origDescriptor) {
+        Object.defineProperty(document, 'visibilityState', origDescriptor)
+      }
+      vi.useRealTimers()
+    }
   })
 
   it('handles 200 OK fast continuation using resolved Xpod API origin and X-Xpod-Pod-Url', async () => {

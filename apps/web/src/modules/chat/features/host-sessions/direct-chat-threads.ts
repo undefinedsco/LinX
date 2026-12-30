@@ -29,7 +29,14 @@ import {
   type ThreadRow,
 } from '@undefineds.co/models'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
-import { parseMetadataRecord } from '../../domain/host-session-chat'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
+import {
+  listHostSessions,
+  mergeHostSessionCatalogWithThreads,
+  type HostSessionCatalogEntry,
+} from '../../data/host-session-api'
+import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 const STORAGE_KEY = 'linx:host-session-threads-cache:v1'
@@ -239,6 +246,63 @@ function resolveAuthenticatedFetch(db: SolidDatabase): typeof fetch | null {
   return typeof candidate === 'function' ? candidate : null
 }
 
+function resolveSessionWebId(db: SolidDatabase): string | undefined {
+  const webId = (db as unknown as { getSession?: () => { info?: { webId?: string } } }).getSession?.()?.info?.webId
+  return typeof webId === 'string' && webId.trim() ? webId.trim() : undefined
+}
+
+function resolveHarnessIdFromMetadata(metadata: unknown): string | null {
+  const protocol = readHostHarnessRecord(metadata)
+  const root = parseMetadataRecord(metadata)
+  const candidate = typeof protocol?.harnessId === 'string'
+    ? protocol.harnessId
+    : typeof root?.harnessId === 'string'
+      ? root.harnessId
+      : ''
+  const normalized = candidate.trim().toLowerCase()
+  return normalized.length > 0 ? normalized : null
+}
+
+function resolveCatalogHarnessFilter(
+  activeChat: { metadata?: ChatRow['metadata'] } | null | undefined,
+  threads: readonly ThreadRow[],
+): string | null {
+  const fromChat = resolveHarnessIdFromMetadata(activeChat?.metadata)
+  if (fromChat) return fromChat
+  const discovered = new Set<string>()
+  for (const thread of threads) {
+    const id = resolveHarnessIdFromMetadata(thread.metadata)
+    if (id) discovered.add(id)
+    if (discovered.size > 1) return null
+  }
+  return discovered.size === 1 ? [...discovered][0] : null
+}
+
+async function fetchHostSessionCatalogSafe(
+  db: SolidDatabase,
+  harness: string | null,
+  signal?: AbortSignal,
+): Promise<HostSessionCatalogEntry[] | null> {
+  if (!harness) return null
+  const sessionFetch = resolveAuthenticatedFetch(db)
+  if (!sessionFetch) return null
+  const podBaseUrl = resolveCurrentPodBaseUrl(db)
+  if (!podBaseUrl) return null
+  const gatewayOrigin = resolveXpodApiOrigin(podBaseUrl, resolveSessionWebId(db))
+  if (!gatewayOrigin) return null
+  try {
+    return await listHostSessions(
+      gatewayOrigin,
+      { fetch: sessionFetch },
+      podBaseUrl,
+      { harness },
+      signal,
+    )
+  } catch {
+    return null
+  }
+}
+
 function resolveChatIri(
   db: SolidDatabase,
   chatId: string,
@@ -360,7 +424,7 @@ export async function readDirectChatThreads(
 
 export interface UseHostSessionThreadsOptions {
   chatId: string | null
-  activeChat?: Pick<ChatRow, '@id'> | null
+  activeChat?: (Pick<ChatRow, '@id'> & { metadata?: ChatRow['metadata'] }) | null
   fallbackThreads: ThreadRow[]
   fallbackLoading?: boolean
   enabled: boolean
@@ -384,7 +448,9 @@ export function useHostSessionThreads({
 }: UseHostSessionThreadsOptions): UseHostSessionThreadsResult {
   const { db, scopeKey } = useSolidDatabase()
   const activeChatIri = activeChat?.['@id'] ?? null
+  const chatHarnessFilter = resolveHarnessIdFromMetadata(activeChat?.metadata)
   const [directState, setDirectState] = useState<{ key: string; threads: ThreadRow[] } | null>(null)
+  const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
   const [isDirectLoading, setIsDirectLoading] = useState(false)
   const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(() => new Map())
   const requestIdRef = useRef(0)
@@ -399,11 +465,15 @@ export function useHostSessionThreads({
     if (!enabled || !chatId || !db || !currentKey) return
     const reqId = ++requestIdRef.current
     setIsDirectLoading(true)
+    const catalogPromise = chatHarnessFilter
+      ? fetchHostSessionCatalogSafe(db, chatHarnessFilter, signal)
+      : null
+    let directRows: ThreadRow[] = []
     try {
-      const rows = await readDirectChatThreads(db, chatId, activeChatIri ? { '@id': activeChatIri } : null, { signal })
+      directRows = await readDirectChatThreads(db, chatId, activeChatIri ? { '@id': activeChatIri } : null, { signal })
       if (signal?.aborted || reqId !== requestIdRef.current) return
-      writeCachedHostSessionThreads(scopeKey, chatId, rows)
-      setDirectState({ key: currentKey, threads: rows })
+      writeCachedHostSessionThreads(scopeKey, chatId, directRows)
+      setDirectState({ key: currentKey, threads: directRows })
     } catch (error) {
       if (!signal?.aborted) {
         console.warn('[host-sessions] Direct index.ttl read failed:', chatId, error)
@@ -413,7 +483,15 @@ export function useHostSessionThreads({
         setIsDirectLoading(false)
       }
     }
-  }, [activeChatIri, chatId, currentKey, db, enabled, scopeKey])
+
+    const resolvedCatalog = catalogPromise
+      ? await catalogPromise
+      : await fetchHostSessionCatalogSafe(db, resolveCatalogHarnessFilter(null, directRows), signal)
+    if (signal?.aborted || reqId !== requestIdRef.current) return
+    if (resolvedCatalog) {
+      setCatalogState({ key: currentKey, entries: resolvedCatalog })
+    }
+  }, [activeChatIri, chatHarnessFilter, chatId, currentKey, db, enabled, scopeKey])
 
   useEffect(() => {
     setStarOverrides(new Map())
@@ -435,14 +513,21 @@ export function useHostSessionThreads({
     return fallbackThreads
   }, [cachedThreads, currentKey, directState, fallbackThreads])
 
+  const mergedThreads = useMemo(() => {
+    if (!currentKey || catalogState?.key !== currentKey || catalogState.entries.length === 0) {
+      return baseThreads
+    }
+    return mergeHostSessionCatalogWithThreads(catalogState.entries, baseThreads, chatId)
+  }, [baseThreads, catalogState, chatId, currentKey])
+
   const threads = useMemo(() => {
-    if (starOverrides.size === 0) return baseThreads
-    return baseThreads.map((row) => (
+    if (starOverrides.size === 0) return mergedThreads
+    return mergedThreads.map((row) => (
       row.id && starOverrides.has(row.id)
         ? { ...row, starred: starOverrides.get(row.id)! }
         : row
     ))
-  }, [baseThreads, starOverrides])
+  }, [mergedThreads, starOverrides])
 
   const applyLocalStar = useCallback((threadId: string, starred: boolean) => {
     setStarOverrides((prev) => {
@@ -478,7 +563,7 @@ export function useHostSessionThreads({
     })
   }, [])
 
-  const isLoading = baseThreads.length === 0 && (isDirectLoading || fallbackLoading)
+  const isLoading = mergedThreads.length === 0 && (isDirectLoading || fallbackLoading)
 
   return {
     threads,

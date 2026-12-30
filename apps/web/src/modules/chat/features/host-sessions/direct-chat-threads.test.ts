@@ -156,4 +156,71 @@ describe('direct-chat-threads', () => {
     expect(result.current.threads.find((row) => row.id === 'chat/hch_worker/index.ttl#hs_2')?.starred).toBe(true)
     expect(readCachedHostSessionThreads('scope-alice', CHAT_ID)?.find((row) => row.id === 'chat/hch_worker/index.ttl#hs_2')?.starred).toBe(true)
   })
+
+  it('overlays GET /api/host-sessions catalog entries onto direct threads without duplicating legacy rows', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === CHAT_DOC_URL) {
+        return new Response(makeThreadTurtle(), {
+          status: 200,
+          headers: { 'Content-Type': 'text/turtle' },
+        })
+      }
+      if (url.includes('/api/host-sessions')) {
+        return new Response(JSON.stringify({
+          podUrl: POD_URL,
+          storage: 'catalog',
+          sessions: [{
+            sessionKey: 'codex:dev-1:zero-1',
+            harnessId: 'codex',
+            harnessName: 'Codex',
+            nativeSessionId: 'zero-1',
+            title: '零 Pod 实时会话',
+            deviceId: 'dev-1',
+            status: 'active',
+            sessionStatus: 'active',
+            resumable: true,
+            updatedAt: '2026-12-30T02:00:00.000Z',
+            deviceOnline: false,
+            surfaceRole: 'worker',
+            hideableAsWorker: true,
+            source: 'host-harness',
+          }],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('', { status: 404 })
+    })
+
+    const db = makeDb(fetchMock as typeof fetch) as SolidDatabase & {
+      getPodUrl?: () => string
+      getSession?: () => { info: { webId: string }; fetch: typeof fetch }
+    }
+    db.getPodUrl = () => POD_URL
+    db.getSession = () => ({ info: { webId: `${POD_URL}profile/card#me` }, fetch: fetchMock as typeof fetch })
+    mockSolidDb.db = db
+
+    const { result } = renderHook(() => useHostSessionThreads({
+      chatId: CHAT_ID,
+      activeChat: {
+        '@id': CHAT_IRI,
+        metadata: { protocols: { hostHarness: { source: 'host-harness', harnessId: 'codex' } } },
+      },
+      fallbackThreads: [],
+      enabled: true,
+    }))
+
+    await waitFor(() => {
+      expect(result.current.threads.find((row) => row.id === 'codex:dev-1:zero-1')).toBeDefined()
+    })
+    const zeroPod = result.current.threads.find((row) => row.id === 'codex:dev-1:zero-1') as {
+      title?: string
+      metadata?: { protocols?: { hostHarness?: { deviceOnline?: boolean } } }
+    }
+    expect(zeroPod.title).toBe('零 Pod 实时会话')
+    expect(zeroPod.metadata?.protocols?.hostHarness?.deviceOnline).toBe(false)
+    expect(result.current.threads).toHaveLength(3)
+  })
 })

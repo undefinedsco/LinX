@@ -139,6 +139,7 @@ const localRuntimeMock = {
   isHostHarness: false,
   hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
+  hostSessionOfflineNotice: null as string | null,
   requestReadOnlyHostSessionFork: vi.fn(),
   hostSessionContinuationError: null as HostHarnessContinuationError | null,
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
@@ -191,6 +192,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     localRuntimeMock.isHostHarness = false
     localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
+    localRuntimeMock.hostSessionOfflineNotice = null
     localRuntimeMock.requestReadOnlyHostSessionFork.mockReset()
     localRuntimeMock.hostSessionContinuationError = null
     localRuntimeMock.retryingHostSessionMode = null
@@ -446,6 +448,23 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     expect(card).toHaveTextContent('当前会话仅支持只读，无法原地续聊')
     expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '保持只读' })).toBeInTheDocument()
+  })
+
+  it('renders non-blocking offline cache notice when hostSessionOfflineNotice is set', () => {
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.hostSessionOfflineNotice = '宿主机当前离线，显示上次缓存记录'
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_off"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+    expect(screen.getByTestId('host-session-offline-notice')).toHaveTextContent('宿主机当前离线，显示上次缓存记录')
   })
 
   it('shows 409 session_busy choice card directly above composer with FORK and takeover confirmation (no duplicate top banner)', async () => {
