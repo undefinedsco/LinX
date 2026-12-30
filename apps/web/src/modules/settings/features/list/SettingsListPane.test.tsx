@@ -16,7 +16,7 @@ describe('SettingsListPane', () => {
   it('lists the S7 groups with the renamed sections', () => {
     render(<SettingsListPane theme="dark" />)
 
-    for (const title of ['空间与服务', '通用', '模型连接', '授权', '本机服务', '外部访问', '版本更新', '关于 LinX']) {
+    for (const title of ['空间与服务', '通用', '模型连接', '本机服务', '外部访问', '版本更新', '关于 LinX']) {
       expect(screen.getByText(title)).toBeInTheDocument()
     }
     expect(screen.queryByText('运行环境')).not.toBeInTheDocument()

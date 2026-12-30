@@ -10,10 +10,13 @@ export interface ActionableInboxItemLike {
   status?: string
   /** Auto-judge phase of an approval (`waiting` / `due` / `auto-approved` …). */
   autoPhase?: string | null
+  /** The assistant is judging a worker's request, or counting down to its decision. */
+  assistantHandling?: boolean
 }
 
 /** LinX is waiting to approve it ("LinX 会自动通过"): not the person's to-do. */
 export function isAutoWaitingInboxItem(item: ActionableInboxItemLike): boolean {
+  if (item.assistantHandling) return true
   return item.kind === 'approval' && item.status === 'pending' && (item.autoPhase === 'waiting' || item.autoPhase === 'due')
 }
 

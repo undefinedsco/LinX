@@ -43,6 +43,14 @@ vi.mock('../../data/auto-judge', () => ({
   }),
 }))
 
+const mockTakenBackKinds = vi.fn(() => [] as Array<{ id: string; title: string }>)
+const mockGiveBack = vi.fn(async () => undefined)
+vi.mock('../../data/assistant-decision', () => ({
+  useAssistantIdentity: () => ({ iri: 'https://alice.example/agents/__secretary__/', name: '小林' }),
+  useTakenBackKinds: () => mockTakenBackKinds(),
+  useGiveBackKind: () => mockGiveBack,
+}))
+
 vi.mock('../../data/collections', () => ({
   useInboxItems: () => mockUseInboxItems(),
   useInboxSummary: () => mockUseInboxSummary(),
@@ -73,6 +81,41 @@ describe('InboxListPane', () => {
     mockUsePodInterfaceAccess.mockReturnValue({
       get: () => null,
     })
+  })
+
+  const workerRequest = (id: string, phase: string, patch: Record<string, unknown> = {}, handling = false) => {
+    const approval = {
+      id, status: 'pending', target: 'https://alice.example/.data/run', leaseOwner: 'linx:auto-judge', leaseExpiresAt: new Date(Date.now() + 8_500),
+      context: JSON.stringify({ assistantDecision: { phase, question: `问题 ${id}`, lean: 'approved', confidence: 'high', reason: '测试需要它。' } }), ...patch,
+    }
+    return { id, kind: 'approval', category: 'approval', title: `问题 ${id}`, description: '', timestamp: '', status: approval.status, assistantHandling: handling, approval }
+  }
+
+  it('shows what the assistant is deciding apart from what waits for the person', () => {
+    const select = vi.fn()
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({ filter: 'pending', setFilter: vi.fn(), selectedItemId: null, selectItem: select }))
+    mockUseInboxItems.mockReturnValue({ data: [workerRequest('a', 'counting', {}, true)], isLoading: false })
+    render(<InboxListPane theme="light" compact />)
+    const section = screen.getByRole('region', { name: '小林正在定' })
+    expect(section).toHaveTextContent(/问题 a倾向同意 · 还有 [89] 秒/)
+    expect(screen.queryByText('现在批准')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /问题 a/ }))
+    expect(select).toHaveBeenCalledWith('a')
+  })
+
+  it('seals what was decided and lists the kinds only the person decides', () => {
+    mockTakenBackKinds.mockReturnValue([{ id: 'g1', title: '装依赖' }])
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({ filter: 'done', setFilter: vi.fn(), selectedItemId: null, selectItem: vi.fn() }))
+    mockUseInboxItems.mockReturnValue({ data: [
+      workerRequest('a', 'decided', { status: 'approved', decisionRole: 'secretary' }),
+      workerRequest('b', 'counting', { status: 'rejected', decisionRole: 'human' }),
+    ], isLoading: false })
+    render(<InboxListPane theme="light" compact />)
+    expect(screen.getByRole('img', { name: '小林定的：同意' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '我定的：不同意' })).toBeInTheDocument()
+    expect(screen.getByText('小林原本倾向同意')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '把“装依赖”交还给小林' }))
+    expect(mockGiveBack).toHaveBeenCalledWith({ id: 'g1', title: '装依赖' })
   })
 
   it('shows resolved auth items as completed instead of pending', () => {

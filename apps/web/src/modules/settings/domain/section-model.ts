@@ -1,8 +1,8 @@
-export type SettingsSectionId = 'space' | 'general' | 'models' | 'grants' | 'runtime' | 'network' | 'updates' | 'about'
+export type SettingsSectionId = 'space' | 'general' | 'models' | 'runtime' | 'network' | 'updates' | 'about'
 
-export type SettingsSectionIcon = 'space' | 'palette' | 'models' | 'grants' | 'runtime' | 'network' | 'updates' | 'about'
+export type SettingsSectionIcon = 'space' | 'palette' | 'models' | 'runtime' | 'network' | 'updates' | 'about'
 
-/** S7: 空间与服务 / 通用 / 模型连接 / 授权, then 这台电脑, then 关于. */
+/** S7: 空间与服务 / 通用 / 模型连接, then 这台电脑, then 关于. */
 export type SettingsSectionGroup = 'main' | 'device' | 'device-mobile' | 'about'
 
 export interface SettingsSectionItem {
@@ -16,8 +16,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionItem[] = [
   { id: 'space', title: '空间与服务', icon: 'space', group: 'main' },
   { id: 'general', title: '通用', icon: 'palette', group: 'main' },
   { id: 'models', title: '模型连接', icon: 'models', group: 'main' },
-  // 同一页也在文件树助手文件夹的“授权”里；名称保持一致。
-  { id: 'grants', title: '授权', icon: 'grants', group: 'main' },
   // 原“运行环境”“本地网络”
   { id: 'runtime', title: '本机服务', icon: 'runtime', group: 'device' },
   { id: 'network', title: '外部访问', icon: 'network', group: 'device' },
