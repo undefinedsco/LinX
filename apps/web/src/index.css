@@ -49,6 +49,9 @@
     --destructive: 352 43% 49%;
     --destructive-foreground: 0 0% 100%;
 
+    --seal: 4 58% 40%; /* the person's own seal #A3322B */
+    --seal-foreground: 45 33% 98%;
+
     --border: 36 14% 85%; /* line #DFDBD5 */
     --input: 36 4% 51%; /* control #87837D */
     --ring: 261 36% 38%;
@@ -129,6 +132,9 @@
     
     --destructive: 352 43% 49%;
     --destructive-foreground: 0 0% 100%;
+
+    --seal: 4 58% 40%; /* the person's own seal #A3322B */
+    --seal-foreground: 45 33% 98%;
     
     --border: 30 12.3% 25.5%; /* line #494139 */
     --input: 32.7 9.2% 53.3%; /* control #93897D */

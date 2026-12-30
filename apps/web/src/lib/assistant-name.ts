@@ -7,3 +7,18 @@ export function displayAssistantName(name?: string | null): string {
   if (!trimmed || LEGACY_SECRETARY_NAMES.has(trimmed)) return LINX_ASSISTANT_DISPLAY_NAME
   return trimmed
 }
+
+/** Its name where the assistant acts in a sentence or on a button: “LinX” until the person renames it. */
+export function assistantShortName(name?: string | null): string {
+  const display = displayAssistantName(name)
+  return display === LINX_ASSISTANT_DISPLAY_NAME ? 'LinX' : display
+}
+
+/** Puts the assistant's name for “{名}” in a sentence, spaced from the Chinese around it when it is Latin. */
+export function withAssistantName(sentence: string, name: string): string {
+  const gap = (edge: string | undefined) => (/[!-~]/u.test(edge ?? '') ? ' ' : '')
+  return sentence.replace(/(\S?)\{名\}(\S?)/gu, (_match, before: string, after: string) => {
+    const space = (neighbour: string, edge: string | undefined) => (/\p{Script=Han}/u.test(neighbour) ? gap(edge) : '')
+    return `${before}${space(before, name[0])}${name}${space(after, name[name.length - 1])}${after}`
+  })
+}

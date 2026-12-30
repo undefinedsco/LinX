@@ -5,6 +5,7 @@ import type { ApprovalRow, GrantRow } from '@undefineds.co/models'
 import { isAutoJudgeDue, needsAutoJudgePlan, readAutoJudgeState } from '@linx/agent-runtime/auto-judge'
 import type { AutoJudgeWindows } from '@linx/agent-runtime/auto-judge'
 import { useSession } from '@/providers/solid-session-context'
+import { readAssistantDecision } from '../domain/assistant-decision'
 import { approvalCollection, grantCollection, inboxOps } from './collections'
 
 /** How often the inbox looks for requests whose wait has run out. */
@@ -40,7 +41,8 @@ export async function sweepDueAutoJudge(input: {
     const now = input.now ?? new Date()
     if (input.planning) {
       for (const approval of input.approvals) {
-        if (!needsAutoJudgePlan(approval)) continue
+        // The computer that asked judges its own requests.
+        if (readAssistantDecision(approval) || !needsAutoJudgePlan(approval)) continue
         try {
           await inboxOps.planApprovalAutoJudge({ approval, userWebId: input.userWebId, now, ...input.planning })
         } catch (error) {

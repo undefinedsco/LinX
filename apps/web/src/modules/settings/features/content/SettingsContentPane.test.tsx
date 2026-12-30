@@ -211,21 +211,6 @@ describe('SettingsContentPane', () => {
     })
   })
 
-  it('opens the shared 授权 view from settings on desktop and compact, with a way back on compact', async () => {
-    useSettingsStore.setState({ selectedSection: 'grants', compactLevel: 'section' })
-    const { unmount } = render(<SettingsContentPane theme="dark" />)
-    expect(await screen.findByTestId('grants-view')).toBeInTheDocument()
-    unmount()
-
-    useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'list' })
-    render(<SettingsContentPane theme="dark" compact />)
-    fireEvent.click(screen.getByText('授权'))
-    expect(await screen.findByTestId('grants-view')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /设置/ }))
-    expect(useSettingsStore.getState().compactLevel).toBe('list')
-    expect(screen.getByText('授权')).toBeInTheDocument()
-  })
-
   it('shows one level at a time when compact', () => {
     useSettingsStore.setState({ selectedSection: 'general', compactLevel: 'list' })
     render(<SettingsContentPane theme="dark" compact />)

@@ -39,8 +39,6 @@ export interface SettingsContentViewProps {
   networkContent: ReactNode
   spaceContent?: ReactNode
   voiceModelsContent?: ReactNode
-  /** 授权: the same view as Files › 助手 › 授权, rendered by the feature layer. */
-  grantsContent?: ReactNode
   /** Narrow windows show one level at a time: the section list, then one section. */
   compact: boolean
   compactNavigation?: ReactNode
@@ -93,9 +91,6 @@ export function SettingsContentView(props: SettingsContentViewProps) {
     case 'models':
       content = <ModelsSection {...props} />
       break
-    case 'grants':
-      content = props.grantsContent ?? null
-      break
     case 'runtime':
       content = <RuntimeSection {...props} />
       break
@@ -128,19 +123,14 @@ export function SettingsContentView(props: SettingsContentViewProps) {
           </div>
         </div>
       ) : null}
-      {props.selectedSection === 'grants' ? (
-        // The grants view scrolls itself and carries its own 授权 heading.
-        <div className="min-h-0 flex-1">{content}</div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
-            {props.compact ? null : (
-              <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection, isMobileOrCompact)}</h2>
-            )}
-            {content}
-          </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
+          {props.compact ? null : (
+            <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection, isMobileOrCompact)}</h2>
+          )}
+          {content}
         </div>
-      )}
+      </div>
     </div>
   )
 }

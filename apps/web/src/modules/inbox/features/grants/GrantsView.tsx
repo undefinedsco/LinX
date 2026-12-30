@@ -6,8 +6,6 @@ import { useAutoJudgeSettingsSync } from '../../app/auto-judge-sweep'
 import { AUTO_JUDGE_WINDOW_CHOICES, useAutoJudgeSettings } from '../../app/auto-judge-settings'
 import { describeGrantAction, formatAutoJudgeWindow, HIGH_IMPACT_LABEL, detectHighImpact } from '../../domain/auto-judge-view'
 import { grantAppliesToAgent, readGrantAgent } from '../../domain/grant-agent'
-import { isRepositoryOperationGrant } from '../../domain/repository-grants'
-import { RepositoryGrantsSection } from './RepositoryGrantsSection'
 import type { AutoJudgeConfidence } from '@linx/agent-runtime/auto-judge'
 
 /**
@@ -46,8 +44,7 @@ export function GrantsView({ agentId }: GrantsViewProps) {
   const windows = useAutoJudgeSettings((state) => state.windows)
   const setWindow = useAutoJudgeSettings((state) => state.setWindow)
   const rows = useMemo(
-    // Repository grants have their own section (and switches); they are not "this kind of request" rows.
-    () => grants.filter((grant) => grant.effect !== 'deny' && !isRepositoryOperationGrant(grant) && grantAppliesToAgent(grant, agentId ? [agentId] : [])),
+    () => grants.filter((grant) => grant.effect !== 'deny' && grantAppliesToAgent(grant, agentId ? [agentId] : [])),
     [agentId, grants],
   )
 
@@ -58,8 +55,6 @@ export function GrantsView({ agentId }: GrantsViewProps) {
           <h2 className="text-base font-semibold text-foreground">授权</h2>
           <p className="mt-1 text-sm text-muted-foreground">这些事 LinX 自己判断；其余的一直等你</p>
         </header>
-
-        {agentId ? null : <RepositoryGrantsSection />}
 
         <section aria-label="交给 LinX 判断的">
           <h3 className="pb-2 text-xs text-muted-foreground">交给 LinX 判断的</h3>

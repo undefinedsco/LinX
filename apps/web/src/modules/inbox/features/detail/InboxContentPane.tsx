@@ -2,7 +2,10 @@ import { Suspense, lazy } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { readAssistantDecision } from '../../domain/assistant-decision'
 import { InboxDetail } from '../../ui/InboxDetail'
+import { WorkerRequestDetail } from '../decision/WorkerRequest'
 import { InboxListPane } from '../list/InboxListPane'
 import { useInboxContentPaneController } from './useInboxContentPaneController'
 
@@ -64,7 +67,19 @@ export function InboxContentPane({ compact = false, compactNavigation, theme }: 
     )
   }
 
-  const detail = <InboxDetail {...controller} selectedItem={controller.selectedItem} compact={compact} />
+  const { selectedItem } = controller
+  const { approval } = selectedItem
+  const detail = selectedItem.kind === 'approval' && approval && !selectedItem.signIn && selectedItem.status !== 'expired' && readAssistantDecision(approval) ? (
+    <ScrollArea className="h-full">
+      <WorkerRequestDetail
+        key={selectedItem.id}
+        approval={approval}
+        title={selectedItem.title}
+        onOpenConversation={selectedItem.chatId ? controller.handleOpenConversation : undefined}
+        meta={controller.approvalMeta?.resolvedAt ?? controller.approvalMeta?.createdAt}
+      />
+    </ScrollArea>
+  ) : <InboxDetail {...controller} selectedItem={selectedItem} compact={compact} />
 
   if (compact) {
     return (

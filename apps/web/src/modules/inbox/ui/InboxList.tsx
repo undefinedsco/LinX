@@ -7,11 +7,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { withAssistantName } from '@/lib/assistant-name'
 import { cn } from '@/lib/utils'
 import type { InboxAutoWaitingView, InboxListItemView } from '../domain/inbox-item'
 import type { InboxFilter } from '../domain/utils'
 import { signInStatusLabel } from '../domain/agent-sign-in'
 import { formatInboxStatusLabel } from '../domain/presentation'
+import { DecisionStamp } from './AssistantDecision'
 
 export interface InboxListProps {
   filter: InboxFilter
@@ -29,6 +31,11 @@ export interface InboxListProps {
   onApproveWaiting: (id: string) => void
   onRejectWaiting: (id: string) => void
   onTakeOverWaiting: (id: string) => void
+  /** The name the person gave the assistant. */
+  assistantName?: string
+  /** Kinds of requests the person took back from the assistant. */
+  takenBackKinds?: Array<{ id: string; label: string }>
+  onGiveBackKind?: (id: string) => void
   selectedIndex: number
   onItemKeyDown: (index: number, event: KeyboardEvent<HTMLButtonElement>) => void
   registerItemRef: (index: number, node: HTMLButtonElement | null) => void
@@ -111,6 +118,9 @@ export function InboxList({
   onApproveWaiting,
   onRejectWaiting,
   onTakeOverWaiting,
+  assistantName = 'LinX',
+  takenBackKinds = [],
+  onGiveBackKind,
   selectedIndex,
   onItemKeyDown,
   registerItemRef,
@@ -124,6 +134,8 @@ export function InboxList({
   const isActivityLog = filter === 'audit' || isReview || isAutonomy
   const backLabel = '返回收件箱'
   const empty = EMPTY_COPY[filter]
+  const assistantWaiting = autoWaiting.filter((row) => row.assistantLine !== undefined)
+  const grantWaiting = autoWaiting.filter((row) => row.assistantLine === undefined)
 
   return (
     <div className="flex h-full flex-col bg-layout-list-item">
@@ -223,6 +235,48 @@ export function InboxList({
 
           {isReview ? <p className="px-4 pb-1 pt-2 text-xs text-muted-foreground">对外发送、花钱、删除只有你单独授权过才会出现在这里。</p> : null}
 
+          {filter === 'pending' && assistantWaiting.length > 0 ? (
+            <section aria-label={withAssistantName('{名}正在定', assistantName)} className="mb-2">
+              <h3 className="px-4 pb-1 pt-2 text-xs text-muted-foreground">{withAssistantName('{名}正在定', assistantName)} · {assistantWaiting.length}</h3>
+              {assistantWaiting.map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => selectItem(row.id)}
+                  className={cn(
+                    'flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+                    row.id === selectedItemId ? 'bg-layout-list-selected' : 'hover:bg-layout-list-hover',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-foreground">{row.title}</span>
+                    <span className="mt-0.5 block truncate text-xs tabular-nums text-muted-foreground">{row.assistantLine}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+              ))}
+            </section>
+          ) : null}
+
+          {filter === 'done' && takenBackKinds.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-2 text-xs text-muted-foreground">
+              <span>只问你的：</span>
+              {takenBackKinds.map((kind) => (
+                <span key={kind.id} className="flex items-center gap-1 rounded-md border border-border bg-card pl-2 text-foreground">
+                  {kind.label}
+                  <button
+                    type="button"
+                    aria-label={withAssistantName(`把“${kind.label}”交还给{名}`, assistantName)}
+                    onClick={() => onGiveBackKind?.(kind.id)}
+                    className="rounded-md px-2 py-1 text-primary hover:underline max-md:min-h-11 max-md:min-w-11"
+                  >
+                    交还
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           {items.map((item, index) => {
             const isSelected = item.id === selectedItemId
             const tabbable = isSelected || (selectedIndex < 0 && index === 0)
@@ -240,10 +294,11 @@ export function InboxList({
                 onKeyDown={(event) => onItemKeyDown(index, event)}
                 onClick={() => selectItem(item.id)}
                 className={cn(
-                  'block w-full px-4 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
+                  'flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
                   isSelected ? 'bg-layout-list-selected' : 'hover:bg-layout-list-hover',
                 )}
               >
+                <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   {status.waiting ? <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" /> : null}
                   <p className="min-w-0 flex-1 truncate text-sm text-foreground">{item.title}</p>
@@ -253,19 +308,25 @@ export function InboxList({
                   className="mt-0.5 truncate text-xs text-muted-foreground"
                   title={item.approvalTarget ?? undefined}
                 >
-                  <span className={cn(status.waiting && 'text-primary')}>{item.autoApproved ? 'LinX 替你批准' : item.expired ? '已过期' : status.label}</span>
-                  {status.label && detail ? ' · ' : ''}
-                  {detail}
+                  {item.assistant && !item.expired ? item.description : (
+                    <>
+                      <span className={cn(status.waiting && 'text-primary')}>{item.autoApproved ? 'LinX 替你批准' : item.expired ? '已过期' : status.label}</span>
+                      {status.label && detail ? ' · ' : ''}
+                      {detail}
+                    </>
+                  )}
                 </p>
+                </div>
+                {item.stamp ? <DecisionStamp verdict={item.stamp.verdict} assistantName={item.stamp.assistantName} /> : null}
               </button>
             )
           })}
 
-          {filter === 'pending' && autoWaiting.length > 0 ? (
+          {filter === 'pending' && grantWaiting.length > 0 ? (
             <section aria-label="LinX 会自动通过" className="mt-2">
-              <h3 className="px-4 pb-1 pt-2 text-xs text-muted-foreground">LinX 会自动通过 · {autoWaiting.length}</h3>
+              <h3 className="px-4 pb-1 pt-2 text-xs text-muted-foreground">LinX 会自动通过 · {grantWaiting.length}</h3>
               <ul className="mx-3 overflow-hidden rounded-lg bg-card">
-                {autoWaiting.map((row) => (
+                {grantWaiting.map((row) => (
                   <li key={row.id} className="border-b border-border px-3 py-2 last:border-b-0">
                     <button
                       type="button"
