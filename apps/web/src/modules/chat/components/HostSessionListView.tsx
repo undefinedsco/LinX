@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
-import { ChevronLeft, Loader2, MessageSquare, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react'
+import { ChevronLeft, Loader2, MessageSquare, Plus, Search, Star, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -17,12 +17,6 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
   HOST_SESSION_STATUS_LABELS,
@@ -285,7 +279,7 @@ export function HostSessionListView({
                       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                         {session.title}
                       </span>
-                      {session.starred ? (
+                      {!onToggleStar && session.starred ? (
                         <Star
                           data-testid="starred-session-indicator"
                           aria-label="已收藏"
@@ -334,29 +328,31 @@ export function HostSessionListView({
                         </span>
                       ) : null}
                       {onToggleStar ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label="更多操作"
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => event.stopPropagation()}
-                              className="shrink-0 rounded-sm p-1 text-muted-foreground transition-opacity hover:bg-muted/80 hover:text-foreground max-md:flex max-md:h-8 max-md:w-8 max-md:items-center max-md:justify-center max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100"
-                            >
-                              <MoreHorizontal strokeWidth={1.75} className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            className="w-44"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <DropdownMenuItem onSelect={() => onToggleStar(session.id, session.starred)}>
-                              <Star className={cn('mr-2 h-4 w-4', session.starred && 'fill-primary text-primary')} aria-hidden="true" />
-                              <span>{toggleLabel}</span>
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <button
+                          type="button"
+                          data-testid="host-session-star-button"
+                          aria-label={toggleLabel}
+                          aria-pressed={session.starred}
+                          title={toggleLabel}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onToggleStar(session.id, session.starred)
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                          className={cn(
+                            'shrink-0 rounded-sm p-1 transition-opacity hover:bg-muted/80 max-md:flex max-md:h-8 max-md:w-8 max-md:items-center max-md:justify-center',
+                            session.starred
+                              ? 'text-primary opacity-100'
+                              : 'text-muted-foreground/60 hover:text-foreground max-md:opacity-75 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100',
+                          )}
+                        >
+                          <Star
+                            data-testid={session.starred ? 'starred-session-indicator' : undefined}
+                            strokeWidth={1.75}
+                            className={cn('h-3.5 w-3.5', session.starred && 'fill-primary text-primary')}
+                            aria-hidden="true"
+                          />
+                        </button>
                       ) : null}
                     </div>
                   </div>

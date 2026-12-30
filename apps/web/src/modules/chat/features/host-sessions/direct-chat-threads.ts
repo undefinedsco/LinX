@@ -29,6 +29,7 @@ import {
   type ThreadRow,
 } from '@undefineds.co/models'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
+import { useFavoriteList } from '@/modules/favorites/collections'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import {
@@ -45,8 +46,10 @@ import {
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 const STORAGE_KEY = 'linx:host-session-threads-cache:v1'
+const CATALOG_STARRED_STORAGE_KEY = 'linx:catalog-starred-threads:v1'
 const MAX_CHATS = 16
 const MAX_THREADS_PER_CHAT = 200
+const MAX_STARRED_CATALOG_IDS = 200
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 const METADATA_STRING_KEYS = [
@@ -235,6 +238,93 @@ export function clearHostSessionThreadsCache(): void {
   } catch {
     // Ignore storage errors.
   }
+}
+
+type CatalogStarredStore = Record<string, string[]>
+
+function readCatalogStarredStore(storage: Storage): CatalogStarredStore {
+  try {
+    const raw = storage.getItem(CATALOG_STARRED_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as CatalogStarredStore
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Reads locally cached starred thread IDs for Zero-Pod catalog harnesses (0ms before Pod loads). */
+export function readCachedCatalogStarredIds(scopeKey: string | null | undefined): Set<string> {
+  const key = scopeKey?.trim() || 'default'
+  const storage = getStorage()
+  if (!storage) return new Set()
+  const list = readCatalogStarredStore(storage)[key]
+  if (!Array.isArray(list)) return new Set()
+  return new Set(list.filter((item): item is string => typeof item === 'string' && item.length > 0))
+}
+
+/** Persists or removes a single starred thread ID in the bounded localStorage fallback cache. */
+export function writeCachedCatalogStarredId(
+  scopeKey: string | null | undefined,
+  threadId: string,
+  starred: boolean,
+): void {
+  const normalizedId = threadId.trim()
+  if (!normalizedId) return
+  const key = scopeKey?.trim() || 'default'
+  const storage = getStorage()
+  if (!storage) return
+  const store = readCatalogStarredStore(storage)
+  const existing = Array.isArray(store[key])
+    ? store[key].filter((item): item is string => typeof item === 'string' && item.length > 0 && item !== normalizedId)
+    : []
+  const next = starred ? [normalizedId, ...existing].slice(0, MAX_STARRED_CATALOG_IDS) : existing
+  if (next.length > 0) {
+    store[key] = next
+  } else {
+    delete store[key]
+  }
+  try {
+    storage.setItem(CATALOG_STARRED_STORAGE_KEY, JSON.stringify(store))
+  } catch {
+    // Best-effort UI cache.
+  }
+}
+
+export function clearCatalogStarredThreadsCache(): void {
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    storage.removeItem(CATALOG_STARRED_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** Extracts thread IDs from `favoriteCollection` rows where `sourceModule === 'thread'`. */
+export function extractStarredThreadIds(
+  favorites: ReadonlyArray<{ sourceModule?: string | null; sourceId?: string | null; snapshotMeta?: unknown }>,
+): Set<string> {
+  const ids = new Set<string>()
+  for (const row of favorites) {
+    if (row?.sourceModule !== 'thread') continue
+    if (typeof row.sourceId === 'string' && row.sourceId.trim()) {
+      ids.add(row.sourceId.trim())
+    }
+    const meta = parseMetadataRecord(row.snapshotMeta)
+    if (typeof meta?.threadId === 'string' && meta.threadId.trim()) {
+      ids.add(meta.threadId.trim())
+    }
+  }
+  return ids
+}
+
+/** Reactive set of thread IDs favorited in `favoriteCollection` (`sourceModule: 'thread'`). */
+export function useStarredThreadFavoriteIds(): Set<string> {
+  const { data: favorites = [] } = useFavoriteList({ sourceModule: 'thread' })
+  return useMemo(() => extractStarredThreadIds(favorites), [favorites])
 }
 
 function buildChatResourceId(chatId: string): string {
@@ -453,6 +543,7 @@ export function useHostSessionThreads({
 }: UseHostSessionThreadsOptions): UseHostSessionThreadsResult {
   const { db, scopeKey } = useSolidDatabase()
   const sharedCatalog = useHostSessionsCatalog()
+  const favoriteThreadIds = useStarredThreadFavoriteIds()
   const activeChatIri = activeChat?.['@id'] ?? null
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
   const chatHarnessFilter = resolveHarnessIdFromMetadata(activeChat?.metadata)
@@ -460,7 +551,14 @@ export function useHostSessionThreads({
   const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
   const [isDirectLoading, setIsDirectLoading] = useState(false)
   const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(() => new Map())
+  const [catalogStarVersion, setCatalogStarVersion] = useState(0)
   const requestIdRef = useRef(0)
+
+  const cachedCatalogStarredIds = useMemo(
+    () => (isCatalogOnly ? readCachedCatalogStarredIds(scopeKey) : new Set<string>()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalogStarVersion, isCatalogOnly, scopeKey],
+  )
 
   const currentKey = enabled && chatId ? cacheKey(scopeKey, chatId) : null
   const cachedThreads = useMemo(
@@ -512,8 +610,14 @@ export function useHostSessionThreads({
 
   const catalogOnlyThreads = useMemo(() => {
     if (!isCatalogOnly || !chatHarnessFilter) return []
-    return buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
-  }, [chatHarnessFilter, chatId, isCatalogOnly, sharedCatalog.entries])
+    const built = buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
+    if (favoriteThreadIds.size === 0 && cachedCatalogStarredIds.size === 0) return built
+    return built.map((row) => (
+      row.id && (favoriteThreadIds.has(row.id) || cachedCatalogStarredIds.has(row.id))
+        ? { ...row, starred: true }
+        : row
+    ))
+  }, [cachedCatalogStarredIds, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly, sharedCatalog.entries])
 
   const baseThreads = useMemo(() => {
     if (isCatalogOnly) return catalogOnlyThreads
@@ -552,7 +656,10 @@ export function useHostSessionThreads({
   }, [])
 
   const commitLocalStar = useCallback((threadId: string, starred: boolean) => {
-    if (chatId) {
+    if (isCatalogOnly) {
+      writeCachedCatalogStarredId(scopeKey, threadId, starred)
+      setCatalogStarVersion((current) => current + 1)
+    } else if (chatId) {
       patchCachedHostSessionThreadStar(scopeKey, chatId, threadId, starred)
     }
     setDirectState((prev) => (
@@ -566,7 +673,7 @@ export function useHostSessionThreads({
       next.delete(threadId)
       return next
     })
-  }, [chatId, currentKey, scopeKey])
+  }, [chatId, currentKey, isCatalogOnly, scopeKey])
 
   const clearLocalStar = useCallback((threadId: string) => {
     setStarOverrides((prev) => {

@@ -52,6 +52,10 @@ import {
   readChatHarnessId,
   useHostSessionsCatalog,
 } from '../features/host-sessions/host-harness-catalog'
+import {
+  readCachedCatalogStarredIds,
+  useStarredThreadFavoriteIds,
+} from '../features/host-sessions/direct-chat-threads'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
 import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
@@ -134,7 +138,7 @@ export function buildChatModelOptions(
 
 export function ChatHeader() {
   const { session } = useSession()
-  const { db } = useSolidDatabase()
+  const { db, scopeKey } = useSolidDatabase()
   const { toast } = useToast()
   const selectedChatId = useChatStore((state) => state.selectedChatId)
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
@@ -172,11 +176,20 @@ export function ChatHeader() {
   const { data: podThreads = [] } = useThreadList(selectedChatId || '', {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
+  const favoriteThreadIds = useStarredThreadFavoriteIds()
   const threads = useMemo(() => {
     if (!isActiveCatalogOnly) return podThreads
     const harnessId = readChatHarnessId(chat)
-    return harnessId ? buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId) : []
-  }, [chat, hostCatalog.entries, isActiveCatalogOnly, podThreads, selectedChatId])
+    if (!harnessId) return []
+    const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
+    const cachedIds = readCachedCatalogStarredIds(scopeKey)
+    if (favoriteThreadIds.size === 0 && cachedIds.size === 0) return built
+    return built.map((row) => (
+      row.id && (favoriteThreadIds.has(row.id) || cachedIds.has(row.id))
+        ? { ...row, starred: true }
+        : row
+    ))
+  }, [chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podThreads, scopeKey, selectedChatId])
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
   const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId

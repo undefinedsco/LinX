@@ -23,6 +23,11 @@ const mockAgentCollectionGet = vi.fn()
 const mockOpenAgentMethod = vi.fn()
 let conditionsRequest = 0
 
+vi.mock('@/modules/favorites/collections', () => ({
+  favoriteHooks: { onStarredChange: vi.fn(async () => undefined) },
+  useFavoriteList: () => ({ data: [] }),
+}))
+
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 Element.prototype.scrollIntoView = vi.fn()

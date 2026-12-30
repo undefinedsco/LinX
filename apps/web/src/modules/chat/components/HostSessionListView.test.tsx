@@ -269,7 +269,9 @@ describe('HostSessionListView', () => {
     const rows = screen.getAllByTestId('host-session-row')
     expect(rows.map((row) => row.getAttribute('data-thread-id'))).toEqual(['hs_starred', 'hs_normal'])
     expect(rows[0]).toHaveAttribute('data-starred', 'true')
-    expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
+    // Only ONE star indicator renders on the starred row (inside the direct star button)
+    expect(screen.getAllByTestId('starred-session-indicator')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '更多操作' })).not.toBeInTheDocument()
 
     // Search "收藏" matches starred session.
     fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
@@ -284,13 +286,19 @@ describe('HostSessionListView', () => {
     fireEvent.click(await screen.findByText('收藏'))
     expect(onToggleStar).toHaveBeenCalledWith('hs_normal', false)
 
-    // Mobile/hover MoreHorizontal DropdownMenu toggles without selecting the row.
-    const moreButtons = screen.getAllByRole('button', { name: '更多操作' })
-    fireEvent.click(moreButtons[0])
-    expect(onSelectThread).not.toHaveBeenCalled()
-    fireEvent.pointerDown(moreButtons[0], { button: 0, ctrlKey: false })
-    fireEvent.click(await screen.findByText('取消收藏'))
+    // Direct clickable star button toggles without selecting the row.
+    const starButtons = screen.getAllByTestId('host-session-star-button')
+    expect(starButtons).toHaveLength(2)
+    expect(starButtons[0]).toHaveAttribute('aria-label', '取消收藏')
+    expect(starButtons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(starButtons[1]).toHaveAttribute('aria-label', '收藏')
+    expect(starButtons[1]).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(starButtons[0])
     expect(onToggleStar).toHaveBeenCalledWith('hs_starred', true)
+    expect(onSelectThread).not.toHaveBeenCalled()
+    fireEvent.click(starButtons[1])
+    expect(onToggleStar).toHaveBeenLastCalledWith('hs_normal', false)
     expect(onSelectThread).not.toHaveBeenCalled()
   })
 })

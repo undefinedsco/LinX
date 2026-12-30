@@ -21,13 +21,25 @@ vi.mock('@/modules/settings/store', () => ({
   },
 }))
 
+const mockFavoriteState = vi.hoisted(() => ({
+  rows: [] as Array<{ sourceModule?: string; sourceId?: string; snapshotMeta?: unknown }>,
+  onStarredChange: vi.fn(async () => undefined),
+}))
+vi.mock('@/modules/favorites/collections', () => ({
+  favoriteHooks: { onStarredChange: mockFavoriteState.onStarredChange },
+  useFavoriteList: () => ({ data: mockFavoriteState.rows }),
+}))
+
+const mockCatalogEntries = vi.hoisted(() => ({
+  entries: [] as Array<Record<string, unknown>>,
+}))
 const mockUseChatStore = vi.fn()
 vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
   return {
     ...actual,
     useHostSessionsCatalog: () => ({
-      entries: [],
+      entries: mockCatalogEntries.entries,
       isLoading: false,
       isError: false,
       isFetching: false,
@@ -114,6 +126,10 @@ function storeState(overrides = {}) {
 describe('ChatListPane', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
+    mockFavoriteState.rows = []
+    mockFavoriteState.onStarredChange.mockResolvedValue(undefined)
+    mockCatalogEntries.entries = []
     online.value = true
     Object.assign(listState, { entries: [], isLoading: false, isError: false, isForbidden: false })
     mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
@@ -454,5 +470,72 @@ describe('ChatListPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '返回聊天列表' }))
     expect(selectChat).toHaveBeenCalledWith(null)
+  })
+
+  it('hydrates starred state from favoriteCollection and toggles stars on Zero-Pod catalog harnesses via favoriteHooks without mutating Pod threads', async () => {
+    mockCatalogEntries.entries = [
+      {
+        sessionKey: 'codex-1',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        title: '修复 CI',
+        updatedAt: '2026-12-30T08:00:00.000Z',
+        deviceOnline: true,
+      },
+      {
+        sessionKey: 'codex-2',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        title: '重构路由',
+        updatedAt: '2026-12-30T09:00:00.000Z',
+        deviceOnline: true,
+      },
+    ]
+    mockFavoriteState.rows = [
+      {
+        sourceModule: 'thread',
+        sourceId: 'codex-1',
+        snapshotMeta: JSON.stringify({ threadId: 'codex-1' }),
+      },
+    ]
+    mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector(storeState({
+      selectedChatId: 'host-harness:codex',
+      selectedThreadId: null,
+    })))
+
+    render(<ChatListPane theme="light" />)
+
+    const rows = await screen.findAllByTestId('host-session-row')
+    // Hydrated starred session (codex-1) pins first even though codex-2 is newer.
+    expect(rows.map((row) => row.getAttribute('data-thread-id'))).toEqual(['codex-1', 'codex-2'])
+    expect(rows[0]).toHaveAttribute('data-starred', 'true')
+
+    const starButtons = screen.getAllByTestId('host-session-star-button')
+    expect(starButtons).toHaveLength(2)
+    expect(starButtons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(starButtons[1]).toHaveAttribute('aria-pressed', 'false')
+
+    // Toggle unstarred codex-2 directly — uses favoriteHooks, never writes Pod thread row
+    fireEvent.click(starButtons[1])
+    await waitFor(() => expect(mockFavoriteState.onStarredChange).toHaveBeenCalledWith(
+      'thread',
+      'codex-2',
+      true,
+      expect.objectContaining({
+        title: '重构路由',
+        chatId: 'host-harness:codex',
+        chatTitle: 'Codex',
+        threadId: 'codex-2',
+      }),
+    ))
+    expect(mutations.toggleThreadStar.mutateAsync).not.toHaveBeenCalled()
+    expect(selectThread).not.toHaveBeenCalled()
+
+    // Optimistic state updates immediately to starred
+    await waitFor(() => {
+      const targetRow = screen.getAllByTestId('host-session-row').find((row) => row.getAttribute('data-thread-id') === 'codex-2')
+      expect(targetRow).toHaveAttribute('data-starred', 'true')
+    })
   })
 })
