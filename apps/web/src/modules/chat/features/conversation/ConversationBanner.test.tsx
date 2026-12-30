@@ -37,8 +37,8 @@ describe('ConversationBanner flow layout', () => {
     },
   )
 
-  it('renders calm readonly banner without action buttons', () => {
-    render(
+  it('renders calm readonly banner with explicit reason or descriptive fallback', () => {
+    const { rerender } = render(
       <ConversationBanner
         kind="host-session-readonly"
         runtime={runtime}
@@ -48,9 +48,20 @@ describe('ConversationBanner flow layout', () => {
       />,
     )
     const banner = screen.getByRole('status')
-    expect(banner).toHaveTextContent('此会话为只读记录，不支持直接续聊')
+    expect(banner).toHaveTextContent('该工具暂未开放原地续聊接口，当前仅支持查看历史记录，不支持直接续聊')
     expect(banner).not.toHaveClass('absolute')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+    rerender(
+      <ConversationBanner
+        kind="host-session-readonly"
+        runtime={{ ...runtime, hostSessionReadOnlyReason: '当前历史记录已归档，仅支持只读查看' }}
+        loadErrorMessage={null}
+        onRetryLoad={() => undefined}
+        onSynchronize={async () => undefined}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('当前历史记录已归档，仅支持只读查看')
   })
 
   it('renders session_busy banner with fork/takeover confirmation/resume/dismiss and loading states', () => {

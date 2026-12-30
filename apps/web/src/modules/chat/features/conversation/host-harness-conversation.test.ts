@@ -16,6 +16,7 @@ import {
   HOST_HARNESS_SESSION_BUSY_MESSAGE,
   HostHarnessContinuationError,
   createHostHarnessConversation,
+  describeHostSessionReadOnlyReason,
   getHostHarnessControlCapabilities,
   getHostHarnessStatusBadgeKind,
   isHideableWorkerChat,
@@ -142,6 +143,7 @@ describe('host-harness metadata helpers', () => {
       canTakeover: false,
       canFork: true,
       sessionStatus: 'completed',
+      readonlyReason: '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
     })
 
     // Older metadata omitting canTakeover/canFork falls back safely.
@@ -153,6 +155,7 @@ describe('host-harness metadata helpers', () => {
       canTakeover: false,
       canFork: true,
       sessionStatus: null,
+      readonlyReason: '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
     })
 
     expect(getHostHarnessControlCapabilities({
@@ -164,6 +167,9 @@ describe('host-harness metadata helpers', () => {
       canFork: true,
       sessionStatus: 'active',
     })
+    expect(getHostHarnessControlCapabilities({
+      metadata: { protocols: { hostHarness: { source: 'host-harness', sessionStatus: 'active' } } },
+    })).not.toHaveProperty('readonlyReason')
 
     // Explicit canFork: false and chat-level fallback are honored.
     expect(getHostHarnessControlCapabilities(
@@ -180,6 +186,30 @@ describe('host-harness metadata helpers', () => {
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: true, resumable: false, canTakeover: false, canFork: true, sessionStatus: 'active' })).toBe('readonly')
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'active' })).toBe('active')
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'completed' })).toBeNull()
+  })
+
+  it('describes read-only reasons declaratively from readonlyReason, harnessName, chat title, or fallback', () => {
+    expect(describeHostSessionReadOnlyReason({
+      metadata: { protocols: { hostHarness: { readonlyReason: '原会话已完成归档，不支持原地续聊', harnessName: 'Antigravity' } } },
+    })).toBe('原会话已完成归档，不支持原地续聊')
+
+    expect(describeHostSessionReadOnlyReason(
+      { metadata: { protocols: { hostHarness: { resumable: false } } } },
+      { metadata: { protocols: { hostHarness: { readonlyReason: '远端设备仅同步日志副本' } } } },
+    )).toBe('远端设备仅同步日志副本')
+
+    expect(describeHostSessionReadOnlyReason({
+      metadata: { protocols: { hostHarness: { harnessName: 'Antigravity' } } },
+    })).toBe('Antigravity 暂未开放原地续聊接口，当前仅同步历史记录')
+
+    expect(describeHostSessionReadOnlyReason(
+      { metadata: { protocols: { hostHarness: { resumable: false } } } },
+      { title: 'My Tool', metadata: {} },
+    )).toBe('My Tool 暂未开放原地续聊接口，当前仅同步历史记录')
+
+    expect(describeHostSessionReadOnlyReason({ metadata: {} })).toBe(
+      '该工具暂未开放原地续聊接口，当前仅支持查看历史记录',
+    )
   })
 
   it('resolves declarative harness SVG icons from structured metadata first, then exact normalized title', () => {
@@ -900,5 +930,20 @@ describe('createHostHarnessConversation', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const done = events[2] as { item: { content: Array<{ text: string }> } }
     expect(done.item.content[0].text).toBe('FORK 成功')
+
+    // Explicit readonlyReason is forwarded into the session_readonly error message.
+    const withReason = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      isReadOnly: true,
+      readonlyReason: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录',
+      canFork: true,
+    })
+    await expect(collectEvents(withReason.run(makeRequest('再试')))).rejects.toMatchObject({
+      code: 'session_readonly',
+      message: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录',
+    })
   })
 })

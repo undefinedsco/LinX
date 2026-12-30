@@ -2,19 +2,22 @@ import { useEffect, useState } from 'react'
 import { AlertCircle, GitFork, Lock, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type {
-  HostHarnessContinuationError,
-  HostHarnessContinuationMode,
-  HostHarnessStatusBadgeKind,
+import {
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
+  type HostHarnessContinuationError,
+  type HostHarnessContinuationMode,
+  type HostHarnessStatusBadgeKind,
 } from './host-harness-conversation'
 
 export const HOST_SESSION_TAKEOVER_CONFIRM_TEXT = '确认结束电脑端进程并接管此会话？'
 
 export function HostSessionStatusBadge({
   kind,
+  reason,
   className,
 }: {
   kind: HostHarnessStatusBadgeKind
+  reason?: string | null
   className?: string
 }) {
   if (!kind) return null
@@ -23,6 +26,7 @@ export function HostSessionStatusBadge({
       <span
         data-testid="host-session-status-badge"
         data-status="readonly"
+        title={reason ?? undefined}
         className={cn(
           'inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground',
           className,
@@ -62,9 +66,15 @@ function describeChoiceCard(error: HostHarnessContinuationError): {
   resumeLabel: string
 } {
   if (error.code === 'session_readonly') {
+    const trimmedMessage = error.message?.trim()
+    const baseReason = trimmedMessage && trimmedMessage !== HOST_HARNESS_READONLY_SEND_MESSAGE
+      ? trimmedMessage.replace(/[。.]$/u, '')
+      : '该工具暂未开放原地续聊接口，当前仅同步历史记录'
     return {
       title: '当前会话仅支持只读，无法原地续聊',
-      subtitle: error.canFork ? '可以带着当前上下文 FORK 出新分支继续对话。' : undefined,
+      subtitle: error.canFork
+        ? `${baseReason}。可点「FORK 出来」基于当前上下文新开分支继续对话。`
+        : `${baseReason}。`,
       showResumeRetry: false,
       resumeLabel: '重试',
     }

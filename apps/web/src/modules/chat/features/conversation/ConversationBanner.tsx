@@ -12,6 +12,7 @@ export interface ConversationBannerRuntime extends MatrixAuthorizationState {
   grantServiceAccess: () => Promise<unknown>
   reconnectStatus: 'idle' | 'syncing' | 'error'
   hostSessionContinuationError?: HostHarnessContinuationError | null
+  hostSessionReadOnlyReason?: string | null
   retryingHostSessionMode?: HostHarnessContinuationMode | null
   dismissHostSessionContinuationError?: () => void
 }
@@ -206,9 +207,11 @@ export function ConversationBanner({
   }
   if (kind === 'host-session-readonly') {
     return (
-      <div role="status" data-testid="host-session-readonly-banner" className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        <Info className="size-4 shrink-0" aria-hidden="true" />
-        <span>此会话为只读记录，不支持直接续聊</span>
+      <div role="status" data-testid="host-session-readonly-banner" className="mx-3 mt-3 flex shrink-0 items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:items-center">
+        <Info className="mt-0.5 size-4 shrink-0 sm:mt-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">
+          {runtime.hostSessionReadOnlyReason?.trim() || '该工具暂未开放原地续聊接口，当前仅支持查看历史记录，不支持直接续聊'}
+        </span>
       </div>
     )
   }

@@ -352,9 +352,9 @@ export function useLocalChatRuntime({
       prompt: trimmed,
       canFork: hostSessionCapabilities.canFork,
       canTakeover: false,
-      message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+      message: hostSessionCapabilities.readonlyReason ?? HOST_HARNESS_READONLY_SEND_MESSAGE,
     }))
-  }, [hostSessionCapabilities.canFork])
+  }, [hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason])
   const dismissHostSessionContinuationError = useCallback(() => {
     setHostSessionContinuationError(null)
     setRetryingHostSessionMode(null)
@@ -383,6 +383,7 @@ export function useLocalChatRuntime({
       sessionKey: hostSessionKey,
       podBaseUrl,
       isReadOnly: hostSessionReadOnly,
+      readonlyReason: hostSessionCapabilities.readonlyReason,
       canFork: hostSessionCapabilities.canFork,
       matrixAccess: stableMatrixAccess,
       takeModeOverride: takeContinuationModeOverride,
@@ -392,7 +393,7 @@ export function useLocalChatRuntime({
       onForkedThreadCreated: handleForkedThreadCreated,
       onOfflineNotice: setHostSessionOfflineNotice,
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {

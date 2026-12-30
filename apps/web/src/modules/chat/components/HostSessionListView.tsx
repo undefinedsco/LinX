@@ -242,7 +242,8 @@ export function HostSessionListView({
               const statusDotClass = STATUS_DOT_CLASSES[session.status]
               const rawThread = rawThreadById.get(session.id)
               const deviceOffline = readHostHarnessRecord(rawThread?.metadata)?.deviceOnline === false
-              const badgeKind = getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(rawThread))
+              const capabilities = getHostHarnessControlCapabilities(rawThread)
+              const badgeKind = getHostHarnessStatusBadgeKind(capabilities)
               const toggleLabel = session.starred ? '取消收藏' : '收藏'
 
               const row = (
@@ -317,7 +318,7 @@ export function HostSessionListView({
                         </span>
                       ) : null}
                       {badgeKind ? (
-                        <HostSessionStatusBadge kind={badgeKind} />
+                        <HostSessionStatusBadge kind={badgeKind} reason={capabilities.readonlyReason} />
                       ) : statusDotClass ? (
                         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                           <span

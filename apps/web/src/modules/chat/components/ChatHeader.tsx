@@ -205,10 +205,13 @@ export function ChatHeader() {
     () => (activeHostSessionThread ? parseHostSessionThreadMeta(activeHostSessionThread) : null),
     [activeHostSessionThread],
   )
-  const activeHostSessionBadge = useMemo(
-    () => (activeHostSessionThread ? getHostHarnessStatusBadgeKind(getHostHarnessControlCapabilities(activeHostSessionThread, chat)) : null),
+  const activeHostSessionCapabilities = useMemo(
+    () => (activeHostSessionThread ? getHostHarnessControlCapabilities(activeHostSessionThread, chat) : null),
     [activeHostSessionThread, chat],
   )
+  const activeHostSessionBadge = activeHostSessionCapabilities
+    ? getHostHarnessStatusBadgeKind(activeHostSessionCapabilities)
+    : null
   const backToSessionList = isMultiSessionWorker && Boolean(selectedThreadId)
 
   const participantList = useMemo(
@@ -570,7 +573,11 @@ export function ChatHeader() {
               </button>
 
               {activeHostSessionBadge ? (
-                <HostSessionStatusBadge kind={activeHostSessionBadge} className="ml-1.5" />
+                <HostSessionStatusBadge
+                  kind={activeHostSessionBadge}
+                  reason={activeHostSessionCapabilities?.readonlyReason}
+                  className="ml-1.5"
+                />
               ) : null}
 
               {activeHostSessionMeta?.starred ? (

@@ -5,16 +5,20 @@ import {
   HostSessionSendChoiceCard,
   HostSessionStatusBadge,
 } from './HostSessionControlBar'
-import { HostHarnessContinuationError } from './host-harness-conversation'
+import {
+  HOST_HARNESS_READONLY_SEND_MESSAGE,
+  HostHarnessContinuationError,
+} from './host-harness-conversation'
 
 describe('HostSessionStatusBadge', () => {
   it('renders nothing for null, muted 只读 pill for readonly, and amber 运行中 pill for active', () => {
     const { rerender, container } = render(<HostSessionStatusBadge kind={null} />)
     expect(container).toBeEmptyDOMElement()
 
-    rerender(<HostSessionStatusBadge kind="readonly" />)
+    rerender(<HostSessionStatusBadge kind="readonly" reason="Antigravity 暂未开放原地续聊接口，当前仅同步历史记录" />)
     const roBadge = screen.getByTestId('host-session-status-badge')
     expect(roBadge).toHaveAttribute('data-status', 'readonly')
+    expect(roBadge).toHaveAttribute('title', 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录')
     expect(roBadge).toHaveTextContent('只读')
 
     rerender(<HostSessionStatusBadge kind="active" />)
@@ -33,10 +37,10 @@ describe('HostSessionSendChoiceCard', () => {
       prompt: '继续分析这个问题',
       canFork: true,
       canTakeover: false,
-      message: 'readonly',
+      message: 'Antigravity 暂未开放原地续聊接口，当前仅同步历史记录。',
     })
 
-    render(
+    const { rerender } = render(
       <HostSessionSendChoiceCard
         error={error}
         onChooseMode={onChooseMode}
@@ -45,6 +49,9 @@ describe('HostSessionSendChoiceCard', () => {
     )
 
     expect(screen.getByText('当前会话仅支持只读，无法原地续聊')).toBeInTheDocument()
+    expect(
+      screen.getByText('Antigravity 暂未开放原地续聊接口，当前仅同步历史记录。可点「FORK 出来」基于当前上下文新开分支继续对话。'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '杀掉接过来' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
 
@@ -57,6 +64,22 @@ describe('HostSessionSendChoiceCard', () => {
     expect(onChooseMode).toHaveBeenCalledWith('fork')
     fireEvent.click(keepBtn)
     expect(onKeepReadOnly).toHaveBeenCalledTimes(1)
+
+    // Falls back to plain interface explanation when error.message is the generic default.
+    rerender(
+      <HostSessionSendChoiceCard
+        error={new HostHarnessContinuationError({
+          code: 'session_readonly',
+          prompt: '继续分析这个问题',
+          canFork: false,
+          canTakeover: false,
+          message: HOST_HARNESS_READONLY_SEND_MESSAGE,
+        })}
+        onChooseMode={onChooseMode}
+        onKeepReadOnly={onKeepReadOnly}
+      />,
+    )
+    expect(screen.getByText('该工具暂未开放原地续聊接口，当前仅同步历史记录。')).toBeInTheDocument()
   })
 
   it('shows 3 options for 409 session_busy when canTakeover is true, with 1-tap inline confirmation', () => {
