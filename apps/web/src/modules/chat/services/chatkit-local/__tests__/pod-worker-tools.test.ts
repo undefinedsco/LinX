@@ -9,7 +9,7 @@ const XPOD = `${POD}workspaces/xpod-87654321/`
 
 type Row = Partial<Record<'task' | 'instruction' | 'title' | 'status' | 'notes' | 'device' | 'runner' | 'workspace' | 'source' | 'modified', string>>
 
-type AnnouncedRow = Partial<Record<'device' | 'workspace' | 'runner' | 'model' | 'modified', string>>
+type AnnouncedRow = Partial<Record<'device' | 'label' | 'workspace' | 'runner' | 'model' | 'modified', string>>
 
 const announced = (row: AnnouncedRow = {}): AnnouncedRow =>
   ({ device: 'worker-1', workspace: LINX, runner: 'acp:codex', modified: new Date().toISOString(), ...row })
@@ -117,6 +117,94 @@ describe('Task management tools with Pod workers', () => {
     await run('dispatch_task', { instruction: '修复登录' })
     expect(patches[0].body).toContain('udfs:runner "acp:codex"')
     expect(patches[0].body).toContain(`udfs:workspace <${LINX}>`)
+  })
+
+  it('displays dcterms:title worker labels, switches execution device by fuzzy name, resets to auto, and defaults dispatch_task', async () => {
+    let activeDevice: any = null
+    const setExecutionDevice = vi.fn(async (next: any) => { activeDevice = next })
+    const env = setup([], {
+      pairedOnline: true,
+      announced: [
+        announced({ device: 'worker-mini', label: 'GBB’s Mac mini', workspace: LINX, runner: 'acp:claude' }),
+        announced({ device: 'worker-mini', label: 'GBB’s Mac mini', workspace: XPOD, runner: 'acp:codex' }),
+      ],
+    })
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === `${POD}.data/worker/-/sparql`) {
+        expect(String(init?.body)).toContain('OPTIONAL { ?target dcterms:title ?label . }')
+        return Response.json({
+          results: {
+            bindings: [
+              {
+                target: { type: 'uri', value: `${POD}.data/worker/t1.ttl#t` },
+                device: { type: 'literal', value: 'worker-mini' },
+                label: { type: 'literal', value: 'GBB’s Mac mini' },
+                workspace: { type: 'uri', value: LINX },
+                runner: { type: 'literal', value: 'acp:claude' },
+                modified: { type: 'literal', value: new Date().toISOString() },
+              },
+              {
+                target: { type: 'uri', value: `${POD}.data/worker/t2.ttl#t` },
+                device: { type: 'literal', value: 'worker-mini' },
+                label: { type: 'literal', value: 'GBB’s Mac mini' },
+                workspace: { type: 'uri', value: XPOD },
+                runner: { type: 'literal', value: 'acp:codex' },
+                modified: { type: 'literal', value: new Date().toISOString() },
+              },
+            ],
+          },
+        })
+      }
+      if (url === `${POD}.data/task/-/sparql`) return Response.json({ results: { bindings: [] } })
+      if (init?.method === 'PATCH') {
+        env.patches.push({ url, body: String(init.body) })
+        return new Response(null, { status: 205 })
+      }
+      if (url === `${API}/v1/runs/device-pairings`) {
+        return Response.json({
+          pairings: [{ id: 'p1', deviceId: 'node-studio', label: 'Mac Studio', confirmed: true, origin: 'https://studio.example' }],
+          candidates: [],
+        })
+      }
+      if (url === 'https://studio.example/api/tasks/execution') {
+        return Response.json({ execution: { deviceId: 'node-studio', executors: [{ runner: 'acp:agy', available: true }] } })
+      }
+      return new Response('', { status: 404 })
+    })
+    const runTool = (name: string, args: Record<string, unknown> = {}) => executeTaskManagementTool(name, args, {
+      webId: `${POD}profile/card#me`,
+      podRootUri: POD,
+      authFetch: authFetch as unknown as typeof fetch,
+      dispatchToPodWorker: createPodWorkerTurnDispatcher(),
+      activeExecutionDevice: activeDevice,
+      setExecutionDevice,
+    })
+
+    const listed = await runTool('list_devices')
+    expect(listed).toContain('GBB’s Mac mini [deviceId=worker-mini]')
+
+    // Switch by fuzzy name "mini" collapses 2 workspaces into 1 worker device.
+    const switchedWorker = await runTool('switch_execution_device', { device: 'mini', runner: 'acp:codex' })
+    expect(switchedWorker).toContain('GBB’s Mac mini')
+    expect(switchedWorker).toContain('worker-mini')
+    expect(activeDevice).toMatchObject({ kind: 'pod-worker', deviceId: 'worker-mini', label: 'GBB’s Mac mini', workspace: XPOD, runner: 'acp:codex' })
+
+    // dispatch_task without device_id uses activeExecutionDevice defaults.
+    await runTool('dispatch_task', { instruction: '跑单测' })
+    expect(env.patches[0].body).toContain('udfs:executionDeviceId "worker-mini"')
+    expect(env.patches[0].body).toContain(`udfs:workspace <${XPOD}>`)
+    expect(env.patches[0].body).toContain('udfs:runner "acp:codex"')
+
+    // Switch to paired node by label.
+    const switchedNode = await runTool('switch_execution_device', { device: 'studio' })
+    expect(switchedNode).toContain('Mac Studio')
+    expect(activeDevice).toMatchObject({ kind: 'paired-node', deviceId: 'node-studio', origin: 'https://studio.example' })
+
+    // Reset to auto.
+    const reset = await runTool('switch_execution_device', { device: 'auto' })
+    expect(reset).toContain('默认')
+    expect(activeDevice).toBeNull()
   })
 
   it('drops what an announcing worker no longer offers, but keeps workers that never announce', async () => {

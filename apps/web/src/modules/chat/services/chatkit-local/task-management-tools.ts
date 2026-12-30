@@ -23,6 +23,11 @@ import {
   type PodWorkerTarget,
   type PodWorkerTask,
 } from '@/modules/tasks/pod-worker-tasks'
+import {
+  isResetExecutionDeviceQuery,
+  matchExecutionDevice,
+  type ThreadExecutionDevice,
+} from '../../domain/execution-device'
 
 // One dispatcher per user turn. A provider can repeat a call with a different
 // call ID or display title, including after a workstation lost its response.
@@ -70,10 +75,13 @@ export interface TaskManagementToolContext {
   podRootUri?: string | null
   authFetch?: typeof fetch
   apiOrigin?: string | null
+  activeExecutionDevice?: ThreadExecutionDevice | null
+  setExecutionDevice?: (device: ThreadExecutionDevice | null) => Promise<void> | void
 }
 
 const TASK_MANAGEMENT_TOOL_NAMES = [
   'list_devices',
+  'switch_execution_device',
   'dispatch_task',
   'list_tasks',
   'get_task_result',
@@ -90,6 +98,31 @@ export const TASK_MANAGEMENT_TOOLS = [
       parameters: {
         type: 'object',
         properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'switch_execution_device',
+      description: '为当前对话切换默认执行设备（支持 deviceId、可读设备名如 "mini" / "Mac mini"，或 "auto" / "default" / "cloud" 切回默认自动选择）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          device: {
+            type: 'string',
+            description: '目标设备：deviceId、可读设备名称（如 "mini"），或 "auto" / "default" / "cloud" / "clear" 重置为自动。',
+          },
+          workspace: {
+            type: 'string',
+            description: '可选，默认工作区路径或 URI。',
+          },
+          runner: {
+            type: 'string',
+            description: '可选，默认执行器标识。',
+          },
+        },
+        required: ['device'],
       },
     },
   },
@@ -227,6 +260,7 @@ export function isTaskManagementTool(name: string): boolean {
 export function describeTaskManagementToolProgress(name: string): string {
   switch (name) {
     case 'list_devices': return '正在查看已配对的执行设备…'
+    case 'switch_execution_device': return '正在切换执行设备…'
     case 'dispatch_task': return '正在向设备派发执行任务…'
     case 'list_tasks': return '正在查看后台任务列表…'
     case 'get_task_result': return '正在读取真实执行步骤与结果…'
@@ -266,7 +300,8 @@ function formatPodWorkerTarget(target: PodWorkerTarget): string {
   const status = running === undefined ? '无法探测是否在线' : running ? '在线' : `可能离线，最近在线 ${target.announcedAt}`
   const model = target.model ? ` · 模型 ${target.model}` : ''
   const answered = target.lastAnsweredAt ? ` · 最近响应 ${target.lastAnsweredAt}` : ''
-  return `- [deviceId=${target.deviceId}] · ${status} · 执行器: ${target.runner ?? '未指定'}${model} · workspace=${target.workspace}${answered}`
+  const heading = target.deviceLabel ? `${target.deviceLabel} [deviceId=${target.deviceId}]` : `[deviceId=${target.deviceId}]`
+  return `- ${heading} · ${status} · 执行器: ${target.runner ?? '未指定'}${model} · workspace=${target.workspace}${answered}`
 }
 
 function formatPodWorkerTask(task: PodWorkerTask, silentSince: ReadonlyMap<string, string>): string {
@@ -323,32 +358,113 @@ async function choosePodWorkerTarget(
   args: Record<string, unknown>,
   client: XpodTasksClient,
   podWorkers: PodWorkerTasksClient,
-): Promise<PodWorkerTarget | null> {
-  if (str(args.origin)) return null
+  activeExecutionDevice?: ThreadExecutionDevice | null,
+): Promise<{
+  target: PodWorkerTarget | null
+  resolvedDeviceId?: string
+  resolvedOrigin?: string
+}> {
+  const explicitOrigin = str(args.origin)
+  if (explicitOrigin) return { target: null, resolvedOrigin: explicitOrigin }
+
+  const explicitDeviceQuery = str(args.device_id) ?? str(args.deviceId)
   const known = await podWorkers.listTargets(await podWorkers.listTasks())
-  const deviceId = str(args.device_id) ?? str(args.deviceId)
-  const onDevice = deviceId ? known.filter((target) => target.deviceId === deviceId) : known
-  if (onDevice.length === 0) return null
-  if (!deviceId) {
-    const { nodes } = await client.discoverExecutionNodes()
-    if (nodes.some((node) => node.online && !node.isCloud && node.runners.length > 0)) return null
+
+  if (explicitDeviceQuery) {
+    // Only probe paired nodes when Pod workers exist and the query isn't an exact worker deviceId.
+    const exactWorkerId = known.some((target) => target.deviceId.toLowerCase() === explicitDeviceQuery.toLowerCase())
+    const nodes = exactWorkerId || known.length === 0
+      ? []
+      : await client.discoverExecutionNodes().then((res) => res.nodes).catch(() => [] as DiscoveredExecutionNode[])
+    const matched = matchExecutionDevice(explicitDeviceQuery, { workers: known, nodes })
+    if (matched.status === 'ambiguous') {
+      throw new Error([
+        `“${explicitDeviceQuery}” 匹配到多台设备，请指明具体的 deviceId：`,
+        ...matched.matches.map((m) => `- ${m.label ? `${m.label} ` : ''}[deviceId=${m.deviceId}]`),
+      ].join('\n'))
+    }
+    if (matched.status === 'matched' && matched.kind === 'paired-node') {
+      return { target: null, resolvedDeviceId: matched.deviceId, resolvedOrigin: matched.origin }
+    }
+    const resolvedId = matched.status === 'matched' ? matched.deviceId : explicitDeviceQuery
+    const onDevice = known.filter((target) => target.deviceId === resolvedId)
+    if (onDevice.length === 0) return { target: null, resolvedDeviceId: resolvedId }
+    const runner = str(args.runner)
+    const workspace = str(args.workspace)
+    const matching = onDevice.filter((target) =>
+      (!runner || target.runner === runner) && (!workspace || target.workspace === workspace))
+    if (matching.length === 1) {
+      const [target] = matching
+      const model = str(args.model)
+      if (model && target.model && model !== target.model) {
+        throw new Error(`设备 ${target.deviceId} 只批准了模型 ${target.model}，请去掉 model 参数或改用它。`)
+      }
+      return { target, resolvedDeviceId: target.deviceId }
+    }
+    throw new Error([
+      matching.length === 0 ? '没有符合条件的目录和执行器，已知可用的有：' : '有多个可用的目录或执行器，请指明 device_id、workspace 和 runner：',
+      ...onDevice.map(formatPodWorkerTarget),
+    ].join('\n'))
   }
+
+  // No explicit device: honor the thread's active execution device if set.
+  if (activeExecutionDevice) {
+    if (activeExecutionDevice.kind === 'paired-node') {
+      return {
+        target: null,
+        resolvedDeviceId: activeExecutionDevice.deviceId,
+        resolvedOrigin: activeExecutionDevice.origin,
+      }
+    }
+    const onDevice = known.filter((target) => target.deviceId === activeExecutionDevice.deviceId)
+    if (onDevice.length === 0) {
+      throw new Error(`当前对话已绑定设备 ${activeExecutionDevice.label ?? activeExecutionDevice.deviceId} [deviceId=${activeExecutionDevice.deviceId}]，但未在 Pod 上发现可用目录，请重新切换执行设备或确认 worker 已登记。`)
+    }
+    const explicitRunner = str(args.runner)
+    const explicitWorkspace = str(args.workspace)
+    // Only apply stored workspace/runner defaults when they still match an approved target.
+    const defaultRunner = explicitRunner
+      ?? (activeExecutionDevice.runner && onDevice.some((t) => t.runner === activeExecutionDevice.runner)
+        ? activeExecutionDevice.runner
+        : undefined)
+    const defaultWorkspace = explicitWorkspace
+      ?? (activeExecutionDevice.workspace && onDevice.some((t) => t.workspace === activeExecutionDevice.workspace)
+        ? activeExecutionDevice.workspace
+        : undefined)
+    const matching = onDevice.filter((target) =>
+      (!defaultRunner || target.runner === defaultRunner) && (!defaultWorkspace || target.workspace === defaultWorkspace))
+    if (matching.length === 1) {
+      const [target] = matching
+      const model = str(args.model)
+      if (model && target.model && model !== target.model) {
+        throw new Error(`设备 ${target.deviceId} 只批准了模型 ${target.model}，请去掉 model 参数或改用它。`)
+      }
+      return { target, resolvedDeviceId: target.deviceId }
+    }
+    throw new Error([
+      matching.length === 0 ? '没有符合条件的目录和执行器，已知可用的有：' : '当前绑定设备有多个可用的目录或执行器，请指明 workspace 和 runner：',
+      ...onDevice.map(formatPodWorkerTarget),
+    ].join('\n'))
+  }
+
+  if (known.length === 0) return { target: null }
+  const { nodes } = await client.discoverExecutionNodes().catch(() => ({ nodes: [] as DiscoveredExecutionNode[] }))
+  if (nodes.some((node) => node.online && !node.isCloud && node.runners.length > 0)) return { target: null }
   const runner = str(args.runner)
   const workspace = str(args.workspace)
-  const matching = onDevice.filter((target) =>
+  const matching = known.filter((target) =>
     (!runner || target.runner === runner) && (!workspace || target.workspace === workspace))
   if (matching.length === 1) {
     const [target] = matching
     const model = str(args.model)
-    // The worker would only block the task later, when nobody is looking at this answer any more.
     if (model && target.model && model !== target.model) {
       throw new Error(`设备 ${target.deviceId} 只批准了模型 ${target.model}，请去掉 model 参数或改用它。`)
     }
-    return target
+    return { target, resolvedDeviceId: target.deviceId }
   }
   throw new Error([
     matching.length === 0 ? '没有符合条件的目录和执行器，已知可用的有：' : '有多个可用的目录或执行器，请指明 device_id、workspace 和 runner：',
-    ...onDevice.map(formatPodWorkerTarget),
+    ...known.map(formatPodWorkerTarget),
   ].join('\n'))
 }
 
@@ -407,10 +523,92 @@ export async function executeTaskManagementTool(
       return lines.join('\n')
     }
 
+    if (name === 'switch_execution_device') {
+      const deviceQuery = str(args.device) ?? str(args.device_id) ?? str(args.deviceId)
+      if (!deviceQuery) return '缺少目标设备参数 device。'
+      if (isResetExecutionDeviceQuery(deviceQuery)) {
+        await ctx.setExecutionDevice?.(null)
+        return '已切回默认自动选择执行设备。'
+      }
+      const [{ nodes }, { targets: workers }] = await Promise.all([
+        client.discoverExecutionNodes().catch(() => ({ nodes: [] as DiscoveredExecutionNode[] })),
+        readPodWorkerTargets(podWorkers),
+      ])
+      const matched = matchExecutionDevice(deviceQuery, { workers, nodes })
+      if (matched.status === 'not_found') {
+        const available = [
+          ...nodes.map((node) => `- ${node.label} [deviceId=${node.deviceId}]`),
+          ...workers.map(formatPodWorkerTarget),
+        ]
+        return [
+          `未找到匹配“${deviceQuery}”的执行设备。`,
+          ...(available.length > 0 ? ['当前可见设备：', ...available] : ['当前没有可用的执行设备。']),
+        ].join('\n')
+      }
+      if (matched.status === 'ambiguous') {
+        return [
+          `“${deviceQuery}” 匹配到多台设备，请指明具体 deviceId：`,
+          ...matched.matches.map((m) => `- ${m.label ? `${m.label} ` : ''}[deviceId=${m.deviceId}] (${m.kind === 'pod-worker' ? 'xpod worker' : '已配对设备'})`),
+        ].join('\n')
+      }
+      const requestedWorkspace = str(args.workspace)
+      const requestedRunner = str(args.runner)
+      if (matched.kind === 'pod-worker') {
+        const matchingTargets = matched.workerTargets.filter((target) =>
+          (!requestedWorkspace || target.workspace === requestedWorkspace)
+          && (!requestedRunner || target.runner === requestedRunner))
+        const defaultTarget = matchingTargets.length === 1
+          ? matchingTargets[0]
+          : matched.workerTargets.length === 1 && !requestedWorkspace && !requestedRunner
+            ? matched.workerTargets[0]
+            : undefined
+        const nextDevice: ThreadExecutionDevice = {
+          kind: 'pod-worker',
+          deviceId: matched.deviceId,
+          ...(matched.label ? { label: matched.label } : {}),
+          ...(defaultTarget?.workspace ? { workspace: defaultTarget.workspace } : requestedWorkspace ? { workspace: requestedWorkspace } : {}),
+          ...(defaultTarget?.runner ? { runner: defaultTarget.runner } : requestedRunner ? { runner: requestedRunner } : {}),
+          updatedAt: new Date().toISOString(),
+        }
+        await ctx.setExecutionDevice?.(nextDevice)
+        const online = matched.workerTargets.some((target) => isPodWorkerRunning(target) === true)
+        const statusLabel = matched.workerTargets.every((target) => isPodWorkerRunning(target) === undefined)
+          ? '无法探测是否在线'
+          : online ? '在线' : '可能离线（任务会等它上线）'
+        return [
+          `已将当前对话的执行设备切换为：${matched.label ? `${matched.label} ` : ''}[deviceId=${matched.deviceId}]（xpod worker · ${statusLabel}）`,
+          '可用工作区与执行器：',
+          ...matched.workerTargets.map(formatPodWorkerTarget),
+        ].join('\n')
+      }
+      const nextDevice: ThreadExecutionDevice = {
+        kind: 'paired-node',
+        deviceId: matched.deviceId,
+        ...(matched.label ? { label: matched.label } : {}),
+        ...(matched.origin ? { origin: matched.origin } : {}),
+        ...(requestedWorkspace ? { workspace: requestedWorkspace } : matched.node.workspace ? { workspace: matched.node.workspace } : {}),
+        ...(requestedRunner ? { runner: requestedRunner } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      await ctx.setExecutionDevice?.(nextDevice)
+      return [
+        `已将当前对话的执行设备切换为：${matched.label ? `${matched.label} ` : ''}[deviceId=${matched.deviceId}]（已配对设备 · ${matched.node.online ? '在线' : '离线'}）`,
+        ...(matched.node.workspace ? [`- 默认工作区: ${matched.node.workspace}`] : []),
+        ...(matched.node.runners.length > 0 ? [`- 可用执行器: ${matched.node.runners.join(', ')}`] : []),
+      ].join('\n')
+    }
+
     if (name === 'dispatch_task') {
       const instruction = str(args.instruction) ?? str(args.prompt)
       if (!instruction) return '缺少任务执行指令 instruction。'
-      const target = podWorkers ? await choosePodWorkerTarget(args, client, podWorkers) : null
+      const selection = podWorkers
+        ? await choosePodWorkerTarget(args, client, podWorkers, ctx.activeExecutionDevice)
+        : {
+            target: null,
+            resolvedDeviceId: str(args.device_id) ?? str(args.deviceId) ?? ctx.activeExecutionDevice?.deviceId,
+            resolvedOrigin: str(args.origin) ?? ctx.activeExecutionDevice?.origin,
+          }
+      const target = selection.target
       if (podWorkers && target) {
         const { id } = await (ctx.dispatchToPodWorker ?? createPodWorkerTurnDispatcher())(podWorkers, {
           instruction,
@@ -424,7 +622,7 @@ export async function executeTaskManagementTool(
         return [
           '任务已写入 Pod，等待设备接收（设备在线时通常十几秒内开始）：',
           `- task_id: ${id}`,
-          `- 设备: ${target.deviceId}${isPodWorkerRunning(target) === false ? '（可能离线，任务会等它上线）' : ''}`,
+          `- 设备: ${target.deviceLabel ? `${target.deviceLabel} [${target.deviceId}]` : target.deviceId}${isPodWorkerRunning(target) === false ? '（可能离线，任务会等它上线）' : ''}`,
           `- 执行器: ${target.runner ?? '由设备决定'}`,
           `- 工作区: ${target.workspace}`,
           '尚未确认设备已开始，请用 get_task_result 查询。',
@@ -437,12 +635,12 @@ export async function executeTaskManagementTool(
       const task: DispatchBootstrapTaskInput = {
         instruction,
         title: str(args.title),
-        deviceId: str(args.device_id) ?? str(args.deviceId),
-        runner: str(args.runner),
-        workspace: str(args.workspace),
+        deviceId: selection.resolvedDeviceId,
+        runner: str(args.runner) ?? (ctx.activeExecutionDevice?.deviceId === selection.resolvedDeviceId ? ctx.activeExecutionDevice?.runner : undefined),
+        workspace: str(args.workspace) ?? (ctx.activeExecutionDevice?.deviceId === selection.resolvedDeviceId ? ctx.activeExecutionDevice?.workspace : undefined),
         role,
         model: str(args.model),
-        origin: str(args.origin),
+        origin: selection.resolvedOrigin,
       }
       const result = await (ctx.dispatch ?? createTurnDispatcher())(client, ctx.webId, task)
       return [

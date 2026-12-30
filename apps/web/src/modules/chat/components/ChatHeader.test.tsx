@@ -8,6 +8,8 @@ const mockSelectChat = vi.fn()
 const mockUpdateChat = vi.fn()
 const mockUpdateAgentProfile = vi.fn()
 const mockUpdateAgentModel = vi.fn()
+const mockUpdateThread = vi.fn()
+const mockSessionFetch = vi.fn()
 const mockRefreshContact = vi.fn().mockResolvedValue(undefined)
 const mockRefreshAgent = vi.fn().mockResolvedValue(undefined)
 const mockToast = vi.fn()
@@ -41,6 +43,17 @@ vi.mock('@/providers/solid-session-context', () => ({
       info: {
         webId: 'https://user.example/profile/card#me',
       },
+      fetch: (...args: unknown[]) => mockSessionFetch(...args),
+    },
+  }),
+}))
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => ({
+    db: {
+      getDialect: () => ({
+        getPodUrl: () => 'https://user.example/',
+      }),
     },
   }),
 }))
@@ -154,6 +167,10 @@ vi.mock('../collections', () => ({
     },
     updateAgentModel: {
       mutateAsync: mockUpdateAgentModel,
+      isPending: false,
+    },
+    updateThread: {
+      mutateAsync: mockUpdateThread,
       isPending: false,
     },
   }),
@@ -799,5 +816,100 @@ describe('ChatHeader', () => {
 
     expect(screen.getByText('外部群聊')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '邀请进群' })).not.toBeInTheDocument()
+  })
+
+  it('renders 执行设备 selector on both mobile and desktop and persists selection to thread metadata', async () => {
+    mockUpdateThread.mockReset()
+    mockUpdateThread.mockResolvedValue(undefined)
+    mockUpdateAgentModel.mockResolvedValue(undefined)
+    mockSessionFetch.mockReset()
+    mockSessionFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === 'https://user.example/.data/worker/-/sparql') {
+        return Response.json({
+          results: {
+            bindings: [
+              {
+                target: { type: 'uri', value: 'https://user.example/.data/worker/t1.ttl#t' },
+                device: { type: 'literal', value: 'worker-mini' },
+                label: { type: 'literal', value: 'GBB’s Mac mini' },
+                workspace: { type: 'uri', value: 'https://user.example/workspaces/linx/' },
+                runner: { type: 'literal', value: 'acp:codex' },
+                modified: { type: 'literal', value: new Date().toISOString() },
+              },
+            ],
+          },
+        })
+      }
+      return new Response('', { status: 404 })
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-1',
+      selectedThreadId: 'thread-1',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'thread-1',
+        title: '默认话题',
+        metadata: { keep: 'yes' },
+      }],
+    })
+
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      const { rerender } = render(<ChatHeader />)
+      requestConditions(rerender)
+
+      // Visible on compact/mobile viewport (even though 在哪里运行 is hidden).
+      expect(screen.queryByLabelText('在哪里运行')).not.toBeInTheDocument()
+      const select = screen.getByLabelText('执行设备')
+      expect(select).toBeInTheDocument()
+      expect(select.className).toContain('max-md:h-11')
+
+      await waitFor(() => {
+        expect(screen.getByRole('option', { name: 'GBB’s Mac mini（在线）' })).toBeInTheDocument()
+      })
+
+      fireEvent.change(select, { target: { value: 'worker-mini' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+      await waitFor(() => {
+        expect(mockUpdateThread).toHaveBeenCalledWith({
+          id: 'thread-1',
+          data: {
+            metadata: expect.objectContaining({
+              keep: 'yes',
+              execution_device: expect.objectContaining({
+                kind: 'pod-worker',
+                deviceId: 'worker-mini',
+                label: 'GBB’s Mac mini',
+              }),
+            }),
+          },
+        })
+      })
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+    }
   })
 })

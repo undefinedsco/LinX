@@ -35,6 +35,12 @@ import {
   type SolidDatabase,
 } from '@undefineds.co/models'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import {
+  formatExecutionDeviceSummary,
+  readThreadExecutionDevice,
+  writeThreadExecutionDeviceMetadata,
+  type ThreadExecutionDevice,
+} from '../../domain/execution-device'
 import { formatSecretarySkillsPromptSection, isDefaultSecretaryChatId } from '@/lib/data/secretary-skills'
 import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn-cards'
 import { formatErrorForUser } from '@/lib/user-facing-errors'
@@ -1892,25 +1898,31 @@ export class LocalChatKitService {
         yield { type: 'thread.item.done', item: assistantItem }
         return
       } else {
+        const activeExecutionDevice = readThreadExecutionDevice(thread.metadata)
         const serverRuntimeSelected = (agentConfig?.aiRuntimeLocation ?? DEFAULT_AGENT_AI_RUNTIME_LOCATION) === 'server'
-        const workerCheck = hostedChatKitTarget && platformModel && !serverRuntimeSelected
+        const workerCheck = !activeExecutionDevice && hostedChatKitTarget && platformModel && !serverRuntimeSelected
           ? await this.checkPodWorkerPresence(hostedChatKitTarget.podUrl)
           : null
         const canTryHostedChatKit = Boolean(
-          hostedChatKitTarget
+          !activeExecutionDevice
+          && hostedChatKitTarget
           && platformModel
           && (serverRuntimeSelected || workerCheck?.status === 'absent'),
         )
-        if (!canTryHostedChatKit && hostedChatKitTarget && platformModel && workerCheck) {
+        if (!canTryHostedChatKit && hostedChatKitTarget && platformModel && (activeExecutionDevice || workerCheck)) {
           console.info('[LocalChatKitService] Keeping turn on local tool loop', {
             route: 'chat_completions_local',
             origin: hostedChatKitTarget.origin,
-            reason: workerCheck.status === 'present' ? 'pod_worker_present' : 'pod_worker_check_failed',
-            ...(workerCheck.status === 'unknown' ? {
+            reason: activeExecutionDevice
+              ? 'execution_device_selected'
+              : workerCheck?.status === 'present' ? 'pod_worker_present' : 'pod_worker_check_failed',
+            ...(workerCheck?.status === 'unknown' ? {
               errorKind: workerCheck.reason,
               ...(workerCheck.httpStatus !== undefined ? { status: workerCheck.httpStatus } : {}),
-            } : {
+            } : workerCheck ? {
               source: workerCheck.source,
+            } : {
+              deviceId: activeExecutionDevice?.deviceId,
             }),
           })
         }
@@ -2115,6 +2127,11 @@ export class LocalChatKitService {
             messages: requestMessages,
             context,
             enablePodDiskTools,
+            onExecutionDeviceChanged: async (device) => {
+              thread.metadata = writeThreadExecutionDeviceMetadata(thread.metadata, device)
+              thread.updated_at = nowTimestamp()
+              await enqueueSaveThread(thread, 'executionDevice', true)
+            },
             onDelta: (deltaText, nextAnnotations) => {
               fullText += deltaText
               annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
@@ -2176,6 +2193,11 @@ export class LocalChatKitService {
             messages: requestMessages,
             context,
             enablePodDiskTools,
+            onExecutionDeviceChanged: async (device) => {
+              thread.metadata = writeThreadExecutionDeviceMetadata(thread.metadata, device)
+              thread.updated_at = nowTimestamp()
+              await enqueueSaveThread(thread, 'executionDevice', true)
+            },
             onDelta: (deltaText, nextAnnotations) => {
               fullText += deltaText
               annotations = mergeChatKitAnnotations(annotations, nextAnnotations)
@@ -3383,6 +3405,7 @@ export class LocalChatKitService {
     messages: ModelMessage[]
     context: StoreContext
     enablePodDiskTools: boolean
+    onExecutionDeviceChanged?: (device: ThreadExecutionDevice | null) => Promise<void> | void
     onDelta: (deltaText: string, annotations: ChatKitAnnotation[]) => void
     openStream: (
       messages: ModelMessage[],
@@ -3494,6 +3517,8 @@ export class LocalChatKitService {
               podRootUri: resolveCurrentPodBaseUrl(this.db),
               authFetch: this.authFetch,
               apiOrigin: this.resolveRuntimeBaseUrl().replace(/\/v1\/?$/u, ''),
+              activeExecutionDevice: readThreadExecutionDevice(input.thread.metadata),
+              setExecutionDevice: input.onExecutionDeviceChanged,
             })
           : isPodFileTool(call.name)
             ? await this.executePodFileToolCall(input.thread, { name: call.name, arguments: parsedArgs }, input.context)
@@ -4239,7 +4264,11 @@ export class LocalChatKitService {
 
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
-      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - dispatch_task：向已配对的设备或 xpod worker 派发真实可执行的后台任务（可通过 runner 指定任意该设备可用的执行器）。派给 xpod worker 的任务，审批和登录卡片会直接出现在当前对话，结束后结果会自动发回，不要让用户去别处查看；用户说“重试”时，先用 list_tasks 和 get_task_result 取回原指令、设备、工作区和执行器，再照原样重新派发，不要凭标题改写。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果 list_devices 没有列出任何设备，先告诉用户当前查的是哪个空间（照抄工具返回的完整地址），请他核对电脑上的 xpod worker 是否登录了同一个空间；只有要接入新的工作站时，才引导到「设备与后台任务」或 /device 扫码配对。`
+      systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - switch_execution_device：切换当前对话绑定的执行设备（支持 deviceId、可读名称如 "mini"，或 "auto" / "default" 切回默认自动选择）。当用户说“切到 mini 跑”“换到某台电脑”“切回默认”时，直接调用 list_devices / switch_execution_device 完成切换。\n   - dispatch_task：向已配对的设备或 xpod worker 派发真实可执行的后台任务（可通过 runner 指定任意该设备可用的执行器）。派给 xpod worker 的任务，审批和登录卡片会直接出现在当前对话，结束后结果会自动发回，不要让用户去别处查看；用户说“重试”时，先用 list_tasks 和 get_task_result 取回原指令、设备、工作区和执行器，再照原样重新派发，不要凭标题改写。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果 list_devices 没有列出任何设备，先告诉用户当前查的是哪个空间（照抄工具返回的完整地址），请他核对电脑上的 xpod worker 是否登录了同一个空间；只有要接入新的工作站时，才引导到「设备与后台任务」或 /device 扫码配对。`
+      const activeExecutionDevice = readThreadExecutionDevice(thread.metadata)
+      if (activeExecutionDevice) {
+        systemPrompt = `${systemPrompt}\n\n## 当前对话已绑定的执行设备\n- ${formatExecutionDeviceSummary(activeExecutionDevice)}\n未指定其他设备时，dispatch_task 会默认派往这台设备。若用户要求切换或取消绑定，调用 switch_execution_device。`
+      }
       if (isDefaultSecretaryChatId(chatId)) {
         systemPrompt = `${systemPrompt}\n\n${formatSecretarySkillsPromptSection({ podBaseUrl })}`
       }

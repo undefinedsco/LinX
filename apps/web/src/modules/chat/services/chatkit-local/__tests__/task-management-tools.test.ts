@@ -16,6 +16,7 @@ describe('Task management tools', () => {
     const toolNames = TASK_MANAGEMENT_TOOLS.map((t) => t.function.name)
     expect(toolNames).toEqual([
       'list_devices',
+      'switch_execution_device',
       'dispatch_task',
       'list_tasks',
       'get_task_result',

@@ -52,6 +52,7 @@ export interface PodWorkerTask {
 /** A place that takes Tasks: announced by the worker itself, or known from a Task it answered. */
 export interface PodWorkerTarget {
   deviceId: string
+  deviceLabel?: string
   workspace: string
   runner?: string
   /** The only model the owner approved there, when they chose one. */
@@ -186,12 +187,13 @@ SELECT ?execution ?parent WHERE {
 
   private async listAnnouncedTargets(): Promise<PodWorkerTarget[]> {
     const query = `${PREFIXES}
-SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
+SELECT ?target ?device ?label ?workspace ?runner ?model ?modified WHERE {
   ?target a udfs:WorkerTarget ;
     udfs:executionDeviceId ?device ;
     udfs:workspace ?workspace ;
     udfs:runner ?runner ;
     dcterms:modified ?modified .
+  OPTIONAL { ?target dcterms:title ?label . }
   OPTIONAL { ?target udfs:model ?model . }
 } ORDER BY DESC(?modified)`
     const targets: PodWorkerTarget[] = []
@@ -199,6 +201,7 @@ SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
       if (!row.device?.value || !row.workspace?.value || !row.runner?.value || !row.modified?.value) continue
       targets.push({
         deviceId: row.device.value,
+        ...(row.label?.value ? { deviceLabel: row.label.value } : {}),
         workspace: row.workspace.value,
         runner: row.runner.value,
         ...(row.model?.value ? { model: row.model.value } : {}),
