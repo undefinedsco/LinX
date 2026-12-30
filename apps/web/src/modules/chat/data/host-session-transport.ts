@@ -253,8 +253,10 @@ export class HostTransportUnavailableError extends Error {
 const textEncoder = new TextEncoder()
 
 /**
- * Splits a JSON string into UTF-8-safe string slices whose UTF-8 byte length
- * never exceeds `chunkSizeBytes`, wrapped in `xpod#527` `{ type: 'chunk', id, seq, total, data }`.
+ * Splits a JSON string into UTF-8-safe string slices whose FULL JSON-encoded
+ * `{ type: 'chunk', id, seq, total, data }` envelope never exceeds
+ * `chunkSizeBytes` UTF-8 bytes (accounting for `JSON.stringify` escaping of
+ * quotes, backslashes, newlines, and control characters).
  */
 export function splitRpcPayloadIntoFrames(
   id: string,
@@ -265,18 +267,22 @@ export function splitRpcPayloadIntoFrames(
   if (totalBytes <= chunkSizeBytes) {
     return [serializedJson]
   }
+  const probeEnvelopeBytes = textEncoder.encode(
+    JSON.stringify(HOST_WEBRTC_WIRE.encodeChunkFrame(id, 999_999, 999_999, '')),
+  ).byteLength
+  const maxEscapedDataBytes = Math.max(1, chunkSizeBytes - probeEnvelopeBytes)
   const slices: string[] = []
   let current = ''
-  let currentBytes = 0
+  let currentEscapedBytes = 0
   for (const ch of serializedJson) {
-    const chBytes = textEncoder.encode(ch).byteLength
-    if (currentBytes > 0 && currentBytes + chBytes > chunkSizeBytes) {
+    const escapedChBytes = Math.max(1, textEncoder.encode(JSON.stringify(ch)).byteLength - 2)
+    if (currentEscapedBytes > 0 && currentEscapedBytes + escapedChBytes > maxEscapedDataBytes) {
       slices.push(current)
       current = ch
-      currentBytes = chBytes
+      currentEscapedBytes = escapedChBytes
     } else {
       current += ch
-      currentBytes += chBytes
+      currentEscapedBytes += escapedChBytes
     }
   }
   if (current.length > 0) slices.push(current)

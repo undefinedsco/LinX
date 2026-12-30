@@ -161,6 +161,36 @@ describe('host-session-transport (xpod#527 wire schema)', () => {
     expect(JSON.parse(assembled!).result.text).toBe(bigText)
   })
 
+  it('keeps every serialized chunk frame <= 49_152 UTF-8 bytes even for worst-case 60 KiB quotes/backslashes/newlines', () => {
+    const encoder = new TextEncoder()
+    const escapedHeavy = '"\\\n\r\t'.repeat(12_000)
+    const serialized = JSON.stringify({
+      type: 'rpc_response',
+      id: 'escaped-1',
+      ok: true,
+      result: { text: escapedHeavy },
+    })
+    expect(encoder.encode(serialized).byteLength).toBeGreaterThan(60 * 1024)
+
+    const frames = splitRpcPayloadIntoFrames('escaped-1', serialized)
+    expect(frames.length).toBeGreaterThan(1)
+    for (const frame of frames) {
+      expect(encoder.encode(frame).byteLength).toBeLessThanOrEqual(HOST_WEBRTC_WIRE.CHUNK_SIZE_BYTES)
+    }
+
+    const reassembler = new HostRpcChunkReassembler()
+    let assembled: string | null = null
+    for (const raw of frames) {
+      const parsed = HOST_WEBRTC_WIRE.decodeRpcFrame(JSON.parse(raw))
+      expect(parsed.kind).toBe('chunk')
+      if (parsed.kind === 'chunk') {
+        assembled = reassembler.push(parsed)
+      }
+    }
+    expect(assembled).toBe(serialized)
+    expect(JSON.parse(assembled!).result.text).toBe(escapedHeavy)
+  })
+
   it('routes typed read_messages over WebRTC, reads hostCandidates, reuses connection, and skips relay', async () => {
     const createdPcs: FakePeerConnection[] = []
     const observedOutbound: Array<{ type: string; op: string; payload: Record<string, unknown> }> = []
