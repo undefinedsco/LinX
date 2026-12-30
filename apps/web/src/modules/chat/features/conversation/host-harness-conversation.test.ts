@@ -476,6 +476,20 @@ describe('createHostHarnessConversation', () => {
     })
     await expect(collectEvents(busyConversation.run(makeRequest()))).rejects.toThrow(HOST_HARNESS_SESSION_BUSY_MESSAGE)
 
+    const detailedBusyFetch = vi.fn(async () => jsonResponse({
+      error: { code: 'session_busy', message: 'Claude 远程托管进程正占用此会话' },
+    }, 409))
+    const detailedBusy = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: detailedBusyFetch } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+    })
+    await expect(collectEvents(detailedBusy.run(makeRequest()))).rejects.toMatchObject({
+      code: 'session_busy',
+      message: 'Claude 远程托管进程正占用此会话',
+    })
+
     const handoffFetch = vi.fn(async () => jsonResponse({ status: 'pending_handoff' }, 202))
     const handoffConversation = createHostHarnessConversation({
       baseConversation: createBaseConversation(),

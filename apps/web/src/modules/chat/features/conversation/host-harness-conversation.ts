@@ -416,7 +416,7 @@ function createContinuationError(params: {
       prompt,
       canFork: canFork ?? true,
       canTakeover: canTakeover ?? true,
-      message: HOST_HARNESS_SESSION_BUSY_MESSAGE,
+      message: message?.trim() || HOST_HARNESS_SESSION_BUSY_MESSAGE,
       status,
     })
   }

@@ -32,10 +32,12 @@ function describeContinuationBanner(error: HostHarnessContinuationError): {
 } {
   if (error.code === 'session_busy') {
     return {
-      title: '电脑端正在使用此会话，无法原地续聊',
+      title: '电脑端正在运行此会话，直接续聊会冲突',
       subtitle: error.canTakeover
-        ? '可 FORK 出新分支继续，或结束电脑端进程接管此会话。'
-        : '可用最近上下文新开分支继续对话，不影响电脑端当前窗口。',
+        ? '点「FORK 出来」基于当前上下文新开一条继续；点「杀掉接过来」会尝试结束电脑端进程（远程托管会话可能无法接管，建议直接 FORK）。'
+        : error.canFork
+          ? '电脑端远程托管/锁定中，无法直接接管，请点「FORK 出来」基于当前上下文新开分支继续。'
+          : error.message || '电脑端正在运行此会话，当前无法直接接管。',
       primaryResumeLabel: '重试',
     }
   }
@@ -44,6 +46,13 @@ function describeContinuationBanner(error: HostHarnessContinuationError): {
       title: '宿主机未在线，暂时无法续聊',
       subtitle: '确认电脑上已运行 xpod worker 后点重试。',
       primaryResumeLabel: '重试发送',
+    }
+  }
+  if (error.code === 'execution_failed') {
+    return {
+      title: '续聊或接管失败',
+      subtitle: error.message,
+      primaryResumeLabel: '重试',
     }
   }
   return {
@@ -69,25 +78,25 @@ export function ConversationBanner({
 
   if (kind === 'load-error') {
     return (
-      <div role="alert" className="mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm shadow-sm">
-        <span className="min-w-0 flex-1 break-words">{loadErrorMessage ?? '读不到这个聊天的消息。'}</span>
-        <Button size="sm" variant="outline" className="shrink-0 max-md:min-h-11 max-md:px-4" onClick={onRetryLoad}>重试</Button>
+      <div role="alert" className="mx-3 mt-3 flex shrink-0 flex-col gap-2.5 rounded-lg border bg-background/95 px-3 py-2.5 text-sm shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <span className="w-full min-w-0 break-words sm:flex-1">{loadErrorMessage ?? '读不到这个聊天的消息。'}</span>
+        <Button size="sm" variant="outline" className="self-start sm:shrink-0 sm:self-auto max-md:min-h-11 max-md:px-4" onClick={onRetryLoad}>重试</Button>
       </div>
     )
   }
   if (kind === 'matrix-authorization') return <MatrixAuthorizationBanner runtime={runtime} />
   if (kind === 'service-access') {
     return (
-      <div role="alert" className="mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 px-4 py-3 shadow-sm">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div role="alert" className="mx-3 mt-3 flex shrink-0 flex-col gap-2.5 rounded-xl border bg-background/95 px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 items-start gap-3 sm:flex-1">
           <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
-          <div className="min-w-0">
-            <p className="text-sm font-medium">允许 AI 服务读取模型配置</p>
-            <p className="text-xs text-muted-foreground">仅授权当前空间中的模型配置。授权后请重新发送刚才的消息。</p>
-            {runtime.serviceAccessError ? <p className="mt-1 text-xs text-destructive">{runtime.serviceAccessError}</p> : null}
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-sm font-medium">允许 AI 服务读取模型配置</p>
+            <p className="break-words text-xs text-muted-foreground">仅授权当前空间中的模型配置。授权后请重新发送刚才的消息。</p>
+            {runtime.serviceAccessError ? <p className="mt-1 break-words text-xs text-destructive">{runtime.serviceAccessError}</p> : null}
           </div>
         </div>
-        <Button size="sm" className="shrink-0 max-md:min-h-11 max-md:px-4" disabled={runtime.isGrantingServiceAccess} onClick={() => void runtime.grantServiceAccess().then(() => onSynchronize()).catch(() => undefined)}>
+        <Button size="sm" className="self-start sm:shrink-0 sm:self-auto max-md:min-h-11 max-md:px-4" disabled={runtime.isGrantingServiceAccess} onClick={() => void runtime.grantServiceAccess().then(() => onSynchronize()).catch(() => undefined)}>
           {runtime.isGrantingServiceAccess ? '正在授权…' : '允许并继续'}
         </Button>
       </div>
@@ -95,8 +104,8 @@ export function ConversationBanner({
   }
   if (kind === 'offline') {
     return (
-      <div role="alert" className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm shadow-sm">
-        <WifiOff className="size-4 shrink-0" /><span>网络已断开。现在发送会失败，连上后请重新发送。</span>
+      <div role="alert" className="mx-3 mt-3 flex shrink-0 items-start gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm shadow-sm sm:items-center">
+        <WifiOff className="mt-0.5 size-4 shrink-0 sm:mt-0" /><span className="min-w-0 break-words">网络已断开。现在发送会失败，连上后请重新发送。</span>
       </div>
     )
   }
@@ -106,8 +115,8 @@ export function ConversationBanner({
     const retryingMode = runtime.retryingHostSessionMode ?? null
     const busy = retryingMode !== null
     return (
-      <div role="alert" data-testid="host-session-continuation-banner" className="mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-background/95 px-4 py-3 shadow-sm">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <div role="alert" data-testid="host-session-continuation-banner" className="mx-3 mt-3 flex shrink-0 flex-col gap-2.5 rounded-xl border border-amber-500/30 bg-background/95 px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 items-start gap-2.5 sm:flex-1">
           {confirmingTakeover ? (
             <Zap className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           ) : error.canFork ? (
@@ -115,14 +124,14 @@ export function ConversationBanner({
           ) : (
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           )}
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-sm font-medium text-foreground">
               {confirmingTakeover ? HOST_SESSION_TAKEOVER_CONFIRM_TEXT : copy.title}
             </p>
-            {!confirmingTakeover && copy.subtitle ? <p className="mt-0.5 text-xs text-muted-foreground">{copy.subtitle}</p> : null}
+            {!confirmingTakeover && copy.subtitle ? <p className="mt-0.5 break-words text-xs text-muted-foreground">{copy.subtitle}</p> : null}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           {confirmingTakeover ? (
             <>
               <Button
@@ -207,11 +216,11 @@ export function ConversationBanner({
     return (
       <div
         role={runtime.reconnectStatus === 'error' ? 'alert' : 'status'}
-        className="mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm shadow-sm"
+        className="mx-3 mt-3 flex shrink-0 flex-col gap-2.5 rounded-lg border bg-background/95 px-3 py-2.5 text-sm shadow-sm sm:flex-row sm:items-center sm:justify-between"
       >
-        <span className="min-w-0 flex-1 break-words">{runtime.reconnectStatus === 'syncing' ? '连接已恢复，正在同步最新消息…' : '连接已恢复，但消息同步失败。'}</span>
+        <span className="w-full min-w-0 break-words sm:flex-1">{runtime.reconnectStatus === 'syncing' ? '连接已恢复，正在同步最新消息…' : '连接已恢复，但消息同步失败。'}</span>
         {runtime.reconnectStatus === 'error' ? (
-          <Button size="sm" variant="outline" className="shrink-0 max-md:min-h-11 max-md:px-4" onClick={() => void onSynchronize()}>重试同步</Button>
+          <Button size="sm" variant="outline" className="self-start sm:shrink-0 sm:self-auto max-md:min-h-11 max-md:px-4" onClick={() => void onSynchronize()}>重试同步</Button>
         ) : null}
       </div>
     )
