@@ -8,7 +8,7 @@
  */
 
 import { useLiveQuery } from '@tanstack/react-db'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useIsFetching } from '@tanstack/react-query'
 import { useMemo, useSyncExternalStore } from 'react'
 import { getLiteral, getLiteralAll, getSolidDataset, getThing, getThingAll, getUrl, getUrlAll } from '@inrupt/solid-client'
 import {
@@ -98,6 +98,31 @@ const confirmedSecretaryChats = new WeakSet<SolidDatabase>()
 const completedChatListFetches = new WeakSet<SolidDatabase>()
 const chatListFetchListeners = new Set<() => void>()
 const linxWelcomeListeners = new Set<() => void>()
+let chatCollectionRebinding = false
+const chatCollectionRebindListeners = new Set<() => void>()
+
+function setChatCollectionRebinding(next: boolean): void {
+  if (chatCollectionRebinding === next) return
+  chatCollectionRebinding = next
+  chatCollectionRebindListeners.forEach((listener) => {
+    try {
+      listener()
+    } catch (error) {
+      console.warn('[chatOps] Chat collection rebind listener failed:', error)
+    }
+  })
+}
+
+function subscribeChatCollectionRebind(listener: () => void): () => void {
+  chatCollectionRebindListeners.add(listener)
+  return () => {
+    chatCollectionRebindListeners.delete(listener)
+  }
+}
+
+export function isChatCollectionRebinding(): boolean {
+  return chatCollectionRebinding
+}
 
 function markChatListFetchedFromPod(db: SolidDatabase): void {
   if (completedChatListFetches.has(db)) return
@@ -2649,6 +2674,7 @@ export async function initializeChatCollections(db: SolidDatabase | null): Promi
   setLinxWelcomeInFlight(null)
   setDatabaseGetter(() => db)
 
+  setChatCollectionRebinding(true)
   try {
     await rebindPodCollections([
       {
@@ -2669,6 +2695,8 @@ export async function initializeChatCollections(db: SolidDatabase | null): Promi
       currentChatDatabase = null
     }
     throw error
+  } finally {
+    setChatCollectionRebinding(false)
   }
 }
 
@@ -2732,6 +2760,12 @@ export function useChatList(filters?: { search?: string }) {
     hasChatListFetchedFromPod,
     () => false,
   )
+  const isRebinding = useSyncExternalStore(
+    subscribeChatCollectionRebind,
+    isChatCollectionRebinding,
+    () => false,
+  )
+  const isFetchingChats = useIsFetching({ queryKey: ['chats'], exact: true }, queryClient) > 0
   const data = useMemo(() => {
     const rows = (query.data ?? []) as ChatRow[]
     const term = filters?.search?.trim().toLocaleLowerCase()
@@ -2739,7 +2773,15 @@ export function useChatList(filters?: { search?: string }) {
     return rows.filter((row) => [row.title, row.lastMessagePreview]
       .some((value) => value?.toLocaleLowerCase().includes(term)))
   }, [filters?.search, query.data])
-  return { ...query, data, hasFetchedFromPod, error: null, refetch: () => chatCollection.fetch({ refetch: true }) }
+  return {
+    ...query,
+    data,
+    hasFetchedFromPod,
+    isRebinding,
+    isFetching: isFetchingChats,
+    error: null,
+    refetch: () => chatCollection.fetch({ refetch: true }),
+  }
 }
 
 /**

@@ -307,7 +307,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(selectThreadMock).not.toHaveBeenCalled()
     expect(screen.queryByText('正在准备默认助手')).toBeNull()
     expect(screen.getByText('ready app')).toBeTruthy()
-    expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats'] })
+    expect(invalidateQueriesMock).not.toHaveBeenCalledWith({ queryKey: ['chats'] })
 
     await act(async () => {
       resolveWelcome?.({ chatId: 'secretary-chat', created: true })
@@ -317,6 +317,31 @@ describe('PodCollectionsBootstrap', () => {
     expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats'] })
     expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats', 'secretary-chat', 'threads'] })
     expect(screen.getByText('ready app')).toBeTruthy()
+  })
+
+  it('does not re-run chat bootstrap when navigating between chat and non-chat routes, and skips invalidate when created is false', async () => {
+    const db = { id: 'db' }
+    window.history.replaceState({}, '', '/chat')
+    useSolidDatabaseMock.mockReturnValue({ db })
+    ensureLinxWelcomeMock.mockResolvedValue({ chatId: '__secretary__/index.ttl#this', threadId: 't1', created: false })
+
+    const { rerender } = render(<PodCollectionsBootstrap><div>app</div></PodCollectionsBootstrap>)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(initializeChatCollectionsMock).toHaveBeenCalledTimes(1)
+    expect(ensureLinxWelcomeMock).toHaveBeenCalledTimes(1)
+    expect(invalidateQueriesMock).not.toHaveBeenCalled()
+
+    window.history.replaceState({}, '', '/files')
+    rerender(<PodCollectionsBootstrap><div>app</div></PodCollectionsBootstrap>)
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(initializeChatCollectionsMock).toHaveBeenCalledTimes(1)
+    expect(ensureLinxWelcomeMock).toHaveBeenCalledTimes(1)
+    expect(subscribeFilesToPodMock).toHaveBeenCalledTimes(1)
   })
 
   it('waits for chat collection rebind before staging and persisting the default Secretary', async () => {

@@ -12,6 +12,12 @@ import { pickSendThread } from '../../domain/chat-threads'
 import { chatThreadRefsMatch, readActiveBranchSelections } from '../../domain/thread-selection'
 import { isSharedRoomChatRow } from '../../data/shared-room-runtime'
 import { resolveIsMultiSessionWorkerChat } from '../host-sessions/is-multi-session-worker'
+import {
+  buildHostHarnessCatalogChats,
+  findHostHarnessCatalogThread,
+  isCatalogOnlyHostHarnessChat,
+  useHostSessionsCatalog,
+} from '../host-sessions/host-harness-catalog'
 import { useSecretaryDraft } from './useSecretaryDraft'
 
 interface ScopedError { message: string; scopeKey: string; chatId: string }
@@ -27,7 +33,20 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectThread = useChatStore((state) => state.selectThread)
   const chatsQuery = useChatList()
-  const threadsQuery = useThreadList(selectedChatId || '', { enabled: Boolean(selectedChatId) })
+  const hostCatalog = useHostSessionsCatalog()
+  const chats = useMemo(() => {
+    const podChats = chatsQuery.data ?? []
+    const catalogChats = buildHostHarnessCatalogChats(hostCatalog.entries, podChats)
+    return catalogChats.length > 0 ? [...podChats, ...catalogChats] : podChats
+  }, [chatsQuery.data, hostCatalog.entries])
+  const activeChat = useMemo(
+    () => (selectedChatId ? chats.find((chat) => chat.id === selectedChatId) ?? null : null),
+    [chats, selectedChatId],
+  )
+  const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
+  const threadsQuery = useThreadList(selectedChatId || '', {
+    enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
+  })
   const refetchThreadsRef = useRef(threadsQuery.refetch)
   refetchThreadsRef.current = threadsQuery.refetch
   const mutations = useChatMutations()
@@ -64,16 +83,21 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
     creationAttemptRef.current += 1
   }, [selectedChatId])
 
-  const chats = chatsQuery.data
   const threads = useMemo(() => threadsQuery.data ?? [], [threadsQuery.data])
-  const activeChat = useMemo(() => selectedChatId && chats ? chats.find((chat) => chat.id === selectedChatId) ?? null : null, [chats, selectedChatId])
   // Shared rooms carry the owner's canonical thread IRI; they must not get a
   // fabricated local Thread row from the auto-create path. Use the same validated
   // reader as the rest of the app: after a reload the row's metadata comes back
   // from the Pod in its serialized shape.
   const isSharedRoom = Boolean(activeChat && isSharedRoomChatRow(activeChat))
-  const isMultiSessionWorker = resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary })
-  const activeThread = useMemo(() => selectedThreadId ? threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId)) ?? null : null, [selectedThreadId, threads])
+  const isMultiSessionWorker = isActiveCatalogOnly
+    || resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary })
+  const activeThread = useMemo(() => {
+    if (!selectedThreadId) return null
+    const podThread = threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId))
+    if (podThread) return podThread
+    if (!isActiveCatalogOnly) return null
+    return findHostHarnessCatalogThread(hostCatalog.entries, selectedChatId, selectedThreadId, activeChat)
+  }, [activeChat, hostCatalog.entries, isActiveCatalogOnly, selectedChatId, selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 
   useEffect(() => {
