@@ -13,6 +13,9 @@ import {
   writeCachedHostSessionMessages,
   type HostSessionMessageRecord,
 } from '../../data/host-session-api'
+import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
+import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
+import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 
 export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
@@ -32,31 +35,26 @@ export const DEFAULT_HOST_HARNESS_POLL_INTERVAL_MS = 2_000
 export const DEFAULT_HOST_HARNESS_POLL_TIMEOUT_MS = 180_000
 export const DEFAULT_HOST_HARNESS_MESSAGES_POLL_MS = 3_000
 
-const viteBaseUrl = typeof import.meta !== 'undefined' && typeof import.meta.env?.BASE_URL === 'string' && import.meta.env.BASE_URL
-  ? import.meta.env.BASE_URL
-  : '/'
-const assetBasePrefix = viteBaseUrl.endsWith('/') ? viteBaseUrl : `${viteBaseUrl}/`
-
 export interface HostHarnessIconEntry {
   readonly iconUrl: string
   readonly aliases: readonly string[]
 }
 
 /**
- * Single declarative map of host-harness identifiers to static square SVG icons.
+ * Single declarative map of host-harness identifiers to Vite-bundled square SVG icons.
  * Adding a new harness only requires adding an entry here.
  */
 export const HOST_HARNESS_ICON_MAP: readonly HostHarnessIconEntry[] = [
   {
-    iconUrl: `${assetBasePrefix}icons/harness-codex.svg`,
+    iconUrl: harnessCodexIconUrl,
     aliases: ['codex', 'codex-cli', 'openai-codex'],
   },
   {
-    iconUrl: `${assetBasePrefix}icons/harness-claude-code.svg`,
+    iconUrl: harnessClaudeCodeIconUrl,
     aliases: ['claude-code', 'claude code', 'claude_code', 'claude'],
   },
   {
-    iconUrl: `${assetBasePrefix}icons/harness-antigravity.svg`,
+    iconUrl: harnessAntigravityIconUrl,
     aliases: ['antigravity', 'anti-gravity'],
   },
 ] as const

@@ -64,6 +64,54 @@ function writeStore(storage: Storage, store: ChatListCacheStore): void {
   }
 }
 
+const LEGACY_HARNESS_ICON_KEYS: ReadonlyArray<readonly [string, string]> = [
+  ['/icons/harness-codex.svg', 'codex'],
+  ['icons/harness-codex.svg', 'codex'],
+  ['/icons/harness-claude-code.svg', 'claude-code'],
+  ['icons/harness-claude-code.svg', 'claude-code'],
+  ['/icons/harness-antigravity.svg', 'antigravity'],
+  ['icons/harness-antigravity.svg', 'antigravity'],
+]
+
+function isLegacyLinxLogoUrl(avatarUrl: string | null | undefined): boolean {
+  if (!avatarUrl) return false
+  const pathname = avatarUrl.split('?')[0].split('#')[0]
+  return (
+    pathname === 'linx-logo.png'
+    || pathname.endsWith('/linx-logo.png')
+    || pathname === 'linx-logo.svg'
+    || pathname.endsWith('/linx-logo.svg')
+  )
+}
+
+function resolveLegacyHarnessIconUrl(avatarUrl: string | null | undefined): string | null {
+  if (!avatarUrl) return null
+  const pathname = avatarUrl.split('?')[0].split('#')[0]
+  for (const [suffix, harnessId] of LEGACY_HARNESS_ICON_KEYS) {
+    if (pathname === suffix || pathname.endsWith(suffix)) {
+      return resolveHostHarnessIconUrl({ metadata: { harnessId } })
+    }
+  }
+  return null
+}
+
+function normalizeCachedAvatarUrl(entry: ChatListEntry): string | null | undefined {
+  if (entry.isProtected && isLegacyLinxLogoUrl(entry.avatarUrl)) {
+    return LINX_ASSISTANT_DEFAULT_AVATAR_URL
+  }
+  const upgradedLegacyHarness = resolveLegacyHarnessIconUrl(entry.avatarUrl)
+  if (upgradedLegacyHarness) return upgradedLegacyHarness
+  if (
+    !entry.avatarUrl
+    && !entry.isProtected
+    && entry.kind === 'assistant'
+    && entry.isMultiSessionWorker !== false
+  ) {
+    return resolveHostHarnessIconUrl({ title: entry.title })
+  }
+  return entry.avatarUrl
+}
+
 export function readChatListCache(
   webId: string | null | undefined,
   now: number = Date.now(),
@@ -84,17 +132,7 @@ export function readChatListCache(
   const valid = snapshot.entries
     .filter(isValidEntry)
     .map((entry) => {
-      const normalizedAvatarUrl = entry.isProtected && (
-        entry.avatarUrl === 'linx-logo.png'
-        || entry.avatarUrl?.endsWith('/linx-logo.png')
-      )
-        ? LINX_ASSISTANT_DEFAULT_AVATAR_URL
-        : !entry.avatarUrl
-          && !entry.isProtected
-          && entry.kind === 'assistant'
-          && entry.isMultiSessionWorker !== false
-          ? resolveHostHarnessIconUrl({ title: entry.title })
-          : entry.avatarUrl
+      const normalizedAvatarUrl = normalizeCachedAvatarUrl(entry)
       return {
         ...entry,
         ...(normalizedAvatarUrl !== undefined ? { avatarUrl: normalizedAvatarUrl } : {}),

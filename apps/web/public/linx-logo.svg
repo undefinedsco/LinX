@@ -1,1 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" rx="18" fill="#F7F4ED"/><path d="M43 20Q43 13 50 13Q57 13 57 20V72L50 87L43 72Z" transform="rotate(45 50 50)" fill="#2B2621"/><path d="M43 20Q43 13 50 13Q57 13 57 20V72L50 87L43 72Z" transform="rotate(-45 50 50)" fill="#563E84" stroke="#F7F4ED" stroke-width="4" stroke-linejoin="round"/></svg>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="pencilGradient" x1="264" y1="512" x2="760" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#563E84"/>
+      <stop offset="1" stop-color="#563E84"/>
+    </linearGradient>
+    <clipPath id="iconClip">
+      <rect x="80" y="80" width="864" height="864" rx="212" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#iconClip)">
+    <rect x="80" y="80" width="864" height="864" rx="212" fill="white" />
+    <g transform="translate(512 512)">
+      <g transform="rotate(-45)">
+        <rect
+          x="-24"
+          y="-40"
+          width="488"
+          height="80"
+          rx="22"
+          fill="white"
+          stroke="#050505"
+          stroke-width="10"
+        />
+        <path
+          d="M-220 0L-120 -72C-106 -83 -88 -88 -69 -88H-24C-4 -88 12 -72 12 -52V52C12 72 -4 88 -24 88H-69C-88 88 -106 83 -120 72L-220 0Z"
+          fill="white"
+          stroke="#050505"
+          stroke-width="10"
+          stroke-linejoin="round"
+        />
+        <path d="M-168 0L-92 -56" stroke="#050505" stroke-width="8" stroke-linecap="round" />
+        <path d="M-168 0L-92 56" stroke="#050505" stroke-width="8" stroke-linecap="round" />
+        <path d="M-118 0H-58" stroke="#050505" stroke-width="8" stroke-linecap="round" />
+        <circle cx="-112" cy="0" r="14" fill="white" stroke="#050505" stroke-width="8" />
+      </g>
+
+      <g transform="rotate(45)">
+        <rect x="-300" y="-48" width="116" height="96" rx="28" fill="#563E84" />
+        <rect x="-172" y="-48" width="484" height="96" fill="url(#pencilGradient)" />
+        <path d="M312 -48L428 0L312 48V-48Z" fill="url(#pencilGradient)" />
+        <rect x="-190" y="-48" width="18" height="96" rx="9" fill="white" />
+        <path
+          d="M322 -5L364 -20L350 0L364 20L322 5L286 0L322 -5Z"
+          fill="white"
+        />
+      </g>
+    </g>
+  </g>
+</svg>

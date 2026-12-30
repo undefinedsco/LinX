@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
+import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
+import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
@@ -183,18 +186,18 @@ describe('host-harness metadata helpers', () => {
     expect(resolveHostHarnessIconUrl({
       metadata: { protocols: { hostHarness: { harnessId: 'codex' } } },
       title: 'Custom Title',
-    })).toBe('/icons/harness-codex.svg')
+    })).toBe(harnessCodexIconUrl)
     expect(resolveHostHarnessIconUrl({
       metadata: JSON.stringify({ harnessName: 'Claude Code' }),
       title: 'Other',
-    })).toBe('/icons/harness-claude-code.svg')
+    })).toBe(harnessClaudeCodeIconUrl)
     expect(resolveHostHarnessIconUrl({
       metadata: { hostHarness: { harness: 'ANTIGRAVITY' } },
       title: 'Worker',
-    })).toBe('/icons/harness-antigravity.svg')
-    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Codex' })).toBe('/icons/harness-codex.svg')
-    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Claude Code' })).toBe('/icons/harness-claude-code.svg')
-    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Antigravity' })).toBe('/icons/harness-antigravity.svg')
+    })).toBe(harnessAntigravityIconUrl)
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Codex' })).toBe(harnessCodexIconUrl)
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Claude Code' })).toBe(harnessClaudeCodeIconUrl)
+    expect(resolveHostHarnessIconUrl({ metadata: null, title: 'Antigravity' })).toBe(harnessAntigravityIconUrl)
     expect(resolveHostHarnessIconUrl({ metadata: null, title: 'My Codex Notes' })).toBeNull()
     expect(resolveHostHarnessIconUrl({ metadata: {}, title: 'Unknown Tool' })).toBeNull()
     expect(resolveHostHarnessIconUrl(null)).toBeNull()

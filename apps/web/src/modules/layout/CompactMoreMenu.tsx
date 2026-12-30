@@ -20,6 +20,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
+import { useCompactMoreMenuExtras } from '@/components/layout/compact-more-menu-extras'
 import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
 import { formatShortVersion, getRunningBuildVersionInfo } from '@/lib/pwa/version-update'
 import type { MicroAppId } from './micro-app-registry'
@@ -46,6 +48,7 @@ export function CompactMoreMenu({
   onSignOut,
 }: CompactMoreMenuProps) {
   const { env } = usePwaEnvironment()
+  const { extras } = useCompactMoreMenuExtras()
   const runningVersionLabel = formatShortVersion(getRunningBuildVersionInfo()?.version)
 
   return (
@@ -55,14 +58,30 @@ export function CompactMoreMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-9 w-9 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground max-md:h-11 max-md:w-11"
+          className={cn(
+            'relative h-9 w-9 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground max-md:h-11 max-md:w-11',
+            extras?.active && 'text-primary',
+          )}
           aria-label="更多功能与设备"
           title="更多"
         >
           <MoreHorizontal className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          {extras?.active ? (
+            <span
+              data-testid="compact-more-active-dot"
+              aria-hidden="true"
+              className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary max-md:right-2 max-md:top-2"
+            />
+          ) : null}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-52" align="end" sideOffset={8}>
+        {extras?.content ? (
+          <>
+            {extras.content}
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         <DropdownMenuItem onSelect={() => onNavigate('contacts')} className="cursor-pointer">
           <Users className="mr-2 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           <span>联系人</span>

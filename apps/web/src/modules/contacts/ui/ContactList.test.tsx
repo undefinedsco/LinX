@@ -106,8 +106,8 @@ describe('ContactList', () => {
 
     const toolbar = screen.getByPlaceholderText('搜索联系人').parentElement?.parentElement
     expect(toolbar).toHaveClass('h-12')
-    expect(screen.getByPlaceholderText('搜索联系人')).toHaveClass('h-7')
-    expect(screen.getByRole('button', { name: '添加朋友、创建助手' })).toHaveClass('h-7', 'w-7')
+    expect(screen.getByPlaceholderText('搜索联系人')).toHaveClass('h-8')
+    expect(screen.getByRole('button', { name: '添加朋友、创建助手' })).toHaveClass('h-8', 'w-8')
     expect(toolbar).toHaveClass('border-b', 'border-border')
   })
 

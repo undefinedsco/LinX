@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import linxLogoUrl from '@/assets/linx-logo.png'
+import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
+import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
+import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
 import { projectChatListEntry } from '../../domain/chat-list-model'
 import { clearChatListCache, readChatListCache, writeChatListCache } from './chat-list-cache'
 
@@ -84,13 +88,19 @@ describe('chat-list-cache', () => {
     expect(readChatListCache(webId, 2_000)).toBeNull()
   })
 
-  it('normalizes legacy cached protected linx-logo.png avatarUrl to the vector SVG default', () => {
+  it('normalizes legacy cached protected linx-logo.png and linx-logo.svg avatarUrl to the Vite-bundled asset', () => {
     const webId = 'https://alice.example/profile/card#me'
-    const legacyProtected = makeEntry('chats/__secretary__', 'LinX 助手', {
+    const legacyProtectedPng = makeEntry('chats/__secretary__', 'LinX 助手', {
       kind: 'assistant',
       isProtected: true,
       starred: true,
       avatarUrl: '/linx-logo.png',
+    })
+    const legacyProtectedSvg = makeEntry('chats/__secretary_svg__', 'LinX 助手', {
+      kind: 'assistant',
+      isProtected: true,
+      starred: true,
+      avatarUrl: '/linx-logo.svg',
     })
     const regularPerson = makeEntry('chats/bob', 'Bob', {
       kind: 'person',
@@ -98,13 +108,14 @@ describe('chat-list-cache', () => {
       avatarUrl: '/linx-logo.png',
     })
 
-    writeChatListCache(webId, [legacyProtected, regularPerson], 1_000)
+    writeChatListCache(webId, [legacyProtectedPng, legacyProtectedSvg, regularPerson], 1_000)
     const loaded = readChatListCache(webId, 2_000)
-    expect(loaded?.[0]?.avatarUrl).toBe('/linx-logo.svg')
-    expect(loaded?.[1]?.avatarUrl).toBe('/linx-logo.png')
+    expect(loaded?.[0]?.avatarUrl).toBe(linxLogoUrl)
+    expect(loaded?.[1]?.avatarUrl).toBe(linxLogoUrl)
+    expect(loaded?.[2]?.avatarUrl).toBe('/linx-logo.png')
   })
 
-  it('upgrades cached harness entries with null avatarUrl to declarative harness SVG icons', () => {
+  it('upgrades cached harness entries with null or legacy unhashed icon URLs to Vite-bundled SVG icons', () => {
     const webId = 'https://alice.example/profile/card#me'
     const workerCodex = makeEntry('chats/codex', 'Codex', {
       kind: 'assistant',
@@ -121,18 +132,36 @@ describe('chat-list-cache', () => {
       isMultiSessionWorker: true,
       avatarUrl: null,
     })
+    const legacyCodex = makeEntry('chats/codex-legacy', 'Custom Codex Name', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: '/icons/harness-codex.svg',
+    })
+    const legacyClaude = makeEntry('chats/claude-legacy', 'Custom Claude Name', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: '/icons/harness-claude-code.svg',
+    })
+    const legacyAntigravity = makeEntry('chats/ag-legacy', 'Custom AG Name', {
+      kind: 'assistant',
+      isMultiSessionWorker: true,
+      avatarUrl: '/icons/harness-antigravity.svg',
+    })
     const regularAssistant = makeEntry('chats/regular', 'Codex', {
       kind: 'assistant',
       isMultiSessionWorker: false,
       avatarUrl: null,
     })
 
-    writeChatListCache(webId, [workerCodex, workerClaude, workerAntigravity, regularAssistant], 1_000)
+    writeChatListCache(webId, [workerCodex, workerClaude, workerAntigravity, legacyCodex, legacyClaude, legacyAntigravity, regularAssistant], 1_000)
     const loaded = readChatListCache(webId, 2_000)
-    expect(loaded?.[0]?.avatarUrl).toBe('/icons/harness-codex.svg')
-    expect(loaded?.[1]?.avatarUrl).toBe('/icons/harness-claude-code.svg')
-    expect(loaded?.[2]?.avatarUrl).toBe('/icons/harness-antigravity.svg')
-    expect(loaded?.[3]?.avatarUrl).toBeNull()
+    expect(loaded?.[0]?.avatarUrl).toBe(harnessCodexIconUrl)
+    expect(loaded?.[1]?.avatarUrl).toBe(harnessClaudeCodeIconUrl)
+    expect(loaded?.[2]?.avatarUrl).toBe(harnessAntigravityIconUrl)
+    expect(loaded?.[3]?.avatarUrl).toBe(harnessCodexIconUrl)
+    expect(loaded?.[4]?.avatarUrl).toBe(harnessClaudeCodeIconUrl)
+    expect(loaded?.[5]?.avatarUrl).toBe(harnessAntigravityIconUrl)
+    expect(loaded?.[6]?.avatarUrl).toBeNull()
   })
 
   it('clears a single account without touching others', () => {

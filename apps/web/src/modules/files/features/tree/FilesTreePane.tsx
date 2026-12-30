@@ -1,5 +1,5 @@
-import { FileText, FolderOpen, Search, X } from 'lucide-react'
-import { Input } from '@/components/ui/input'
+import { FileText, FolderOpen } from 'lucide-react'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
@@ -10,61 +10,6 @@ import { FilesAddMenu } from '../add/FilesAddMenu'
 import { FilesExplorerRow } from '../../ui/FilesExplorerRow'
 import { FilesBodySearchSection } from '../search/FilesBodySearchSection'
 import { useFilesBodySearch } from '../search/useFilesBodySearch'
-
-function TreeSearchHeader({
-  searchText,
-  searchPlaceholder,
-  clearSearchLabel,
-  onSearchTextChange,
-  addContainerUri,
-  addEntries,
-  addMenuOpen,
-  onAddMenuOpenChange,
-}: {
-  searchText: string
-  searchPlaceholder: string
-  clearSearchLabel: string
-  onSearchTextChange: (value: string) => void
-  addContainerUri: string | null
-  addEntries: FilesEntry[]
-  addMenuOpen: boolean
-  onAddMenuOpenChange: (open: boolean) => void
-}) {
-  return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3">
-      <div className="relative min-w-0 flex-1">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-        <Input
-          value={searchText}
-          onChange={(event) => onSearchTextChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') onSearchTextChange('')
-          }}
-          placeholder={searchPlaceholder}
-          aria-label={searchPlaceholder}
-          className="h-8 rounded-sm border-0 bg-muted/50 pl-8 pr-8 text-xs transition-colors hover:bg-muted/80 focus-visible:bg-background focus-visible:ring-1"
-        />
-        {searchText ? (
-          <button
-            type="button"
-            aria-label={clearSearchLabel}
-            title={clearSearchLabel}
-            onClick={() => onSearchTextChange('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 hover:bg-muted-foreground/20"
-          >
-            <X strokeWidth={1.5} className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
-      <FilesAddMenu
-        containerUri={addContainerUri}
-        entries={addEntries}
-        open={addMenuOpen}
-        onOpenChange={onAddMenuOpenChange}
-      />
-    </div>
-  )
-}
 
 function TreeSearchResultRow({
   entry,
@@ -132,19 +77,99 @@ export function FilesTreePane({ forceExpanded = false }: MicroAppPaneProps & { f
   const noBodyHits = bodySearch.hits.length === 0
 
   return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      {!forceExpanded ? (
-        <TreeSearchHeader
-          searchText={tree.searchText}
-          searchPlaceholder={tree.chrome.searchPlaceholder}
-          clearSearchLabel={tree.chrome.clearSearchLabel}
-          onSearchTextChange={tree.onSearchTextChange}
-          addContainerUri={tree.addContainerUri}
-          addEntries={tree.addEntries}
-          addMenuOpen={tree.addMenuOpen}
-          onAddMenuOpenChange={tree.onAddMenuOpenChange}
+    forceExpanded ? (
+      <div className="flex h-full flex-col bg-layout-list-item">
+        <ScrollArea className="flex-1">
+          {tree.searchActive ? (
+            <div className="py-1" role="tree" aria-label={tree.chrome.treeLabel}>
+              {tree.searchLoading ? (
+                <div className="px-4 py-3 text-sm text-muted-foreground">{tree.chrome.rootLoadingLabel}</div>
+              ) : tree.searchResults.length === 0 && noBodyHits && !bodySearch.isIndexing ? (
+                <div className="px-4 py-3 text-sm text-muted-foreground">
+                  {tree.chrome.emptySearchLabel(tree.searchText.trim())}
+                </div>
+              ) : tree.searchResults.map((entry) => (
+                <TreeSearchResultRow
+                  key={entry.uri}
+                  entry={entry}
+                  isSelected={false}
+                  podRootUri={tree.podRootUri}
+                  onOpen={() => tree.openSearchResult(entry)}
+                />
+              ))}
+              <FilesBodySearchSection query={tree.searchText} search={bodySearch} />
+            </div>
+          ) : (
+            <div className="w-full max-w-full overflow-hidden py-1" role="tree" aria-label={tree.chrome.treeLabel}>
+              {tree.rootLoading ? (
+                <TreeRootSkeleton label={tree.chrome.rootLoadingLabel} />
+              ) : tree.rootError ? (
+                <div className="px-4 py-3 text-sm text-destructive">{tree.chrome.rootErrorLabel}</div>
+              ) : explorer.rows.map((row) => {
+                if (row.kind === 'group') {
+                  return (
+                    <div key={row.id} role="presentation" className="px-3 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">
+                      {row.label}
+                    </div>
+                  )
+                }
+                if (row.kind !== 'entry') {
+                  return (
+                    <div
+                      key={row.id}
+                      role="treeitem"
+                      aria-level={row.depth + 1}
+                      className="flex h-7 items-center truncate px-2 text-xs text-muted-foreground"
+                      style={{ paddingLeft: `${28 + row.depth * 14}px` }}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                    </div>
+                  )
+                }
+                const entry = row.entry
+                const selected = tree.isEntrySelected(entry)
+                return (
+                  <FilesExplorerRow
+                    key={row.id}
+                    uri={entry.uri}
+                    name={row.label}
+                    iconKind={row.iconKind}
+                    depth={row.depth}
+                    expandable={row.expandable}
+                    expanded={row.expanded}
+                    selected={selected}
+                    focusable={selected || (!explorer.rows.some((candidate) => candidate.kind === 'entry' && tree.isEntrySelected(candidate.entry)) && firstEntryUri === row.id)}
+                    favorite={tree.isEntryFavorite(entry)}
+                    metadataWarning={row.metadataWarning}
+                    onToggle={() => explorer.toggleFolder(entry.uri)}
+                    onSelect={() => tree.activateEntry(entry)}
+                    onOpen={() => tree.activateEntry(entry)}
+                    onToggleFavorite={() => tree.toggleEntryFavorite(entry)}
+                    onKeyCommand={(key) => explorer.handleRowKeyDown(entry.uri, key)}
+                    renderContextMenu={() => null}
+                  />
+                )
+              })}
+            </div>
+          )}
+        </ScrollArea>
+      </div>
+    ) : (
+    <ListPaneShell
+      searchValue={tree.searchText}
+      onSearchChange={tree.onSearchTextChange}
+      searchPlaceholder={tree.chrome.searchPlaceholder}
+      searchInputAriaLabel={tree.chrome.searchPlaceholder}
+      clearSearchLabel={tree.chrome.clearSearchLabel}
+      primaryAction={(
+        <FilesAddMenu
+          containerUri={tree.addContainerUri}
+          entries={tree.addEntries}
+          open={tree.addMenuOpen}
+          onOpenChange={tree.onAddMenuOpenChange}
         />
-      ) : null}
+      )}
+    >
       <ScrollArea className="flex-1">
         {tree.searchActive ? (
           <div className="py-1" role="tree" aria-label={tree.chrome.treeLabel}>
@@ -223,7 +248,8 @@ export function FilesTreePane({ forceExpanded = false }: MicroAppPaneProps & { f
           </div>
         )}
       </ScrollArea>
-    </div>
+    </ListPaneShell>
+    )
   )
 }
 
