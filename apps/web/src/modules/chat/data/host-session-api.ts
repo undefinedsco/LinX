@@ -6,6 +6,11 @@
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { ThreadRow } from '@undefineds.co/models'
 import { parseMetadataRecord, readHostHarnessRecord } from '../domain/host-session-chat'
+import {
+  defaultHostSessionTransportRouter,
+  type HostClientTransportRouter,
+  type HostTransportMode,
+} from './host-session-transport'
 
 export const HOST_SESSION_OFFLINE_CACHE_NOTICE = '宿主机当前离线，显示上次缓存记录'
 export const HOST_SESSION_CACHE_STORAGE_KEY = 'linx:host-session-messages:v1'
@@ -58,6 +63,7 @@ export interface HostSessionCatalogEntry {
   updatedAt: string
   syncedAt?: string
   deviceOnline: boolean
+  webrtcSupported?: boolean
   surfaceRole?: 'worker'
   hideableAsWorker?: true
   source?: 'host-harness'
@@ -276,25 +282,56 @@ export async function readHostSessionMessages(
   session: Pick<Session, 'fetch'>,
   podBaseUrl: string,
   sessionKey: string,
-  options: { after?: string | null; limit?: number; signal?: AbortSignal } = {},
+  options: {
+    after?: string | null
+    limit?: number
+    signal?: AbortSignal
+    deviceId?: string
+    harnessId?: string
+    nativeSessionId?: string
+    webrtcSupported?: boolean
+    transportRouter?: HostClientTransportRouter
+    onTransportMode?: (mode: HostTransportMode) => void
+  } = {},
 ): Promise<HostSessionMessagesResponse> {
-  const url = new URL(`${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/messages`)
-  if (options.after && options.after.trim()) {
-    url.searchParams.set('after', options.after.trim())
-  }
   const limit = options.limit ?? DEFAULT_HOST_SESSION_MESSAGES_LIMIT
-  if (Number.isFinite(limit) && limit > 0) {
-    url.searchParams.set('limit', String(Math.floor(limit)))
-  }
-  const response = await session.fetch(url.toString(), {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      'X-Xpod-Pod-Url': podBaseUrl,
+  const normalizedLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined
+  const afterCursor = options.after?.trim() || undefined
+  const router = options.transportRouter ?? defaultHostSessionTransportRouter
+  const canUseTypedRpc = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
+  const { response, mode, transportId: routerTransportId } = await router.request(
+    {
+      deviceId: options.deviceId?.trim() || '',
+      webrtcSupported: options.webrtcSupported === true,
+      gatewayOrigin,
+      podBaseUrl,
+      session,
     },
-    ...(options.signal ? { signal: options.signal } : {}),
-  })
-  const payload = await readJsonPayload(response)
+    {
+      method: 'GET',
+      path: `/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/messages`,
+      query: {
+        after: afterCursor,
+        limit: normalizedLimit !== undefined ? String(normalizedLimit) : undefined,
+      },
+      ...(canUseTypedRpc
+        ? {
+            op: 'read_messages' as const,
+            payload: {
+              harnessId: options.harnessId!.trim(),
+              nativeSessionId: options.nativeSessionId!.trim(),
+              ...(afterCursor ? { afterCursor } : {}),
+              ...(normalizedLimit !== undefined ? { limit: normalizedLimit } : {}),
+            },
+          }
+        : {}),
+      signal: options.signal,
+    },
+  )
+  options.onTransportMode?.(mode)
+  const payload = response.body && typeof response.body === 'object' && !Array.isArray(response.body)
+    ? response.body as Record<string, unknown>
+    : null
   if (response.status === 503 || payload?.error === 'device_offline') {
     throw new HostSessionOfflineError()
   }
@@ -328,7 +365,7 @@ export async function readHostSessionMessages(
     nextCursor: typeof payload?.nextCursor === 'string' && payload.nextCursor.trim() ? payload.nextCursor.trim() : null,
     hasMore: payload?.hasMore === true,
     deviceOnline: payload?.deviceOnline !== false,
-    transportId: typeof payload?.transportId === 'string' ? payload.transportId : '',
+    transportId: typeof payload?.transportId === 'string' && payload.transportId ? payload.transportId : routerTransportId,
   }
 }
 
@@ -370,6 +407,7 @@ function buildCatalogProtocolMetadata(entry: HostSessionCatalogEntry, existingMe
         nativeSessionId: entry.nativeSessionId,
         deviceId: entry.deviceId,
         deviceOnline: entry.deviceOnline,
+        ...(entry.webrtcSupported !== undefined ? { webrtcSupported: entry.webrtcSupported } : {}),
         status: entry.status,
         sessionStatus: entry.sessionStatus ?? entry.status,
         resumable: entry.resumable,

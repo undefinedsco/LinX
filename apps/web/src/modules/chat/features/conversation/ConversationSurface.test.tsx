@@ -140,6 +140,7 @@ const localRuntimeMock = {
   hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
   hostSessionOfflineNotice: null as string | null,
+  hostSessionTransportMode: null as 'webrtc' | 'relay' | null,
   requestReadOnlyHostSessionFork: vi.fn(),
   hostSessionContinuationError: null as HostHarnessContinuationError | null,
   retryingHostSessionMode: null as HostHarnessContinuationMode | null,
@@ -193,6 +194,7 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
     localRuntimeMock.hostSessionOfflineNotice = null
+    localRuntimeMock.hostSessionTransportMode = null
     localRuntimeMock.requestReadOnlyHostSessionFork.mockReset()
     localRuntimeMock.hostSessionContinuationError = null
     localRuntimeMock.retryingHostSessionMode = null
@@ -465,6 +467,37 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       />,
     )
     expect(screen.getByTestId('host-session-offline-notice')).toHaveTextContent('宿主机当前离线，显示上次缓存记录')
+  })
+
+  it('renders subtle transport mode hint for host sessions (局域网直连 / 云端中继)', () => {
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.hostSessionTransportMode = 'webrtc'
+    const { rerender } = render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_rtc"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+    expect(screen.getByTestId('host-session-transport-mode')).toHaveTextContent('局域网直连')
+
+    localRuntimeMock.hostSessionTransportMode = 'relay'
+    rerender(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_rtc"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+    expect(screen.getByTestId('host-session-transport-mode')).toHaveTextContent('云端中继')
   })
 
   it('shows 409 session_busy choice card directly above composer with FORK and takeover confirmation (no duplicate top banner)', async () => {
