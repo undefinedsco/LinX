@@ -34,6 +34,7 @@ import { useChatStore } from '../../store'
 import {
   createSharedRoomConversation,
   SharedRoomAuthorizationRequiredError,
+  type SharedRoomConversation,
 } from './shared-room-conversation'
 import { MatrixInterfaceAuthorizeUnavailableError, type MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 
@@ -195,13 +196,33 @@ export function useLocalChatRuntime({
     release: () => matrixAccessRef.current?.release() ?? Promise.resolve(),
   }), [])
   const hasMatrixAccess = Boolean(matrixAccess)
-  const sharedConversation = useMemo(() => {
+  // Create sharedConversation inside the effect that disposes it so React
+  // StrictMode (mount -> cleanup -> remount) never reuses a disposed instance.
+  const [sharedConversation, setSharedConversation] = useState<SharedRoomConversation | null>(null)
+  const pendingSharedConversation = useMemo<LocalChatKitFetch['conversation'] | null>(() => {
     if (!sharedReference) return null
-    return createSharedRoomConversation({
+    return {
+      load: async (threadId: string) => ({
+        thread: { id: threadId, status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
+        threadUri: sharedReference.threadIri,
+        items: [],
+      }),
+      resolveItemUri: (itemId) => itemId,
+      uploadAttachment: async () => { throw new Error('共享群聊正在初始化，请稍后重试。') },
+      run: async function* () { throw new Error('共享群聊正在初始化，请稍后重试。') },
+    }
+  }, [sharedReference])
+  useEffect(() => {
+    if (!sharedReference) {
+      setSharedConversation(null)
+      return undefined
+    }
+    const conversation = createSharedRoomConversation({
       session: sharedSessionRef.current,
       reference: sharedReference,
       matrixAccess: stableMatrixAccess,
       onError: (error) => {
+        if (cancelled) return
         if (error instanceof SharedRoomAuthorizationRequiredError) {
           setMatrixAuthorizationRequired(true)
           setMatrixAuthorizationError(null)
@@ -214,17 +235,18 @@ export function useLocalChatRuntime({
         }
       },
     })
-  }, [sharedReference, stableMatrixAccess])
-  useEffect(() => {
-    if (!sharedConversation) return
+    let cancelled = false
+    setSharedConversation(conversation)
     // Reading uses Bob's WebID login, so a missing Matrix credential never hides
     // the history; the banner comes from a real permission failure here, or from
     // a send without a credential.
-    void sharedConversation.load().then((loaded) => {
+    void conversation.load().then((loaded) => {
+      if (cancelled) return
       setThreadItems(loaded.items.map((entry) => entry.item))
       setMatrixAuthorizationRequired(false)
       setMatrixAuthorizationError(null)
     }).catch((cause) => {
+      if (cancelled) return
       if (cause instanceof SharedRoomAuthorizationRequiredError) {
         setMatrixAuthorizationRequired(true)
         setMatrixAuthorizationError(null)
@@ -239,16 +261,19 @@ export function useLocalChatRuntime({
     })
     // One poll owner: the surface subscribes for imports; this hook only tracks
     // the timeline for the welcome/empty heuristics.
-    const unsubscribe = sharedConversation.subscribe(() => {
-      void sharedConversation.load().then((loaded) => {
+    const unsubscribe = conversation.subscribe(() => {
+      void conversation.load().then((loaded) => {
+        if (cancelled) return
         setThreadItems(loaded.items.map((entry) => entry.item))
       }).catch(() => undefined)
     })
     return () => {
+      cancelled = true
       unsubscribe()
-      sharedConversation.dispose()
+      conversation.dispose()
+      setSharedConversation((current) => (current === conversation ? null : current))
     }
-  }, [sharedConversation])
+  }, [sharedReference, stableMatrixAccess])
   const abortGenerationRef = useRef<(() => void) | null>(null)
   const sendAvailableRef = useRef(!sendDisabled)
   const selectedThreadTitleRef = useRef(selectedThreadTitle)
@@ -516,7 +541,7 @@ export function useLocalChatRuntime({
     db,
     localFetch,
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
-    conversation: sharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
+    conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
     isHostHarness,
     hostSessionCapabilities,
