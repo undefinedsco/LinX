@@ -135,6 +135,12 @@ export class LinxConversationAgent {
     return this.localThreadId
   }
 
+  /** Exact persisted identity learned from a user-message acknowledgement. */
+  resolveHistoryMessageId(messageId: string): string {
+    const itemId = this.itemIdByMessageId.get(messageId)
+    return itemId ? this.backend.resolveItemUri(itemId) : messageId
+  }
+
   /**
    * A test for "did this agent already see that message?" by Pod row id or
    * message URI. The live sync uses it to tell messages written by other
@@ -208,8 +214,9 @@ export class LinxConversationAgent {
    * their message from the screen, so once a run has started it is awaited and
    * the topic is read again.
    */
-  async loadSettled(): Promise<LoadedConversation> {
+  async loadSettled({ waitForActiveRun = false }: { waitForActiveRun?: boolean } = {}): Promise<LoadedConversation> {
     let started = this.runsStartedCount
+    if (waitForActiveRun) await this.whenIdle()
     let loaded = await this.load()
     while (this.runsStartedCount !== started) {
       await this.whenIdle()

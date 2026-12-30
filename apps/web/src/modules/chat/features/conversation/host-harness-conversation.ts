@@ -355,13 +355,18 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-async function readJsonSafely(response: Response): Promise<Record<string, unknown> | null> {
+function isStatusTransportError(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError')
+}
+
+async function readJsonSafely(response: Response, retryTransportErrors = false): Promise<Record<string, unknown> | null> {
   try {
     const parsed: unknown = await response.json()
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
       : null
-  } catch {
+  } catch (error) {
+    if (retryTransportErrors && isStatusTransportError(error)) throw error
     return null
   }
 }
@@ -813,15 +818,31 @@ export function createHostHarnessConversation(
         const remainingMs = Math.max(0, deadline - Date.now())
         await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
 
-        const pollResponse = await session.fetch(pollUrl, {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'X-Xpod-Pod-Url': podBaseUrl,
-          },
-          ...(signal ? { signal } : {}),
-        })
-        const pollPayload = await readJsonSafely(pollResponse)
+        if (Date.now() >= deadline) continue
+
+        let pollResponse: Response
+        let pollPayload: Record<string, unknown> | null
+        try {
+          pollResponse = await session.fetch(pollUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'X-Xpod-Pod-Url': podBaseUrl,
+            },
+            ...(signal ? { signal } : {}),
+          })
+          // A successful status read can still lose its body after headers.
+          // Preserve HTTP failures even when their diagnostic body is unreadable.
+          pollPayload = await readJsonSafely(pollResponse, pollResponse.ok)
+        } catch (error) {
+          if (signal?.aborted) throw createAbortError()
+          // The POST was accepted. A transport break only retries this job's
+          // read within its original deadline; it never dispatches another turn.
+          if (isStatusTransportError(error)) {
+            continue
+          }
+          throw error
+        }
         if (signal?.aborted) throw createAbortError()
         if (pollResponse.status === 409) {
           const details = extractErrorDetails(pollPayload)

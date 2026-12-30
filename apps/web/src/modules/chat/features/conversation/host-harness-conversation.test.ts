@@ -435,6 +435,209 @@ describe('createHostHarnessConversation', () => {
     expect(done.item.content[0].text).toBe('异步任务已完成')
   })
 
+  it.each(['resume', 'takeover', 'fork'] as const)(
+    'keeps the accepted %s job after a short status transport failure without another dispatch',
+    async (mode) => {
+      const onContinuationFailure = vi.fn()
+      const onContinuationSuccess = vi.fn()
+      const onContinuationSettled = vi.fn()
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-42' }, 202))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockRejectedValueOnce(new DOMException('Network interrupted', 'NetworkError'))
+        .mockResolvedValueOnce(jsonResponse({ job: { status: 'running' } }))
+        .mockResolvedValueOnce(jsonResponse({ job: { status: 'completed', result: { replyText: 'same job finished' } } }))
+      const conversation = createHostHarnessConversation({
+        baseConversation: createBaseConversation(),
+        session: { fetch: fetchMock } as unknown as Session,
+        threadId: THREAD_ID,
+        podBaseUrl: POD_URL,
+        pollIntervalMs: 1,
+        pollTimeoutMs: 5_000,
+        onContinuationFailure,
+        onContinuationSuccess,
+        onContinuationSettled,
+      })
+
+      const events = await collectEvents(conversation.continueWithMode('continue once', mode))
+      const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>
+      expect(calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET', 'GET', 'GET'])
+      expect(JSON.parse(String(calls[0][1].body))).toMatchObject({ prompt: 'continue once', mode })
+      expect(calls.slice(1).map(([url]) => url)).toEqual(Array(4).fill(
+        'https://api.undefineds.cn/api/host-sessions/jobs/accepted-42',
+      ))
+      expect(events.filter((event) => event.type === 'thread.item.done')).toHaveLength(1)
+      expect(events.at(-1)).toMatchObject({ item: { content: [{ text: 'same job finished' }] } })
+      expect(onContinuationFailure).not.toHaveBeenCalled()
+      expect(onContinuationSuccess).toHaveBeenCalledTimes(1)
+      expect(onContinuationSettled).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each([
+    ['TypeError', () => new TypeError('terminated')],
+    ['NetworkError', () => new DOMException('Network interrupted', 'NetworkError')],
+  ])('recovers the same accepted job after a successful status body breaks with %s', async (_name, makeError) => {
+    const brokenBody = new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"job":'))
+      controller.error(makeError())
+    } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-body' }, 202))
+      .mockResolvedValueOnce(brokenBody)
+      .mockResolvedValueOnce(jsonResponse({ job: { status: 'completed', result: { replyText: 'body recovered' } } }))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(), session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID, podBaseUrl: POD_URL, pollIntervalMs: 1, pollTimeoutMs: 1_000,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest()))
+    expect(events.at(-1)).toMatchObject({ item: { content: [{ text: 'body recovered' }] } })
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>
+    expect(calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET'])
+    expect(calls[1][0]).toBe(calls[2][0])
+  })
+
+  it.each([401, 403, 503])('keeps HTTP %s terminal even when its status body breaks', async (status) => {
+    const brokenBody = new Response(new ReadableStream({ start(controller) {
+      controller.error(new TypeError('terminated'))
+    } }), { status })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-body-denied' }, 202))
+      .mockResolvedValueOnce(brokenBody)
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(), session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID, podBaseUrl: POD_URL, pollIntervalMs: 1,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toMatchObject({ status })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not retry malformed JSON in a successful accepted status body', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-malformed' }, 202))
+      .mockResolvedValueOnce(new Response('{"job":', { status: 200 }))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(), session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID, podBaseUrl: POD_URL, pollIntervalMs: 1,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toThrow('缺少 job 字段')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not retry a status body transport failure after cancellation', async () => {
+    const abort = new AbortController()
+    const brokenBody = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"job":')) },
+      pull(controller) {
+        abort.abort()
+        controller.error(new TypeError('terminated'))
+      },
+    }), { status: 200 })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-body-abort' }, 202))
+      .mockResolvedValueOnce(brokenBody)
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(), session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID, podBaseUrl: POD_URL, pollIntervalMs: 1,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest(), abort.signal))).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([401, 403, 503])('does not retry an accepted status HTTP %s response', async (status) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-denied' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ error: 'status read denied' }, status))
+    const onContinuationFailure = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      onContinuationFailure,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toMatchObject({ status })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onContinuationFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat an unexpected status-client error as a transport retry', async () => {
+    const error = new Error('status client invariant failed')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-error' }, 202))
+      .mockRejectedValueOnce(error)
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest()))).rejects.toBe(error)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops the accepted status retry when cancellation coincides with a transport rejection', async () => {
+    const controller = new AbortController()
+    const onContinuationSettled = vi.fn()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-abort' }, 202))
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        throw new TypeError('Failed to fetch')
+      })
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      onContinuationSettled,
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest(), controller.signal))).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onContinuationSettled).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the original accepted-job deadline through repeated status transport failures', async () => {
+    vi.useFakeTimers()
+    try {
+      const onContinuationFailure = vi.fn()
+      const onContinuationSettled = vi.fn()
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ status: 'queued', jobId: 'accepted-deadline' }, 202))
+        .mockRejectedValue(new TypeError('Failed to fetch'))
+      const conversation = createHostHarnessConversation({
+        baseConversation: createBaseConversation(),
+        session: { fetch: fetchMock } as unknown as Session,
+        threadId: THREAD_ID,
+        podBaseUrl: POD_URL,
+        pollIntervalMs: 10,
+        pollTimeoutMs: 50,
+        onContinuationFailure,
+        onContinuationSettled,
+      })
+
+      const result = collectEvents(conversation.run(makeRequest())).catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await result).toMatchObject({ code: 'expired', status: 504 })
+      const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>
+      expect(calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET', 'GET', 'GET'])
+      expect(onContinuationFailure).toHaveBeenCalledTimes(1)
+      expect(onContinuationSettled).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('falls back to /api/host-sessions/jobs/:jobId when pollPath is omitted', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({
