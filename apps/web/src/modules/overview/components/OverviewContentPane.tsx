@@ -49,6 +49,7 @@ import {
   projectTrackStatusSummary,
   type OverviewTaskLike,
 } from '../domain/overview-model'
+import type { RoadmapItem } from '../domain/roadmap-issue-model'
 import { OverviewAutonomyPanel } from './OverviewAutonomyPanel'
 import { OverviewListPane } from './OverviewListPane'
 import { ProjectRoadmapMarkdownCard } from './ProjectRoadmapMarkdownCard'
@@ -72,7 +73,7 @@ function approvalTitle(approval: ApprovalRow): string {
   return approval.toolName || approval.action || '需要你确认'
 }
 
-function isApprovalLinkedToTrack(approval: ApprovalRow, track: ProjectTrackRow): boolean {
+function isApprovalLinkedToTrack(approval: ApprovalRow, track: ProjectTrackRow | RoadmapItem): boolean {
   const trackId = track.id?.trim()
   const ownerRef = track.ownerSessionRef?.trim()
   const reviewerRef = track.reviewerSessionRef?.trim()
@@ -89,7 +90,7 @@ function isApprovalLinkedToTrack(approval: ApprovalRow, track: ProjectTrackRow):
   return false
 }
 
-function ownerHealthCopy(track: Pick<ProjectTrackRow, 'ownerSessionRef' | 'ownerSessionHealth'>): string {
+function ownerHealthCopy(track: { ownerSessionRef?: string | null; ownerSessionHealth?: string | null }): string {
   if (!track.ownerSessionRef) return '未指派'
   if (track.ownerSessionHealth === 'needs_handoff') return '需要重新交接'
   return '熟悉上下文 · 可直接续聊'
@@ -104,7 +105,7 @@ function TrackDetailPanel({
   showBackButton,
   compactNavigation,
 }: {
-  track: ProjectTrackRow
+  track: ProjectTrackRow | RoadmapItem
   pendingDecisions: ApprovalRow[]
   aiDecisions: OverviewAiDecisionItem[]
   onOpenChat?: (sessionRef: string) => void
@@ -218,7 +219,7 @@ function TrackDetailPanel({
             variant="ghost"
             aria-label="删除这项进度"
             onClick={() => {
-              deleteTrack.mutate(track.id)
+              deleteTrack.mutate(track)
               onClose()
             }}
             className="h-7 w-7 text-muted-foreground hover:text-destructive [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
@@ -560,14 +561,16 @@ export function OverviewContentPane({
 
   const {
     data: tracks = [],
+    legacyItems = [],
     isLoading: tracksLoading,
     isError: tracksError,
     refetch: refetchTracks,
   } = useProjectTracks(selectedProjectUri)
   const { data: allTracks = [] } = useProjectTracks()
-  const { createTrack } = useProjectTrackMutations()
+  const { createTrack, migrateLegacyTracks } = useProjectTrackMutations()
   const { data: rawThreads = [] } = useThreadIndex()
   const autonomy = useOverviewAutonomy(selectedProjectUri)
+  const [migrateError, setMigrateError] = useState<string | null>(null)
 
   const extraWorkspaceUris = useMemo(() => [
     ...allTracks.map((track) => track.workspace),
@@ -1005,6 +1008,37 @@ export function OverviewContentPane({
                 </div>
               ) : null}
 
+              {/* Non-destructive migration banner when legacy project-tracks rows exist */}
+              {legacyItems.length > 0 ? (
+                <div
+                  data-testid="overview-legacy-migration-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-foreground">
+                      检测到 {legacyItems.length} 条旧版进度记录，可一键迁移至标准 Issue / Task（原记录保留不丢失）
+                    </p>
+                    {migrateError ? <p role="alert" className="text-destructive">{migrateError}</p> : null}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={migrateLegacyTracks?.isPending}
+                    className="h-7 shrink-0 gap-1 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
+                    onClick={() => {
+                      setMigrateError(null)
+                      void migrateLegacyTracks?.mutateAsync(legacyItems).catch((error) => {
+                        setMigrateError(error instanceof Error ? error.message : '迁移失败，请稍后重试')
+                      })
+                    }}
+                  >
+                    {migrateLegacyTracks?.isPending ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : null}
+                    一键迁移
+                  </Button>
+                </div>
+              ) : null}
+
               {/* 4-stage track rows */}
               <div className="space-y-2">
                 {tracksLoading && tracks.length === 0 ? (
@@ -1020,6 +1054,7 @@ export function OverviewContentPane({
                   const stageLabels = readTrackStageLabels(track)
                   const stageSpec = getTrackStageSpec(track.trackStage, stageLabels)
                   const active = selectedTrackId === track.id
+                  const isLegacy = (track as RoadmapItem).source === 'legacy_track'
                   return (
                     <button
                       key={track.id}
@@ -1034,7 +1069,14 @@ export function OverviewContentPane({
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-sm font-medium text-foreground">{track.title}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-sm font-medium text-foreground">{track.title}</span>
+                          {isLegacy ? (
+                            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              旧记录
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
                           {stageSpec.label}
                         </span>
