@@ -177,7 +177,6 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
 
         const pendingSharedRoom = readPendingSharedRoomJoin()
         if (pendingSharedRoom) {
-          clearPendingSharedRoomJoin()
           try {
             const existingRows = Array.from(chatCollection.state.values()) as Array<{
               id: string
@@ -188,9 +187,11 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
               || sharedRoomIndexFromChat(row)?.roomId === pendingSharedRoom.roomId
             ))
             if (existingMatch) {
+              clearPendingSharedRoomJoin()
               useChatStore.getState().selectChat(existingMatch.id)
             } else {
               const saved = await rememberSharedRoom(pendingSharedRoom, existingRows)
+              clearPendingSharedRoomJoin()
               markInviteJoinBannerPending(saved.id)
               useChatStore.getState().selectChat(saved.id)
             }

@@ -276,7 +276,7 @@ export function Composer({ disabled, disabledReason, placeholder, citation, onIn
               onKeyDown={handleInputKeyDown}
               maxRows={5}
               aria-label="消息"
-              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : placeholder ?? '消息'}
+              placeholder={disabled ? disabledReason ?? '暂时不能发送' : imageGeneration ? '描述想要的图片' : placeholder ?? '随时提问，@ 可提及，/ 可执行操作'}
               disabled={disabled}
               className={WECHAT_COMPOSER_INPUT_CLASS}
             />
