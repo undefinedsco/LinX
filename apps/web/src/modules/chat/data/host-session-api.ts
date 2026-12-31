@@ -55,6 +55,7 @@ export interface HostSessionCatalogEntry {
   status: string
   sessionStatus?: string
   resumable: boolean
+  canContinueWhileActive?: boolean
   canTakeover?: boolean
   canFork?: boolean
   messageCount?: number
@@ -699,6 +700,7 @@ function buildCatalogProtocolMetadata(entry: HostSessionCatalogEntry, existingMe
         status: entry.status,
         sessionStatus: entry.sessionStatus ?? entry.status,
         resumable: entry.resumable,
+        ...(entry.canContinueWhileActive !== undefined ? { canContinueWhileActive: entry.canContinueWhileActive } : {}),
         ...(entry.canTakeover !== undefined ? { canTakeover: entry.canTakeover } : {}),
         ...(entry.canFork !== undefined ? { canFork: entry.canFork } : {}),
         ...(entry.cwd ? { cwd: entry.cwd } : {}),
