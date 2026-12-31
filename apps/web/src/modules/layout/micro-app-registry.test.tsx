@@ -27,8 +27,11 @@ describe('microAppRegistry', () => {
     expect(Object.values(microAppRegistry).map((app) => app.label)).not.toContain('我的 AI')
   })
 
-  it('gives 我 and 个人资料 their own pages without a list pane', () => {
-    expect(microAppRegistry.me.ListPane).toBeUndefined()
+  it('gives 我 a two-pane layout with self-owned headers and keeps 个人资料 standalone', () => {
+    expect(microAppRegistry.me.ListPane).toBeDefined()
+    expect(microAppRegistry.me.ContentPane).toBeDefined()
+    expect(microAppRegistry.me.hideContentHeader).toBe(true)
+    expect(microAppRegistry.me.hideContentHeaderOnCompact).toBeUndefined()
     expect(microAppRegistry.profile.ListPane).toBeUndefined()
     expect(microAppRegistry.profile.hideContentHeader).toBe(true)
   })

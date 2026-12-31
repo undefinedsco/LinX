@@ -24,11 +24,16 @@ import {
 import { useProfileEditor, type ProfileEditor } from './useProfileEditor'
 import { useSpaceStatus } from './useSpaceStatus'
 
+export interface ProfileEditorPageProps extends MicroAppPaneProps {
+  /** Embedded views (desktop 我 pane) hide the standalone back button. */
+  hideBackButton?: boolean
+}
+
 /**
  * S3c 编辑个人资料: one page, every row edits in place and saves straight to
  * profile/card#me. profile/card is public, so each group says so.
  */
-export function ProfileEditorPage(_props: MicroAppPaneProps) {
+export function ProfileEditorPage({ hideBackButton = false }: ProfileEditorPageProps) {
   const editor = useProfileEditor()
   const navigate = useNavigate()
   const openCard = useCardDialog((state) => state.open)
@@ -78,11 +83,13 @@ export function ProfileEditorPage(_props: MicroAppPaneProps) {
 
   return (
     <main aria-label="个人资料" className="flex h-full min-h-0 flex-col bg-layout-content">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label="返回" onClick={goBack}>
-          <ChevronLeft className="h-[18px] w-[18px]" aria-hidden="true" />
-        </Button>
-        <h1 className="text-[15px] font-semibold">个人资料</h1>
+      <header className={cn('flex h-12 shrink-0 items-center gap-2 border-b border-border', hideBackButton ? 'px-4' : 'px-3')}>
+        {!hideBackButton ? (
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label="返回" onClick={goBack}>
+            <ChevronLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+          </Button>
+        ) : null}
+        <h1 className="text-sm font-semibold">个人资料</h1>
         <span className="flex-1" />
         {savedQuietly && !editor.isLoading && !editor.loadFailed ? (
           <span className="hidden text-xs text-muted-foreground sm:inline">已存到你的空间</span>
