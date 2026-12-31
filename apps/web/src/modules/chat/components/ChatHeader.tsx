@@ -54,6 +54,12 @@ import {
 } from '../features/host-sessions/host-harness-catalog'
 import { favoriteHooks } from '@/modules/favorites/collections'
 import {
+  draftHostSessionToThreadRow,
+  isDraftHostSessionId,
+  promotedHostSessionToThreadRow,
+  useDraftHostSessionStore,
+} from '../features/host-sessions/draft-host-session'
+import {
   patchCachedHostSessionThreadStar,
   resolveCatalogThreadStarred,
   setCatalogStarOverride,
@@ -184,32 +190,50 @@ export function ChatHeader() {
   const favoriteThreadIds = useStarredThreadFavoriteIds()
   const catalogStarState = useCatalogStarState(isActiveCatalogOnly ? scopeKey : null)
   const [podStarOverrides, setPodStarOverrides] = useState<Map<string, boolean>>(() => new Map())
+  const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
+  const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
   const threads = useMemo(() => {
-    if (!isActiveCatalogOnly) {
-      if (podStarOverrides.size === 0) return podThreads
-      return podThreads.map((row) => (
-        row.id && podStarOverrides.has(row.id)
-          ? { ...row, starred: podStarOverrides.get(row.id)! }
-          : row
-      ))
+    const baseThreads = !isActiveCatalogOnly
+      ? (podStarOverrides.size === 0
+          ? podThreads
+          : podThreads.map((row) => (
+              row.id && podStarOverrides.has(row.id)
+                ? { ...row, starred: podStarOverrides.get(row.id)! }
+                : row
+            )))
+      : (() => {
+          const harnessId = readChatHarnessId(chat)
+          if (!harnessId) return []
+          const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
+          if (favoriteThreadIds.size === 0 && catalogStarState.cachedIds.size === 0 && catalogStarState.overrides.size === 0) {
+            return built
+          }
+          return built.map((row) => {
+            if (!row.id) return row
+            const starred = resolveCatalogThreadStarred(
+              row.id,
+              favoriteThreadIds,
+              catalogStarState.cachedIds,
+              catalogStarState.overrides,
+            )
+            return starred === Boolean(row.starred) ? row : { ...row, starred }
+          })
+        })()
+    if (draftSession) return [draftHostSessionToThreadRow(draftSession), ...baseThreads]
+    if (promotedSession && !baseThreads.some((row) => chatThreadRefsMatch(row.id, promotedSession.sessionKey))) {
+      const promotedRow = promotedHostSessionToThreadRow(promotedSession)
+      const starred = isActiveCatalogOnly
+        ? resolveCatalogThreadStarred(
+            promotedSession.sessionKey,
+            favoriteThreadIds,
+            catalogStarState.cachedIds,
+            catalogStarState.overrides,
+          )
+        : Boolean(promotedRow.starred)
+      return [starred === Boolean(promotedRow.starred) ? promotedRow : { ...promotedRow, starred }, ...baseThreads]
     }
-    const harnessId = readChatHarnessId(chat)
-    if (!harnessId) return []
-    const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
-    if (favoriteThreadIds.size === 0 && catalogStarState.cachedIds.size === 0 && catalogStarState.overrides.size === 0) {
-      return built
-    }
-    return built.map((row) => {
-      if (!row.id) return row
-      const starred = resolveCatalogThreadStarred(
-        row.id,
-        favoriteThreadIds,
-        catalogStarState.cachedIds,
-        catalogStarState.overrides,
-      )
-      return starred === Boolean(row.starred) ? row : { ...row, starred }
-    })
-  }, [catalogStarState.cachedIds, catalogStarState.overrides, chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podStarOverrides, podThreads, selectedChatId])
+    return baseThreads
+  }, [catalogStarState.cachedIds, catalogStarState.overrides, chat, draftSession, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podStarOverrides, podThreads, promotedSession, selectedChatId])
 
   useEffect(() => {
     if (!isActiveCatalogOnly || catalogStarState.overrides.size === 0) return
@@ -257,8 +281,11 @@ export function ChatHeader() {
   const activeHostSessionBadge = activeHostSessionCapabilities
     ? getHostHarnessStatusBadgeKind(activeHostSessionCapabilities)
     : null
+  const isActiveDraftHostSession = Boolean(
+    activeHostSessionThread?.id && (draftSession || isDraftHostSessionId(activeHostSessionThread.id)),
+  )
   const handleToggleHostSessionStar = useCallback(async () => {
-    if (!selectedChatId || !activeHostSessionThread?.id || !activeHostSessionMeta) return
+    if (!selectedChatId || !activeHostSessionThread?.id || !activeHostSessionMeta || isActiveDraftHostSession) return
     const threadId = activeHostSessionThread.id
     const currentStarred = activeHostSessionMeta.starred
     const nextStarred = !currentStarred
@@ -303,7 +330,7 @@ export function ChatHeader() {
       console.error('Toggle host session star failed:', error)
       toast({ description: '没能保存收藏，请稍后再试。', variant: 'destructive' })
     }
-  }, [activeHostSessionMeta, activeHostSessionThread, chat?.title, favoriteThreadIds, isActiveCatalogOnly, mutations.toggleThreadStar, scopeKey, selectedChatId, toast])
+  }, [activeHostSessionMeta, activeHostSessionThread, chat?.title, favoriteThreadIds, isActiveCatalogOnly, isActiveDraftHostSession, mutations.toggleThreadStar, scopeKey, selectedChatId, toast])
   const backToSessionList = isMultiSessionWorker && Boolean(selectedThreadId)
 
   const participantList = useMemo(
@@ -672,7 +699,7 @@ export function ChatHeader() {
                 />
               ) : null}
 
-              {activeHostSessionThread && activeHostSessionMeta ? (
+              {activeHostSessionThread && activeHostSessionMeta && !isActiveDraftHostSession ? (
                 <button
                   type="button"
                   data-testid="chat-header-star-button"

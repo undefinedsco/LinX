@@ -13,8 +13,10 @@ import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import {
-  listHostSessions,
+  listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
+  parseHostHarnessCapabilities,
+  type HostHarnessCapability,
   type HostSessionCatalogEntry,
 } from '../../data/host-session-api'
 import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
@@ -32,6 +34,7 @@ const CATALOG_CHAT_ID_PREFIX = 'host-harness:'
 interface CachedCatalogSnapshot {
   cachedAt: number
   entries: HostSessionCatalogEntry[]
+  harnesses?: HostHarnessCapability[]
 }
 
 type CatalogCacheStore = Record<string, CachedCatalogSnapshot>
@@ -108,7 +111,10 @@ export function readHostSessionsCatalogSnapshot(
     && typeof entry.harnessId === 'string'
     && entry.harnessId.trim().length > 0,
   ))
-  return entries.length > 0 ? { cachedAt: snapshot.cachedAt, entries } : null
+  const harnesses = parseHostHarnessCapabilities(snapshot.harnesses)
+  return entries.length > 0 || (harnesses !== undefined && harnesses.length > 0)
+    ? { cachedAt: snapshot.cachedAt, entries, ...(harnesses !== undefined ? { harnesses } : {}) }
+    : null
 }
 
 export function readHostSessionsCatalogCache(
@@ -122,6 +128,7 @@ export function writeHostSessionsCatalogCache(
   webId: string | null | undefined,
   entries: readonly HostSessionCatalogEntry[],
   now: number = Date.now(),
+  harnesses?: readonly HostHarnessCapability[],
 ): void {
   const key = webId?.trim()
   if (!key) return
@@ -131,6 +138,7 @@ export function writeHostSessionsCatalogCache(
   store[key] = {
     cachedAt: now,
     entries: entries.slice(0, MAX_CACHED_ENTRIES),
+    ...(harnesses !== undefined ? { harnesses: [...harnesses] } : {}),
   }
   const ordered = Object.entries(store)
     .sort(([, left], [, right]) => (right?.cachedAt ?? 0) - (left?.cachedAt ?? 0))
@@ -313,11 +321,17 @@ export function findHostHarnessCatalogThread(
 
 export interface UseHostSessionsCatalogResult {
   entries: HostSessionCatalogEntry[]
+  harnesses?: HostHarnessCapability[]
   isLoading: boolean
   isError: boolean
   isFetching: boolean
   hasResolved: boolean
   refetch: () => void
+}
+
+interface CatalogQueryData {
+  entries: HostSessionCatalogEntry[]
+  harnesses?: HostHarnessCapability[]
 }
 
 /**
@@ -343,29 +357,39 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
   )
   const canFetch = Boolean(webId && podBaseUrl && gatewayOrigin && typeof session?.fetch === 'function')
 
-  const query = useQuery<HostSessionCatalogEntry[]>({
+  const query = useQuery<CatalogQueryData>({
     queryKey: [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? ''],
     enabled: canFetch,
     staleTime: HOST_SESSIONS_CATALOG_STALE_MS,
     refetchOnWindowFocus: true,
-    initialData: cachedSnapshot?.entries,
+    initialData: cachedSnapshot
+      ? {
+          entries: cachedSnapshot.entries,
+          ...(cachedSnapshot.harnesses !== undefined ? { harnesses: cachedSnapshot.harnesses } : {}),
+        }
+      : undefined,
     initialDataUpdatedAt: cachedSnapshot?.cachedAt,
     queryFn: async ({ signal }) => {
-      const entries = await listHostSessions(
+      const payload = await listHostSessionsCatalog(
         gatewayOrigin!,
         session,
         podBaseUrl!,
         { limit: 200 },
         signal,
       )
-      writeHostSessionsCatalogCache(webId, entries)
-      return entries
+      writeHostSessionsCatalogCache(webId, payload.sessions, Date.now(), payload.harnesses)
+      return {
+        entries: payload.sessions,
+        ...(payload.harnesses !== undefined ? { harnesses: payload.harnesses } : {}),
+      }
     },
   })
 
-  const entries = query.data ?? cachedSnapshot?.entries ?? []
+  const entries = query.data?.entries ?? cachedSnapshot?.entries ?? []
+  const harnesses = query.data?.harnesses ?? cachedSnapshot?.harnesses
   return {
     entries,
+    ...(harnesses !== undefined ? { harnesses } : {}),
     isLoading: canFetch && !cachedSnapshot && query.isLoading,
     isError: query.isError,
     isFetching: query.isFetching,

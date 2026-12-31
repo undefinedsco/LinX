@@ -857,6 +857,50 @@ describe('ChatHeader', () => {
     }
   })
 
+  it('hides chat-header-star-button for ephemeral draft host sessions', async () => {
+    const { useDraftHostSessionStore } = await import('../features/host-sessions/draft-host-session')
+    const draftId = 'draft-host-session:codex:test-1'
+    useDraftHostSessionStore.setState({
+      drafts: {
+        [draftId]: {
+          draftId,
+          chatId: 'host-harness:codex',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          deviceId: 'dev-1',
+          hostName: 'Mac mini',
+          cwd: '/repo/xpod',
+          createdAt: '2026-12-31T00:00:00.000Z',
+        },
+      },
+      promoted: {},
+    })
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'host-harness:codex',
+        title: 'Codex',
+        metadata: { source: 'host-harness', harnessId: 'codex', catalogOnly: true, protocols: { hostHarness: { source: 'host-harness', harnessId: 'codex', catalogOnly: true } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({ data: [] })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'host-harness:codex',
+      selectedThreadId: draftId,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    try {
+      render(<ChatHeader />)
+      expect(screen.queryByTestId('chat-header-star-button')).not.toBeInTheDocument()
+    } finally {
+      useDraftHostSessionStore.setState({ drafts: {}, promoted: {} })
+    }
+  })
+
   it('renders cleanly for a multi-session worker chat backed by declarative harness icon metadata', () => {
     mockUseChatList.mockReturnValue({
       data: [{
