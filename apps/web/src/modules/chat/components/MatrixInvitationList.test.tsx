@@ -259,4 +259,39 @@ describe('MatrixInvitationList', () => {
     const { container } = render(<MatrixInvitationList />)
     expect(container).toBeEmptyDOMElement()
   })
+
+  it('finds an invitation that could not be read at first, and one that arrives later', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mocks.usePodInterfaceAccess.mockReturnValue(ACCESS)
+      mocks.useSolidDatabase.mockReturnValue({ db: {} })
+      mocks.isInvitationBindingUsable.mockReturnValue(true)
+      mocks.loadMatrixInvitations
+        .mockRejectedValueOnce(new Error('暂时读不到'))
+        .mockResolvedValueOnce([INVITE])
+        .mockRejectedValueOnce(new Error('暂时读不到'))
+        .mockResolvedValue([INVITE, { ...INVITE, roomId: '!later:api.cloud.example', name: 'Later Room' }])
+      const view = render(<MatrixInvitationList />)
+      expect(await screen.findByRole('alert')).toHaveTextContent('暂时读不到')
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await screen.findByText('Alice Room')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      // A look that fails in between changes nothing on screen.
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(screen.getByText('Alice Room')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await screen.findByText('Later Room')).toBeInTheDocument()
+
+      view.unmount()
+      const looks = mocks.loadMatrixInvitations.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mocks.loadMatrixInvitations).toHaveBeenCalledTimes(looks)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

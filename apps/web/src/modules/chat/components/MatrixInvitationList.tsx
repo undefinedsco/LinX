@@ -25,6 +25,9 @@ import { rememberSharedRoom } from '../data/shared-room-index'
  * can authorize here explicitly (or use the native Account page); there is no
  * automatic grant. Joining happens only on the explicit button.
  */
+/** An invitation that arrives, or could not be read at first, shows up without opening the inbox again. */
+const INVITATION_REFRESH_MS = 15_000
+
 const DISMISS_MATRIX_INVITE_BANNER_KEY = 'linx:dismiss-matrix-invite-banner:v1'
 
 function readDismissedMatrixBanner(): boolean {
@@ -84,6 +87,25 @@ export function MatrixInvitationList({
   useEffect(() => {
     void load()
   }, [load])
+
+  const refreshing = authorized && !joined && acceptingRoomId === null
+  useEffect(() => {
+    if (!refreshing || !db || !matrixAccess) return undefined
+    let current = true
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible') return
+      // A failed look in the background keeps what is shown; the next one follows by itself.
+      const latest = await loadMatrixInvitations({ db, access: matrixAccess }).catch(() => null)
+      if (!current || !latest) return
+      setInvitations(latest)
+      setError(null)
+    }
+    const timer = window.setInterval(() => { void refresh() }, INVITATION_REFRESH_MS)
+    return () => {
+      current = false
+      window.clearInterval(timer)
+    }
+  }, [db, matrixAccess, refreshing])
 
   const authorize = async () => {
     if (!matrixAccess) return
