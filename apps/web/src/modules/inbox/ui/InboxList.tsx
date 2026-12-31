@@ -1,11 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { ChevronRight } from 'lucide-react'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { withAssistantName } from '@/lib/assistant-name'
 import { cn } from '@/lib/utils'
@@ -21,6 +17,10 @@ export interface InboxListProps {
   selectedItemId: string | null
   selectItem: (id: string | null) => void
   items: InboxListItemView[]
+  /** Looks through waiting and handled requests alike. */
+  search?: string
+  onSearchChange?: (value: string) => void
+  compact?: boolean
   isLoading: boolean
   isError?: boolean
   isRefreshing?: boolean
@@ -53,7 +53,6 @@ const EMPTY_COPY: Record<InboxFilter, { title: string; hint?: string }> = {
   done: { title: '还没有处理过的事', hint: '已处理的会保留 30 天' },
   audit: { title: '还没有活动记录' },
   review: { title: 'LinX 还没有替你批过什么', hint: '它按你的授权自动通过的事会出现在这里' },
-  autonomy: { title: 'AI 已代决与放权规则', hint: '在右侧查看和收回已允许自动处理的规则' },
   all: { title: '收件箱是空的' },
 }
 
@@ -81,7 +80,8 @@ function describeStatus(item: InboxListItemView): { label: string; waiting: bool
   return { label: formatInboxStatusLabel(item.status) ?? '', waiting: false }
 }
 
-function SegmentButton({ active, onClick, children }: {
+/** One of the two views, in the same strip the other list panes use below their search box. */
+function ViewButton({ active, onClick, children }: {
   active: boolean
   onClick: () => void
   children: ReactNode
@@ -92,8 +92,8 @@ function SegmentButton({ active, onClick, children }: {
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'h-6 rounded-[5px] px-2 text-xs transition-colors max-md:min-h-11 max-md:min-w-11 max-md:px-2.5',
-        active ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+        'inline-flex h-7 items-center rounded-full px-2.5 text-xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 max-md:h-9 max-md:min-h-11 max-md:min-w-11 max-md:px-3',
+        active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
       )}
     >
       {children}
@@ -107,6 +107,9 @@ export function InboxList({
   selectedItemId,
   selectItem,
   items,
+  search = '',
+  onSearchChange = () => undefined,
+  compact = false,
   isLoading,
   isError = false,
   isRefreshing = false,
@@ -128,80 +131,14 @@ export function InboxList({
   topSlot,
 }: InboxListProps) {
   const isReview = filter === 'review'
-  const isAutonomy = filter === 'autonomy'
-  const isActivityLog = filter === 'audit' || isReview || isAutonomy
-  const backLabel = '返回收件箱'
-  const empty = EMPTY_COPY[filter]
+  const isActivityLog = filter === 'audit' || isReview
+  const searching = search.trim().length > 0 && !isActivityLog
+  const empty: { title: string; hint?: string } = searching ? { title: '没有找到' } : EMPTY_COPY[filter]
   const assistantWaiting = autoWaiting.filter((row) => row.assistantLine !== undefined)
   const grantWaiting = autoWaiting.filter((row) => row.assistantLine === undefined)
 
-  return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout-list-header px-3 max-md:h-auto max-md:min-h-14 max-md:py-1">
-        {isActivityLog ? (
-          <>
-            <button
-              type="button"
-              onClick={() => setFilter('pending')}
-              aria-label={backLabel}
-              className="-ml-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-layout-list-hover hover:text-foreground max-md:min-h-11 max-md:min-w-11"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-              {isAutonomy ? 'AI 已代决与放权规则' : isReview ? 'LinX 自动通过的' : '活动记录'}
-            </h2>
-            {compactNavigation}
-            {onRefresh ? (
-              <button type="button" aria-label="刷新收件箱" aria-busy={isRefreshing} onClick={onRefresh}
-                className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-layout-list-hover max-md:min-h-11 max-md:min-w-11">
-                {isRefreshing ? '刷新中…' : '刷新'}
-              </button>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <h2 className="truncate text-sm font-semibold text-foreground">收件箱</h2>
-            <div role="group" aria-label="收件箱视图" className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
-              <SegmentButton active={filter === 'pending'} onClick={() => setFilter('pending')}>
-                待处理{summary.pending > 0 ? ` ${summary.pending > 99 ? '99+' : summary.pending}` : ''}
-              </SegmentButton>
-              <SegmentButton active={filter === 'done'} onClick={() => setFilter('done')}>已处理</SegmentButton>
-            </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="更多操作"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-layout-list-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11 max-md:min-w-11"
-                >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {onRefresh ? (
-                  <DropdownMenuItem aria-label="刷新收件箱" aria-busy={isRefreshing} onSelect={onRefresh}>
-                    {isRefreshing ? '刷新中…' : '刷新收件箱'}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem onSelect={() => setFilter('audit')}>
-                  活动记录
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setFilter('autonomy')}>
-                  AI 已代决与放权规则
-                </DropdownMenuItem>
-                {onEnableGroupInvites ? (
-                  <DropdownMenuItem onSelect={onEnableGroupInvites}>
-                    开启群聊邀请
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {compactNavigation}
-          </>
-        )}
-      </div>
-
+  const content = (
+    <>
       {isError ? <div role="alert" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">
         收件箱读取失败，显示的内容可能不是最新的。
         <button type="button" onClick={onRefresh} className="ml-2 text-primary max-md:min-h-11 max-md:min-w-11">重试</button>
@@ -211,14 +148,8 @@ export function InboxList({
           没有网络，恢复后才能处理
         </p>
       ) : null}
-      {!isActivityLog ? topSlot : null}
+      {!isActivityLog && !searching ? topSlot : null}
       <ScrollArea className="flex-1">
-        {isAutonomy ? (
-          <div className="px-4 py-6 text-xs text-muted-foreground">
-            <p className="text-sm font-medium text-foreground">AI 已代决与放权规则</p>
-            <p className="mt-1">这里汇总所有项目的自动代决记录与你当前允许自动处理的规则，可随时认可或收回。</p>
-          </div>
-        ) : (
         <div role="listbox" aria-label={isReview ? 'LinX 自动通过的' : isActivityLog ? '活动记录' : '收件箱'} aria-orientation="vertical" className="py-1">
           {isLoading && (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">正在读取…</p>
@@ -233,7 +164,7 @@ export function InboxList({
 
           {isReview ? <p className="px-4 pb-1 pt-2 text-xs text-muted-foreground">对外发送、花钱、删除只有你单独授权过才会出现在这里。</p> : null}
 
-          {filter === 'pending' && assistantWaiting.length > 0 ? (
+          {filter === 'pending' && !searching && assistantWaiting.length > 0 ? (
             <section aria-label={withAssistantName('{名}正在定', assistantName)} className="mb-2">
               <h3 className="px-4 pb-1 pt-2 text-xs text-muted-foreground">{withAssistantName('{名}正在定', assistantName)} · {assistantWaiting.length}</h3>
               {assistantWaiting.map((row) => (
@@ -256,7 +187,7 @@ export function InboxList({
             </section>
           ) : null}
 
-          {filter === 'done' && takenBackKinds.length > 0 ? (
+          {filter === 'done' && !searching && takenBackKinds.length > 0 ? (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-2 text-xs text-muted-foreground">
               <span>只问你的：</span>
               {takenBackKinds.map((kind) => (
@@ -300,13 +231,13 @@ export function InboxList({
                 <div className="flex items-center gap-2">
                   {status.waiting ? <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" /> : null}
                   <p className="min-w-0 flex-1 truncate text-sm text-foreground">{item.title}</p>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{item.formattedTime}</span>
+                  {item.stamp ? null : <span className="shrink-0 text-[11px] text-muted-foreground">{item.formattedTime}</span>}
                 </div>
                 <p
                   className="mt-0.5 truncate text-xs text-muted-foreground"
                   title={item.approvalTarget ?? undefined}
                 >
-                  {item.assistant && !item.expired ? item.description : (
+                  {item.stamp ? `${item.formattedTime}${item.description ? ` · ${item.description}` : ''}` : item.assistant && !item.expired ? item.description : (
                     <>
                       <span className={cn(status.waiting && 'text-primary')}>{item.autoApproved ? 'LinX 替你批准' : item.expired ? '已过期' : status.label}</span>
                       {status.label && detail ? ' · ' : ''}
@@ -320,7 +251,7 @@ export function InboxList({
             )
           })}
 
-          {filter === 'pending' && grantWaiting.length > 0 ? (
+          {filter === 'pending' && !searching && grantWaiting.length > 0 ? (
             <section aria-label="LinX 会自动通过" className="mt-2">
               <h3 className="px-4 pb-1 pt-2 text-xs text-muted-foreground">LinX 会自动通过 · {grantWaiting.length}</h3>
               <ul className="mx-3 overflow-hidden rounded-lg bg-card">
@@ -347,7 +278,7 @@ export function InboxList({
             </section>
           ) : null}
 
-          {!isActivityLog && summary.autoApproved > 0 ? (
+          {!isActivityLog && !searching && summary.autoApproved > 0 ? (
             <button
               type="button"
               onClick={() => setFilter('review')}
@@ -357,19 +288,66 @@ export function InboxList({
               <ChevronRight className="h-4 w-4 text-muted-foreground" />
             </button>
           ) : null}
-          {!isActivityLog ? (
-            <button
-              type="button"
-              onClick={() => setFilter('autonomy')}
-              className="mx-3 mt-2 flex h-10 w-[calc(100%-1.5rem)] items-center justify-between rounded-lg bg-card px-3 text-sm text-foreground hover:bg-layout-list-hover"
-            >
-              AI 已代决与放权规则
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
-            </button>
-          ) : null}
         </div>
-        )}
       </ScrollArea>
-    </div>
+    </>
+  )
+
+  if (isActivityLog) {
+    return (
+      <ListPaneShell
+        back={{ title: isReview ? 'LinX 自动通过的' : '活动记录', label: '返回收件箱', onBack: () => setFilter('pending') }}
+        compact={compact}
+        compactNavigation={compactNavigation}
+        primaryAction={onRefresh ? (
+          <button type="button" aria-label="刷新收件箱" aria-busy={isRefreshing} onClick={onRefresh}
+            className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-layout-list-hover max-md:min-h-11 max-md:min-w-11">
+            {isRefreshing ? '刷新中…' : '刷新'}
+          </button>
+        ) : null}
+      >
+        {content}
+      </ListPaneShell>
+    )
+  }
+
+  return (
+    <ListPaneShell
+      headerTestId="inbox-list-header"
+      searchValue={search}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索"
+      searchInputAriaLabel="搜索收件箱"
+      compact={compact}
+      compactNavigation={compactNavigation}
+      moreMenuLabel="更多操作"
+      moreMenuContent={(
+        <>
+          {onRefresh ? (
+            <DropdownMenuItem aria-label="刷新收件箱" aria-busy={isRefreshing} onSelect={onRefresh}>
+              {isRefreshing ? '刷新中…' : '刷新收件箱'}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem onSelect={() => setFilter('audit')}>
+            活动记录
+          </DropdownMenuItem>
+          {onEnableGroupInvites ? (
+            <DropdownMenuItem onSelect={onEnableGroupInvites}>
+              开启群聊邀请
+            </DropdownMenuItem>
+          ) : null}
+        </>
+      )}
+      subHeader={searching ? null : (
+        <div role="group" aria-label="收件箱视图" className="flex shrink-0 gap-1 border-b border-border/50 px-3 py-2 max-md:py-1">
+          <ViewButton active={filter === 'pending'} onClick={() => setFilter('pending')}>
+            待处理{summary.pending > 0 ? ` ${summary.pending > 99 ? '99+' : summary.pending}` : ''}
+          </ViewButton>
+          <ViewButton active={filter === 'done'} onClick={() => setFilter('done')}>已处理</ViewButton>
+        </div>
+      )}
+    >
+      {content}
+    </ListPaneShell>
   )
 }

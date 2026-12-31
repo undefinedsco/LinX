@@ -65,7 +65,7 @@ export interface OverviewContentPaneProps {
 
 const SUB_TABS: Array<{ id: OverviewProjectSubTab; label: string }> = [
   { id: 'roadmap', label: '路线图' },
-  { id: 'autonomy', label: '自动审批' },
+  { id: 'autonomy', label: 'LinX 定的' },
   { id: 'wiki', label: '知识百科' },
 ]
 

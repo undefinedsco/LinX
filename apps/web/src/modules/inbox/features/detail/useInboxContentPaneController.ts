@@ -285,7 +285,7 @@ export function useInboxContentPaneController({ compact = false }: { compact?: b
   }
 
   const auditTime = selectedItem?.audit ? formatTime(String(selectedItem.audit.createdAt ?? '')) : null
-  const compactDetailActive = compact && (filter === 'autonomy' || (!isLoading && Boolean(selectedItem)))
+  const compactDetailActive = compact && !isLoading && Boolean(selectedItem)
 
   useEffect(() => {
     useShellStore.getState().setCompactDetailActive(compactDetailActive)

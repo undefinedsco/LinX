@@ -11,7 +11,6 @@ const mockMigrateLegacyTracks = vi.fn()
 const mockMarkReviewed = vi.fn()
 const mockRevokeGrant = vi.fn()
 const mockResolveApproval = vi.fn()
-const mockCreateGrant = vi.fn()
 const mockListProjectWikiDocs = vi.fn()
 const mockReadPodTextFile = vi.fn()
 const mockWritePodMarkdownFile = vi.fn()
@@ -146,7 +145,6 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
         revokeGrant: { mutate: mockRevokeGrant, isPending: false },
         takeOver: { mutate: vi.fn(), isPending: false },
         resolveApproval: { mutate: mockResolveApproval, isPending: false },
-        createGrant: { mutateAsync: mockCreateGrant, isPending: false },
       },
     })
     mockListProjectWikiDocs.mockResolvedValue([
@@ -168,12 +166,12 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     mockWriteProjectContext.mockImplementation(async ({ context }: { context: unknown }) => context)
   })
 
-  it('renders 路线图 (with ROADMAP.md preview), 自动审批, and 知识百科 sub-tabs with non-technical copy', async () => {
+  it('renders 路线图 (with ROADMAP.md preview), LinX 定的, and 知识百科 sub-tabs with non-technical copy', async () => {
     const onOpenInFiles = vi.fn()
     render(<OverviewContentPane onOpenInFiles={onOpenInFiles} />)
 
     expect(screen.getByRole('tab', { name: '路线图' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: '自动审批' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'LinX 定的' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '知识百科' })).toBeInTheDocument()
 
     expect(screen.getByTestId('overview-roadmap-tab')).toBeInTheDocument()
@@ -186,9 +184,9 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     expect(await screen.findByTestId('overview-roadmap-markdown-card')).toHaveTextContent('完成硬装选材')
     expect(screen.queryByText(/staging|发版|SuperAgent|热会话|Verifier/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: '自动审批' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'LinX 定的' }))
     expect(screen.getByTestId('overview-autonomy-panel')).toBeInTheDocument()
-    expect(screen.getByText('哪些可以自己批（1）')).toBeInTheDocument()
+    expect(screen.getByText('以前交给 LinX 的（1）')).toBeInTheDocument()
     expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
 
     fireEvent.click(screen.getByRole('tab', { name: '知识百科' }))
@@ -231,35 +229,13 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     await waitFor(() => expect(useOverviewStore.getState().selectedProjectUri).toBe(PROJECT_URI))
   })
 
-  it('supports creating real auto-approval grant rules via preset and custom form', async () => {
-    mockCreateGrant.mockResolvedValue({ id: 'g-new' })
+  it('lets an earlier rule be taken back but offers none to add', () => {
     render(<OverviewAutonomyPanel workspaceUri={PROJECT_URI} />)
-
     expect(screen.getByTestId('autonomy-ai-decision-row')).toHaveTextContent('符合你允许的规则')
     expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('允许整理资料夹')
     expect(screen.getByTestId('autonomy-grant-row')).toHaveTextContent('已用 3 次')
-
-    // Preset matching existing organize grant is disabled; update-notes preset writes a real grant.
-    expect(screen.getByRole('button', { name: '整理项目文件夹' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: '更新说明与笔记' }))
-    await waitFor(() => expect(mockCreateGrant).toHaveBeenCalledWith(expect.objectContaining({
-      target: PROJECT_URI,
-      action: 'write',
-      title: '更新说明与笔记',
-      riskCeiling: 'low',
-    })))
-
-    // Custom rule form
-    fireEvent.click(screen.getByRole('button', { name: '新增规则' }))
-    fireEvent.change(screen.getByLabelText('规则名称'), { target: { value: '自动汇总周报' } })
-    fireEvent.change(screen.getByLabelText('允许动作'), { target: { value: 'summarize' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存规则' }))
-    await waitFor(() => expect(mockCreateGrant).toHaveBeenCalledWith(expect.objectContaining({
-      title: '自动汇总周报',
-      action: 'summarize',
-      target: PROJECT_URI,
-      riskCeiling: 'low',
-    })))
+    expect(screen.queryByRole('button', { name: /新增规则|整理项目文件夹/ })).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '收回' }))
     expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT)
@@ -341,7 +317,6 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
         revokeGrant: { mutate: mockRevokeGrant, isPending: false },
         takeOver: { mutate: vi.fn(), isPending: false },
         resolveApproval: { mutate: mockResolveApproval, isPending: false },
-        createGrant: { mutateAsync: mockCreateGrant, isPending: false },
       },
     })
 

@@ -22,7 +22,7 @@ import {
 import { useAssistantIdentity, useGiveBackKind, useTakenBackKinds } from '../../data/assistant-decision'
 import { useDecisionClock } from '../../ui/AssistantDecision'
 import type { InboxAutoWaitingView, InboxListItemView } from '../../domain/inbox-item'
-import { isAutoWaitingInboxItem } from '../../domain/utils'
+import { isAutoWaitingInboxItem, searchInboxItems } from '../../domain/utils'
 import { isRequestExpired } from '../../domain/request-state'
 
 function formatTimeLabel(value: string) {
@@ -43,10 +43,15 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
   const setFilter = useInboxStore((state) => state.setFilter)
   const selectedItemId = useInboxStore((state) => state.selectedItemId)
   const selectItem = useInboxStore((state) => state.selectItem)
-  const { data: items = [], isLoading, isError } = useInboxItems(filter)
+  const { data: viewItems = [], isLoading, isError } = useInboxItems(filter)
   const visibility = useInboxVisibility()
   const summary = useInboxSummary()
   const { data: allItems = [] } = useInboxItems('all')
+  const [search, setSearch] = useState('')
+  const items = useMemo(
+    () => (search.trim() && (filter === 'pending' || filter === 'done') ? searchInboxItems(allItems, search) : viewItems),
+    [allItems, filter, search, viewItems],
+  )
   const resolveApproval = useResolveInboxApproval()
   const { takeOver } = useAutoJudgeActions()
   const [now, setNow] = useState(() => new Date())
@@ -195,6 +200,9 @@ export function useInboxListPaneController({ compact = false }: { compact?: bool
     selectedItemId,
     selectItem,
     items: listItems,
+    search,
+    onSearchChange: setSearch,
+    compact,
     isLoading,
     ...visibility,
     isError: isError || visibility.isError,
