@@ -37,7 +37,7 @@ const runId = `grp-e2e-${Date.now().toString(36)}`
 const groupName = `群聊验收 ${runId}`
 const aliceMessage = `${runId} M1 Alice：这条消息应该实时送达 Bob 并持久化。`
 const bobReply = `${runId} M2 Bob：已收到 M1，回复验证双向持久化。`
-const EXPECTED_COMPOSER_PLACEHOLDER = '随时提问，@ 可提及，/ 可执行操作'
+const EXPECTED_COMPOSER_PLACEHOLDER = '随时提问，@ 提及，/ 执行操作'
 
 const MATRIX_SEND_PATH = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\/m\.room\.message\/[^/]+$/
 
