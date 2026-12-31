@@ -30,6 +30,30 @@ This prevents split-brain execution:
 - worker briefs point to the authoritative record and revision;
 - evidence and findings flow back to the record after execution.
 
+## Cross-Runtime And Multi-Worker Alignment
+
+Multiple AI runtimes and launchers—Claude Code, Codex, Antigravity/SuperAgent,
+Secretary, and human-launched workers—frequently operate on the same system in
+parallel. To prevent split-brain roadmaps, duplicate PRs, and competing release
+candidates, every runtime shares the same alignment contract:
+
+- **Single shared roadmap**: All runtimes align to the single shared project
+  roadmap / control record. Private per-launcher ledgers are forbidden.
+- **Pre-flight alignment scan**: Before starting non-trivial work, opening a PR,
+  or cutting/re-running a release candidate, run a read-only pre-flight scan
+  across the shared roadmap, open PRs across active repositories, active RC/CI
+  runs, and running workers/sessions.
+- **Consistent visibility fields**: Track every active worker/track with
+  launcher/runtime, worker/branch/PR, owning track, state (`running`,
+  `waiting_input`, `release_ready`, `blocked`, `dirty`, or `duplicate`),
+  current blocker or support needed, and last verified timestamp.
+- **Immediate state write-back**: Persist state transitions immediately when a
+  worker enters `waiting_input`, opens or merges a PR, hits a blocker, or
+  produces a green release candidate awaiting approval.
+- **Single release lock**: If another runtime has already produced a green
+  release candidate awaiting user confirmation, record it as `release_ready` and
+  coordinate instead of spawning a competing release candidate.
+
 ## Human-Friendly + AI-Friendly Documentation Contract
 
 Control records must serve both humans and agents.
