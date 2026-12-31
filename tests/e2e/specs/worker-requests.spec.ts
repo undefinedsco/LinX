@@ -71,7 +71,26 @@ test('answers, hands over and takes back on a phone', async ({ page }) => {
   await writeRequest(page, 'mine', { phase: 'asking', question: '要装依赖吗？' })
   await writeRequest(page, 'over', { phase: 'asking', question: '要删旧接口吗？' })
   await writeRequest(page, 'done', { phase: 'decided', how: 'waited', question: '要看公开文档吗？' }, true)
-  await page.getByRole('button', { name: /收件箱/ }).first().click()
+  const tab = (name: RegExp) => page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name }).click()
+  const searchBox = async () => {
+    const box = await page.getByRole('textbox', { name: /搜索/ }).first().boundingBox()
+    return box && [box.x, box.y, box.width, box.height].map(Math.round)
+  }
+  await tab(/文件/)
+  await expect(page.getByRole('textbox', { name: /搜索/ }).first()).toBeVisible({ timeout: 30_000 })
+  const elsewhere = await searchBox()
+  await tab(/收件箱/)
+
+  await expect(page.getByRole('option', { name: /要装依赖吗/ })).toBeVisible({ timeout: 60_000 })
+  // The same header as every other list: one search box and one ⋯, which also holds the inbox's own entries.
+  await expect(page.getByRole('button', { name: '更多操作' })).toHaveCount(0)
+  expect((await searchBox())?.slice(1, 2).concat((await searchBox())?.slice(3) ?? []), 'the search box sits where it does in 文件').toEqual([elsewhere?.[1], elsewhere?.[3]])
+  await page.getByRole('button', { name: '更多功能与设备' }).click()
+  await expect(page.getByRole('menuitem', { name: '刷新收件箱' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', { name: '搜索收件箱' }).fill('公开文档')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await page.getByRole('button', { name: '清除搜索' }).click()
 
   await page.getByRole('option', { name: /要装依赖吗/ }).click({ timeout: 60_000 })
   await page.getByRole('button', { name: '不同意' }).click()

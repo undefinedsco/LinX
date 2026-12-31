@@ -19,7 +19,6 @@ import {
 } from '@undefineds.co/models'
 import {
   autoJudgePhase,
-  encodeAutoJudgeGrantTags,
   readAutoJudgeState,
   type AutoJudgeState,
 } from '@linx/agent-runtime/auto-judge'
@@ -27,7 +26,6 @@ import { createPodCollection } from '@/lib/data/pod-collection'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { rebindPodCollections } from '@/lib/data/pod-collection-rebind'
 import { deleteExactRecord, updateExactRecord } from '@/lib/data/exact-records'
-import { assertInsertValuesBelongToCurrentPod } from '@/lib/data/pod-write-guard'
 import { queryClient } from '@/providers/query-provider'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
@@ -62,6 +60,13 @@ import {
   stageAndStatusToIssueTaskStatus,
   type RoadmapItem,
 } from '../domain/roadmap-issue-model'
+import {
+  decidedByAssistant,
+  decisionVerdict,
+  isAssistantHandling,
+  readAssistantDecision,
+  VERDICT_LABEL,
+} from '@/modules/inbox/domain/assistant-decision'
 
 let dbGetter: (() => SolidDatabase | null) | null = null
 let currentOverviewDatabase: SolidDatabase | null = null
@@ -765,7 +770,8 @@ export function usePodProjectFolders(extraWorkspaceUris: ReadonlyArray<string | 
 export interface OverviewAiDecisionItem {
   id: string
   approval: ApprovalRow
-  state: AutoJudgeState
+  /** Null for a request of a worker, which the computer judged. */
+  state: AutoJudgeState | null
   grant: GrantRow | null
   title: string
   reason: string
@@ -911,55 +917,11 @@ export async function listProjectWikiDocs(input: {
   })
 }
 
-export interface CreateAutoApprovalGrantInput {
-  target: string
-  action: string
-  title: string
-  summary?: string
-  riskCeiling?: 'low' | 'medium'
-}
-
 export function useOverviewAutonomy(workspaceUri?: string | null) {
-  const { session } = useSession()
-  const { db } = useSolidDatabase()
-  const qc = useQueryClient()
   const approvalsQuery = useLiveQuery(approvalCollection)
   const grantsQuery = useLiveQuery(grantCollection)
   const autoJudgeActions = useAutoJudgeActions()
   const resolveApproval = useResolveInboxApproval()
-
-  const createGrant = useMutation({
-    mutationFn: async (input: CreateAutoApprovalGrantInput): Promise<GrantRow> => {
-      const userWebId = session.info.webId
-      if (!db || !userWebId) {
-        throw new Error('当前空间尚未准备好，暂时无法保存规则')
-      }
-      const target = input.target.trim()
-      const action = input.action.trim()
-      const title = input.title.trim()
-      if (!target || !action || !title) {
-        throw new Error('请填写完整的规则名称、范围和动作')
-      }
-      const payload = {
-        id: crypto.randomUUID(),
-        target: target.split('#', 1)[0] || target,
-        action,
-        effect: 'allow',
-        title,
-        summary: input.summary?.trim() || undefined,
-        riskCeiling: input.riskCeiling ?? 'low',
-        tags: encodeAutoJudgeGrantTags([], false),
-        decisionBy: userWebId,
-        decisionRole: 'human',
-        onBehalfOf: userWebId,
-        createdAt: new Date(),
-      }
-      assertInsertValuesBelongToCurrentPod(db, payload)
-      await grantCollection.insert(payload as GrantRow).isPersisted.promise
-      return payload as GrantRow
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox', 'grants'] }),
-  })
 
   return useMemo(() => {
     const approvals = (approvalsQuery.data ?? []) as ApprovalRow[]
@@ -1002,7 +964,18 @@ export function useOverviewAutonomy(workspaceUri?: string | null) {
         continue
       }
 
-      if (approval.status === 'pending' && phase !== 'waiting' && phase !== 'due') {
+      const decision = readAssistantDecision(approval)
+      if (decision && decisionVerdict(approval) && decidedByAssistant(approval)) {
+        aiDecisions.push({
+          id: approval.id, approval, state: null, grant: null, grantId: null, reviewed: true,
+          title: `${decision.question ?? approval.toolName} · ${VERDICT_LABEL[decisionVerdict(approval)!]}`,
+          reason: decision.reason ?? '', risk: approval.risk || 'low',
+          decidedAt: approval.resolvedAt ? String(approval.resolvedAt) : null, workspace: approvalWorkspace,
+        })
+        continue
+      }
+
+      if (approval.status === 'pending' && phase !== 'waiting' && phase !== 'due' && !isAssistantHandling(approval)) {
         pendingDecisions.push(approval)
       }
     }
@@ -1022,7 +995,6 @@ export function useOverviewAutonomy(workspaceUri?: string | null) {
         revokeGrant: autoJudgeActions.revokeGrant,
         takeOver: autoJudgeActions.takeOver,
         resolveApproval,
-        createGrant,
       },
     }
   }, [
@@ -1030,7 +1002,6 @@ export function useOverviewAutonomy(workspaceUri?: string | null) {
     autoJudgeActions.markReviewed,
     autoJudgeActions.revokeGrant,
     autoJudgeActions.takeOver,
-    createGrant,
     grantsQuery,
     resolveApproval,
     workspaceUri,

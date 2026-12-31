@@ -103,6 +103,23 @@ describe('InboxListPane', () => {
     expect(select).toHaveBeenCalledWith('a')
   })
 
+  it('finds waiting and handled requests by what they are about', () => {
+    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({ filter: 'pending', setFilter: vi.fn(), selectedItemId: null, selectItem: vi.fn() }))
+    mockUseInboxItems.mockReturnValue({ data: [
+      workerRequest('a', 'decided', { status: 'approved', decisionRole: 'secretary' }), workerRequest('b', 'asking'),
+    ], isLoading: false })
+    render(<InboxListPane theme="light" />)
+    const search = screen.getByRole('textbox', { name: '搜索收件箱' })
+    fireEvent.change(search, { target: { value: '测试 问题 a' } })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(screen.getByRole('option')).toHaveTextContent('问题 a')
+    expect(screen.queryByRole('group', { name: '收件箱视图' })).toBeNull()
+    fireEvent.change(search, { target: { value: '没有这个' } })
+    expect(screen.getByText('没有找到')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索' }))
+    expect(screen.getByRole('group', { name: '收件箱视图' })).toBeInTheDocument()
+  })
+
   it('seals what was decided and lists the kinds only the person decides', () => {
     mockTakenBackKinds.mockReturnValue([{ id: 'g1', title: '装依赖' }])
     mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) => selector({ filter: 'done', setFilter: vi.fn(), selectedItemId: null, selectItem: vi.fn() }))
@@ -113,7 +130,7 @@ describe('InboxListPane', () => {
     render(<InboxListPane theme="light" compact />)
     expect(screen.getByRole('img', { name: '小林定的：同意' })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '我定的：不同意' })).toBeInTheDocument()
-    expect(screen.getByText('小林原本倾向同意')).toBeInTheDocument()
+    expect(screen.getByText(/小林原本倾向同意$/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '把“装依赖”交还给小林' }))
     expect(mockGiveBack).toHaveBeenCalledWith({ id: 'g1', title: '装依赖' })
   })
@@ -301,20 +318,12 @@ describe('InboxListPane', () => {
     expect(setFilter).toHaveBeenCalledWith('pending')
   })
 
-  it('switches to AI 已代决与放权规则 from the list footer or overflow menu', () => {
-    const setFilter = vi.fn()
-    mockUseInboxStore.mockImplementation((selector: (state: unknown) => unknown) =>
-      selector({ filter: 'pending', setFilter, selectedItemId: null, selectItem: vi.fn() }))
+  it('offers no rules to add: LinX decides by itself', () => {
     mockUseInboxItems.mockReturnValue({ data: [], isLoading: false })
-
-    render(<InboxListPane />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'AI 已代决与放权规则' }))
-    expect(setFilter).toHaveBeenCalledWith('autonomy')
-
+    render(<InboxListPane theme="light" />)
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作' }), { button: 0 })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'AI 已代决与放权规则' }))
-    expect(setFilter).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('menuitem', { name: '活动记录' })).toBeInTheDocument()
+    expect(screen.queryByText(/规则/)).toBeNull()
   })
 
   it('uses >=44px mobile touch targets for header and quick-approve controls', () => {
@@ -345,8 +354,8 @@ describe('InboxListPane', () => {
 
     for (const name of ['待处理 1', '已处理', '更多操作', '现在批准', '拒绝', '我来判断']) {
       const btn = screen.getByRole('button', { name })
-      expect(btn.className).toContain('max-md:min-h-11')
-      expect(btn.className).toContain('max-md:min-w-11')
+      expect(btn.className).toMatch(/max-md:(?:min-)?h-11/)
+      expect(btn.className).toMatch(/max-md:(?:min-)?w-11/)
     }
 
     rerender(
@@ -369,7 +378,7 @@ describe('InboxListPane', () => {
     )
 
     const backBtn = screen.getByRole('button', { name: '返回收件箱' })
-    expect(backBtn.className).toContain('max-md:min-h-11')
-    expect(backBtn.className).toContain('max-md:min-w-11')
+    expect(backBtn.className).toMatch(/max-md:(?:min-)?h-11/)
+    expect(backBtn.className).toMatch(/max-md:(?:min-)?w-11/)
   })
 })

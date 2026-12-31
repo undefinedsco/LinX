@@ -24,7 +24,6 @@ export {
   listProjectWikiDocs,
   readPodTextFile,
   writePodMarkdownFile,
-  type CreateAutoApprovalGrantInput,
   type CreateProjectTrackInput,
   type OverviewAiDecisionItem,
   type PodContainerEntry,
