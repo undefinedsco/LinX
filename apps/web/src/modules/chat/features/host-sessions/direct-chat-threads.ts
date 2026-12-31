@@ -7,7 +7,7 @@
  * directly with the authenticated Solid session fetch (~60ms). All writes still
  * go strictly through `chatOps` / `drizzle-solid` (`updateExactRecord`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   getBoolean,
   getDatetime,
@@ -242,6 +242,87 @@ export function clearHostSessionThreadsCache(): void {
 
 type CatalogStarredStore = Record<string, string[]>
 
+const EMPTY_STAR_OVERRIDES: ReadonlyMap<string, boolean> = new Map()
+const catalogStarListeners = new Set<() => void>()
+const catalogStarOverridesByScope = new Map<string, Map<string, boolean>>()
+let catalogStarRevision = 0
+
+function notifyCatalogStarListeners(): void {
+  catalogStarRevision += 1
+  for (const listener of catalogStarListeners) listener()
+}
+
+export function subscribeCatalogStarState(listener: () => void): () => void {
+  catalogStarListeners.add(listener)
+  return () => {
+    catalogStarListeners.delete(listener)
+  }
+}
+
+export function getCatalogStarRevision(): number {
+  return catalogStarRevision
+}
+
+export function setCatalogStarOverride(
+  scopeKey: string | null | undefined,
+  threadId: string,
+  starred: boolean | null,
+): void {
+  const key = scopeKey?.trim() || 'default'
+  const normalizedId = threadId.trim()
+  if (!normalizedId) return
+  if (starred === null) {
+    const map = catalogStarOverridesByScope.get(key)
+    if (!map || !map.has(normalizedId)) return
+    map.delete(normalizedId)
+    if (map.size === 0) catalogStarOverridesByScope.delete(key)
+  } else {
+    let map = catalogStarOverridesByScope.get(key)
+    if (!map) {
+      map = new Map()
+      catalogStarOverridesByScope.set(key, map)
+    }
+    map.set(normalizedId, starred)
+  }
+  notifyCatalogStarListeners()
+}
+
+export function getCatalogStarOverrides(scopeKey: string | null | undefined): ReadonlyMap<string, boolean> {
+  const key = scopeKey?.trim() || 'default'
+  return catalogStarOverridesByScope.get(key) ?? EMPTY_STAR_OVERRIDES
+}
+
+/** Reactive catalog-only star state shared between ChatListPane and ChatHeader. */
+export function useCatalogStarState(scopeKey: string | null | undefined): {
+  cachedIds: Set<string>
+  overrides: ReadonlyMap<string, boolean>
+  revision: number
+} {
+  const revision = useSyncExternalStore(subscribeCatalogStarState, getCatalogStarRevision, getCatalogStarRevision)
+  const cachedIds = useMemo(
+    () => readCachedCatalogStarredIds(scopeKey),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [revision, scopeKey],
+  )
+  const overrides = useMemo(
+    () => new Map(getCatalogStarOverrides(scopeKey)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [revision, scopeKey],
+  )
+  return { cachedIds, overrides, revision }
+}
+
+/** Resolves effective starred state for a catalog-only session without snap-back. */
+export function resolveCatalogThreadStarred(
+  threadId: string,
+  favoriteThreadIds: ReadonlySet<string>,
+  cachedIds: ReadonlySet<string>,
+  overrides: ReadonlyMap<string, boolean>,
+): boolean {
+  if (overrides.has(threadId)) return overrides.get(threadId)!
+  return favoriteThreadIds.has(threadId) || cachedIds.has(threadId)
+}
+
 function readCatalogStarredStore(storage: Storage): CatalogStarredStore {
   try {
     const raw = storage.getItem(CATALOG_STARRED_STORAGE_KEY)
@@ -291,16 +372,20 @@ export function writeCachedCatalogStarredId(
   } catch {
     // Best-effort UI cache.
   }
+  notifyCatalogStarListeners()
 }
 
 export function clearCatalogStarredThreadsCache(): void {
+  catalogStarOverridesByScope.clear()
   const storage = getStorage()
-  if (!storage) return
-  try {
-    storage.removeItem(CATALOG_STARRED_STORAGE_KEY)
-  } catch {
-    // Ignore storage errors.
+  if (storage) {
+    try {
+      storage.removeItem(CATALOG_STARRED_STORAGE_KEY)
+    } catch {
+      // Ignore storage errors.
+    }
   }
+  notifyCatalogStarListeners()
 }
 
 /** Extracts thread IDs from `favoriteCollection` rows where `sourceModule === 'thread'`. */
@@ -551,14 +636,20 @@ export function useHostSessionThreads({
   const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
   const [isDirectLoading, setIsDirectLoading] = useState(false)
   const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(() => new Map())
-  const [catalogStarVersion, setCatalogStarVersion] = useState(0)
   const requestIdRef = useRef(0)
+  const catalogStarState = useCatalogStarState(isCatalogOnly ? scopeKey : null)
+  const cachedCatalogStarredIds = catalogStarState.cachedIds
+  const catalogStarOverrides = catalogStarState.overrides
 
-  const cachedCatalogStarredIds = useMemo(
-    () => (isCatalogOnly ? readCachedCatalogStarredIds(scopeKey) : new Set<string>()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalogStarVersion, isCatalogOnly, scopeKey],
-  )
+  // Release catalog star overrides only once favoriteThreadIds agrees with the committed value.
+  useEffect(() => {
+    if (!isCatalogOnly || catalogStarOverrides.size === 0) return
+    for (const [id, overrideStarred] of catalogStarOverrides.entries()) {
+      if (favoriteThreadIds.has(id) === overrideStarred) {
+        setCatalogStarOverride(scopeKey, id, null)
+      }
+    }
+  }, [catalogStarOverrides, favoriteThreadIds, isCatalogOnly, scopeKey])
 
   const currentKey = enabled && chatId ? cacheKey(scopeKey, chatId) : null
   const cachedThreads = useMemo(
@@ -611,13 +702,15 @@ export function useHostSessionThreads({
   const catalogOnlyThreads = useMemo(() => {
     if (!isCatalogOnly || !chatHarnessFilter) return []
     const built = buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
-    if (favoriteThreadIds.size === 0 && cachedCatalogStarredIds.size === 0) return built
-    return built.map((row) => (
-      row.id && (favoriteThreadIds.has(row.id) || cachedCatalogStarredIds.has(row.id))
-        ? { ...row, starred: true }
-        : row
-    ))
-  }, [cachedCatalogStarredIds, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly, sharedCatalog.entries])
+    if (favoriteThreadIds.size === 0 && cachedCatalogStarredIds.size === 0 && catalogStarOverrides.size === 0) {
+      return built
+    }
+    return built.map((row) => {
+      if (!row.id) return row
+      const starred = resolveCatalogThreadStarred(row.id, favoriteThreadIds, cachedCatalogStarredIds, catalogStarOverrides)
+      return starred === Boolean(row.starred) ? row : { ...row, starred }
+    })
+  }, [cachedCatalogStarredIds, catalogStarOverrides, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly, sharedCatalog.entries])
 
   const baseThreads = useMemo(() => {
     if (isCatalogOnly) return catalogOnlyThreads
@@ -648,17 +741,25 @@ export function useHostSessionThreads({
   }, [mergedThreads, starOverrides])
 
   const applyLocalStar = useCallback((threadId: string, starred: boolean) => {
+    if (isCatalogOnly) {
+      setCatalogStarOverride(scopeKey, threadId, starred)
+    }
     setStarOverrides((prev) => {
       const next = new Map(prev)
       next.set(threadId, starred)
       return next
     })
-  }, [])
+  }, [isCatalogOnly, scopeKey])
 
   const commitLocalStar = useCallback((threadId: string, starred: boolean) => {
     if (isCatalogOnly) {
       writeCachedCatalogStarredId(scopeKey, threadId, starred)
-      setCatalogStarVersion((current) => current + 1)
+      // Keep the shared override if favoriteThreadIds has not caught up yet so UI never snaps back.
+      if (favoriteThreadIds.has(threadId) === starred) {
+        setCatalogStarOverride(scopeKey, threadId, null)
+      } else {
+        setCatalogStarOverride(scopeKey, threadId, starred)
+      }
     } else if (chatId) {
       patchCachedHostSessionThreadStar(scopeKey, chatId, threadId, starred)
     }
@@ -673,16 +774,19 @@ export function useHostSessionThreads({
       next.delete(threadId)
       return next
     })
-  }, [chatId, currentKey, isCatalogOnly, scopeKey])
+  }, [chatId, currentKey, favoriteThreadIds, isCatalogOnly, scopeKey])
 
   const clearLocalStar = useCallback((threadId: string) => {
+    if (isCatalogOnly) {
+      setCatalogStarOverride(scopeKey, threadId, null)
+    }
     setStarOverrides((prev) => {
       if (!prev.has(threadId)) return prev
       const next = new Map(prev)
       next.delete(threadId)
       return next
     })
-  }, [])
+  }, [isCatalogOnly, scopeKey])
 
   const isLoading = isCatalogOnly
     ? catalogOnlyThreads.length === 0 && sharedCatalog.isLoading

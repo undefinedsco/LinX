@@ -2236,13 +2236,17 @@ export const chatOps = {
     await this.updateThread(id, { starred: newStarred }, { preserveUpdatedAt: true })
     const thread = threadCollection.get(id)
     const chat = this.getById(chatId)
-    void Promise.resolve(favoriteHooks.onStarredChange('thread', id, newStarred, {
-      title: thread?.title ?? id,
-      searchText: thread?.title ?? undefined,
-      chatId,
-      chatTitle: chat?.title ?? undefined,
-      threadId: id,
-    })).catch((error) => console.warn('[chat] Failed to sync thread star to favorites:', error))
+    try {
+      await favoriteHooks.onStarredChange('thread', id, newStarred, {
+        title: thread?.title ?? id,
+        searchText: thread?.title ?? undefined,
+        chatId,
+        chatTitle: chat?.title ?? undefined,
+        threadId: id,
+      })
+    } catch (error) {
+      console.warn('[chat] Failed to sync thread star to favorites:', error)
+    }
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.threads(chatId) })
   },
 

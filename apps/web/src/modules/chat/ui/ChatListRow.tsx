@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react'
-import { BellOff, Download, LogOut, MailOpen, Pin, Star, Trash2 } from 'lucide-react'
+import { BellOff, Download, LogOut, MailOpen, Star, Trash2 } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -85,9 +85,6 @@ export function ChatListRow({
                 <span className={cn('min-w-0 truncate text-sm text-foreground', entry.isProtected && 'font-semibold')}>
                   {entry.title}
                 </span>
-                {entry.isProtected ? (
-                  <Pin strokeWidth={1.75} className="h-3 w-3 shrink-0 text-primary" aria-label="已置顶" />
-                ) : null}
               </span>
               {entry.time ? (
                 <span className="shrink-0 text-[11px] text-muted-foreground">{entry.time}</span>
