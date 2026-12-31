@@ -14,7 +14,6 @@ const OWN_HEADER_ALLOWED = [
   'src/modules/files/features/list/FilesListPane.tsx',
   'src/modules/model-services/features/detail/ModelServicesContentPane.tsx',
   'src/modules/model-services/features/list/ModelServicesListPane.tsx',
-  'src/modules/settings/features/list/SettingsListPane.tsx',
   'src/modules/settings/ui/SettingsContentView.tsx',
 ]
 
@@ -22,5 +21,5 @@ it('lets only the shared layout build a list header', () => {
   const own = listModuleSourceFiles('src/modules')
     .filter((file) => /bg-layout-list-header|LIST_PANE_HEADER_CLASS/u.test(readFileSync(file, 'utf8')))
     .sort()
-  expect(own, 'Use ListPaneShell (components/layout) for a list pane, with `back` for a secondary list').toEqual(OWN_HEADER_ALLOWED)
+  expect(own, 'Use ListPaneShell (components/layout) for a list pane, with `title` for a menu or `back` for a secondary list').toEqual(OWN_HEADER_ALLOWED)
 })

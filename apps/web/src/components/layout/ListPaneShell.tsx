@@ -31,6 +31,9 @@ export interface ListPaneShellProps {
   searchShortcutHint?: string
   searchInputRef?: Ref<HTMLInputElement>
 
+  /** A fixed menu (我, 设置) has nothing to search: its title takes the place of the search box. */
+  title?: { text: string; level?: 1 | 2 }
+
   /** A secondary list opened from this pane: a way back and its title take the place of the search box. */
   back?: { title: string; label: string; onBack: () => void }
 
@@ -88,6 +91,7 @@ export function ListPaneShell({
   clearSearchLabel = '清除搜索',
   searchShortcutHint,
   searchInputRef,
+  title,
   back,
   primaryAction,
   moreMenuContent,
@@ -141,6 +145,8 @@ export function ListPaneShell({
     </>
   )
 
+  const Heading = title?.level === 1 ? 'h1' : 'h2'
+
   return (
     <div
       data-testid={testId}
@@ -158,6 +164,11 @@ export function ListPaneShell({
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{back.title}</h2>
+          {actions}
+        </div>
+      ) : title ? (
+        <div data-testid={headerTestId} className={LIST_PANE_HEADER_CLASS}>
+          <Heading className="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-foreground sm:px-0">{title.text}</Heading>
           {actions}
         </div>
       ) : (
