@@ -52,9 +52,14 @@ import {
   readChatHarnessId,
   useHostSessionsCatalog,
 } from '../features/host-sessions/host-harness-catalog'
+import { favoriteHooks } from '@/modules/favorites/collections'
 import {
-  readCachedCatalogStarredIds,
+  patchCachedHostSessionThreadStar,
+  resolveCatalogThreadStarred,
+  setCatalogStarOverride,
+  useCatalogStarState,
   useStarredThreadFavoriteIds,
+  writeCachedCatalogStarredId,
 } from '../features/host-sessions/direct-chat-threads'
 import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
@@ -177,19 +182,59 @@ export function ChatHeader() {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
   const favoriteThreadIds = useStarredThreadFavoriteIds()
+  const catalogStarState = useCatalogStarState(isActiveCatalogOnly ? scopeKey : null)
+  const [podStarOverrides, setPodStarOverrides] = useState<Map<string, boolean>>(() => new Map())
   const threads = useMemo(() => {
-    if (!isActiveCatalogOnly) return podThreads
+    if (!isActiveCatalogOnly) {
+      if (podStarOverrides.size === 0) return podThreads
+      return podThreads.map((row) => (
+        row.id && podStarOverrides.has(row.id)
+          ? { ...row, starred: podStarOverrides.get(row.id)! }
+          : row
+      ))
+    }
     const harnessId = readChatHarnessId(chat)
     if (!harnessId) return []
     const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
-    const cachedIds = readCachedCatalogStarredIds(scopeKey)
-    if (favoriteThreadIds.size === 0 && cachedIds.size === 0) return built
-    return built.map((row) => (
-      row.id && (favoriteThreadIds.has(row.id) || cachedIds.has(row.id))
-        ? { ...row, starred: true }
-        : row
-    ))
-  }, [chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podThreads, scopeKey, selectedChatId])
+    if (favoriteThreadIds.size === 0 && catalogStarState.cachedIds.size === 0 && catalogStarState.overrides.size === 0) {
+      return built
+    }
+    return built.map((row) => {
+      if (!row.id) return row
+      const starred = resolveCatalogThreadStarred(
+        row.id,
+        favoriteThreadIds,
+        catalogStarState.cachedIds,
+        catalogStarState.overrides,
+      )
+      return starred === Boolean(row.starred) ? row : { ...row, starred }
+    })
+  }, [catalogStarState.cachedIds, catalogStarState.overrides, chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podStarOverrides, podThreads, selectedChatId])
+
+  useEffect(() => {
+    if (!isActiveCatalogOnly || catalogStarState.overrides.size === 0) return
+    for (const [id, overrideStarred] of catalogStarState.overrides.entries()) {
+      if (favoriteThreadIds.has(id) === overrideStarred) {
+        setCatalogStarOverride(scopeKey, id, null)
+      }
+    }
+  }, [catalogStarState.overrides, favoriteThreadIds, isActiveCatalogOnly, scopeKey])
+
+  useEffect(() => {
+    if (podStarOverrides.size === 0) return
+    setPodStarOverrides((prev) => {
+      let changed = false
+      const next = new Map(prev)
+      for (const [id, overrideStarred] of prev.entries()) {
+        const podRow = podThreads.find((row) => chatThreadRefsMatch(row.id, id))
+        if (!podRow || Boolean(podRow.starred) === overrideStarred) {
+          next.delete(id)
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [podStarOverrides.size, podThreads])
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
   const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId
@@ -212,6 +257,53 @@ export function ChatHeader() {
   const activeHostSessionBadge = activeHostSessionCapabilities
     ? getHostHarnessStatusBadgeKind(activeHostSessionCapabilities)
     : null
+  const handleToggleHostSessionStar = useCallback(async () => {
+    if (!selectedChatId || !activeHostSessionThread?.id || !activeHostSessionMeta) return
+    const threadId = activeHostSessionThread.id
+    const currentStarred = activeHostSessionMeta.starred
+    const nextStarred = !currentStarred
+    if (isActiveCatalogOnly) {
+      setCatalogStarOverride(scopeKey, threadId, nextStarred)
+    } else {
+      setPodStarOverrides((prev) => {
+        const next = new Map(prev)
+        next.set(threadId, nextStarred)
+        return next
+      })
+    }
+    try {
+      if (isActiveCatalogOnly) {
+        const threadTitle = typeof activeHostSessionThread.title === 'string' && activeHostSessionThread.title.trim()
+          ? activeHostSessionThread.title.trim()
+          : undefined
+        await favoriteHooks.onStarredChange('thread', threadId, nextStarred, {
+          title: threadTitle ?? threadId,
+          searchText: threadTitle ?? undefined,
+          chatId: selectedChatId,
+          chatTitle: chat?.title ?? undefined,
+          threadId,
+        })
+        writeCachedCatalogStarredId(scopeKey, threadId, nextStarred)
+        setCatalogStarOverride(scopeKey, threadId, favoriteThreadIds.has(threadId) === nextStarred ? null : nextStarred)
+      } else {
+        await mutations.toggleThreadStar.mutateAsync({ id: threadId, chatId: selectedChatId, currentStarred })
+        patchCachedHostSessionThreadStar(scopeKey, selectedChatId, threadId, nextStarred)
+      }
+    } catch (error) {
+      if (isActiveCatalogOnly) {
+        setCatalogStarOverride(scopeKey, threadId, null)
+      } else {
+        setPodStarOverrides((prev) => {
+          if (!prev.has(threadId)) return prev
+          const next = new Map(prev)
+          next.delete(threadId)
+          return next
+        })
+      }
+      console.error('Toggle host session star failed:', error)
+      toast({ description: '没能保存收藏，请稍后再试。', variant: 'destructive' })
+    }
+  }, [activeHostSessionMeta, activeHostSessionThread, chat?.title, favoriteThreadIds, isActiveCatalogOnly, mutations.toggleThreadStar, scopeKey, selectedChatId, toast])
   const backToSessionList = isMultiSessionWorker && Boolean(selectedThreadId)
 
   const participantList = useMemo(
@@ -580,12 +672,27 @@ export function ChatHeader() {
                 />
               ) : null}
 
-              {activeHostSessionMeta?.starred ? (
-                <Star
-                  data-testid="starred-session-indicator"
-                  aria-label="已收藏"
-                  className="ml-1.5 h-3.5 w-3.5 shrink-0 fill-primary text-primary"
-                />
+              {activeHostSessionThread && activeHostSessionMeta ? (
+                <button
+                  type="button"
+                  data-testid="chat-header-star-button"
+                  aria-label={activeHostSessionMeta.starred ? '取消收藏' : '收藏'}
+                  aria-pressed={activeHostSessionMeta.starred}
+                  title={activeHostSessionMeta.starred ? '取消收藏' : '收藏'}
+                  onClick={() => {
+                    void handleToggleHostSessionStar()
+                  }}
+                  className="ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted/60 max-md:h-11 max-md:w-11"
+                >
+                  <Star
+                    data-testid={activeHostSessionMeta.starred ? 'starred-session-indicator' : undefined}
+                    aria-label={activeHostSessionMeta.starred ? '已收藏' : undefined}
+                    strokeWidth={1.75}
+                    className={activeHostSessionMeta.starred
+                      ? 'h-3.5 w-3.5 fill-primary text-primary'
+                      : 'h-3.5 w-3.5 text-muted-foreground'}
+                  />
+                </button>
               ) : null}
 
               {activeHostSessionMeta?.folderName ? (

@@ -396,7 +396,7 @@ describe('ChatListPane', () => {
     expect(pinnedSection.contains(pinnedRow)).toBe(true)
     expect(pinnedRow).toHaveAttribute('data-pinned', 'true')
     expect(pinnedRow.className).toContain('bg-muted/45')
-    expect(screen.getByLabelText('已置顶')).toBeInTheDocument()
+    expect(screen.queryByLabelText('已置顶')).not.toBeInTheDocument()
 
     // Roving keyboard navigation crosses seamlessly from pinned into scrollable rows.
     fireEvent.keyDown(pinnedRow, { key: 'ArrowDown' })
