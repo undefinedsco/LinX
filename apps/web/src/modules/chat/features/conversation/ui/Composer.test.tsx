@@ -118,7 +118,15 @@ describe('Composer tools', () => {
 
   it('uses the updated default composer placeholder while preserving disabled, imageGeneration, and explicit overrides', () => {
     const { rerender } = render(<Harness />)
-    expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '随时提问，@ 可提及，/ 可执行操作')
+    const input = screen.getByLabelText('消息')
+    expect(input).toHaveAttribute('placeholder', '随时提问，@ 提及，/ 执行操作')
+    expect(input).toHaveClass(
+      'text-base',
+      'placeholder:text-[13px]',
+      'md:placeholder:text-sm',
+      'placeholder:truncate',
+      'placeholder:whitespace-nowrap',
+    )
 
     rerender(<Harness composerProps={{ placeholder: '自定义占位提示' }} />)
     expect(screen.getByLabelText('消息')).toHaveAttribute('placeholder', '自定义占位提示')
