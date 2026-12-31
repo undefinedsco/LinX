@@ -70,6 +70,62 @@ export interface HostSessionCatalogEntry {
   source?: 'host-harness'
 }
 
+export interface HostHarnessCapability {
+  harnessId: string
+  harnessName: string
+  supportsCreate: boolean
+}
+
+export interface HostSessionCatalogPayload {
+  sessions: HostSessionCatalogEntry[]
+  harnesses?: HostHarnessCapability[]
+}
+
+export type HostSessionStartErrorCode =
+  | 'endpoint_unsupported'
+  | 'device_offline'
+  | 'create_unsupported'
+  | 'invalid_request'
+  | 'pending_handoff'
+  | 'execution_failed'
+
+export class HostSessionStartError extends Error {
+  public readonly status: number
+  public readonly code: HostSessionStartErrorCode
+
+  constructor(code: HostSessionStartErrorCode, message: string, status = 500) {
+    super(message)
+    this.name = 'HostSessionStartError'
+    this.code = code
+    this.status = status
+  }
+}
+
+export interface StartHostSessionRequest {
+  deviceId: string
+  harnessId: string
+  cwd: string
+  prompt: string
+  waitMs?: number
+  signal?: AbortSignal
+  webrtcSupported?: boolean
+  directBaseUrl?: string
+  transportRouter?: HostClientTransportRouter
+  onTransportMode?: (mode: HostTransportMode) => void
+}
+
+export interface StartHostSessionResult {
+  status: 'completed' | 'queued' | 'running'
+  sessionKey?: string
+  nativeSessionId?: string
+  replyText?: string
+  jobId?: string
+  pollPath?: string
+  transportMode: HostTransportMode
+  transportId: string
+  raw: Record<string, unknown> | null
+}
+
 export interface HostSessionCatalogFilter {
   harness?: string
   host?: string
@@ -242,13 +298,63 @@ async function readJsonPayload(response: Response): Promise<Record<string, unkno
   }
 }
 
-export async function listHostSessions(
+export function parseHostHarnessCapabilities(raw: unknown): HostHarnessCapability[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const result: HostHarnessCapability[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const rawId = typeof record.harnessId === 'string' ? record.harnessId.trim().toLowerCase() : ''
+    if (!rawId || seen.has(rawId)) continue
+    seen.add(rawId)
+    const rawName = typeof record.harnessName === 'string' ? record.harnessName.trim() : ''
+    result.push({
+      harnessId: rawId,
+      harnessName: rawName || rawId,
+      supportsCreate: record.supportsCreate === true,
+    })
+  }
+  return result
+}
+
+/**
+ * Derives the declarative list of harnesses shown in `NewHostSessionDialog`.
+ * Never assumes `supportsCreate: true` unless explicitly declared by the server.
+ */
+export function deriveHostHarnessCapabilities(
+  entries: readonly HostSessionCatalogEntry[],
+  declaredHarnesses?: readonly HostHarnessCapability[],
+): HostHarnessCapability[] {
+  const byId = new Map<string, HostHarnessCapability>()
+  for (const harness of declaredHarnesses ?? []) {
+    const id = harness.harnessId.trim().toLowerCase()
+    if (!id) continue
+    byId.set(id, {
+      harnessId: id,
+      harnessName: harness.harnessName?.trim() || id,
+      supportsCreate: harness.supportsCreate === true,
+    })
+  }
+  for (const entry of entries) {
+    const id = entry.harnessId?.trim().toLowerCase()
+    if (!id || byId.has(id)) continue
+    byId.set(id, {
+      harnessId: id,
+      harnessName: entry.harnessName?.trim() || id,
+      supportsCreate: false,
+    })
+  }
+  return [...byId.values()]
+}
+
+export async function listHostSessionsCatalog(
   gatewayOrigin: string,
   session: Pick<Session, 'fetch'>,
   podBaseUrl: string,
   filter?: HostSessionCatalogFilter,
   signal?: AbortSignal,
-): Promise<HostSessionCatalogEntry[]> {
+): Promise<HostSessionCatalogPayload> {
   const url = new URL(`${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions`)
   if (filter?.harness) url.searchParams.set('harness', filter.harness)
   if (filter?.host) url.searchParams.set('host', filter.host)
@@ -265,17 +371,195 @@ export async function listHostSessions(
     ...(signal ? { signal } : {}),
   })
   const payload = await readJsonPayload(response)
-  if (response.status === 404) return []
+  if (response.status === 404) return { sessions: [] }
   if (!response.ok) {
     throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
   }
   const rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : []
-  return rawSessions.filter((entry): entry is HostSessionCatalogEntry => Boolean(
+  const sessions = rawSessions.filter((entry): entry is HostSessionCatalogEntry => Boolean(
     entry
     && typeof entry === 'object'
     && typeof (entry as HostSessionCatalogEntry).sessionKey === 'string'
     && (entry as HostSessionCatalogEntry).sessionKey.trim().length > 0,
   ))
+  const harnesses = parseHostHarnessCapabilities(payload?.harnesses)
+  return harnesses !== undefined ? { sessions, harnesses } : { sessions }
+}
+
+export async function listHostSessions(
+  gatewayOrigin: string,
+  session: Pick<Session, 'fetch'>,
+  podBaseUrl: string,
+  filter?: HostSessionCatalogFilter,
+  signal?: AbortSignal,
+): Promise<HostSessionCatalogEntry[]> {
+  const payload = await listHostSessionsCatalog(gatewayOrigin, session, podBaseUrl, filter, signal)
+  return payload.sessions
+}
+
+function readStartErrorFields(payload: Record<string, unknown> | null): { code?: string; message?: string } {
+  if (!payload) return {}
+  const nested = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown>
+    : null
+  const code = typeof nested?.code === 'string'
+    ? nested.code.trim()
+    : typeof payload.error === 'string'
+      ? payload.error.trim()
+      : typeof payload.code === 'string'
+        ? payload.code.trim()
+        : undefined
+  const message = typeof nested?.message === 'string' && nested.message.trim()
+    ? nested.message.trim()
+    : typeof payload.message === 'string' && payload.message.trim()
+      ? payload.message.trim()
+      : undefined
+  return {
+    ...(code ? { code } : {}),
+    ...(message ? { message } : {}),
+  }
+}
+
+export async function startHostSession(
+  gatewayOrigin: string,
+  session: Pick<Session, 'fetch'>,
+  podBaseUrl: string,
+  req: StartHostSessionRequest,
+): Promise<StartHostSessionResult> {
+  const deviceId = req.deviceId.trim()
+  const harnessId = req.harnessId.trim().toLowerCase()
+  const cwd = req.cwd.trim()
+  const prompt = req.prompt.trim()
+  const router = req.transportRouter ?? defaultHostSessionTransportRouter
+  const body = {
+    deviceId,
+    harnessId,
+    cwd,
+    prompt,
+    ...(req.waitMs !== undefined ? { waitMs: req.waitMs } : {}),
+  }
+  const { response, mode, transportId } = await router.request(
+    {
+      deviceId,
+      webrtcSupported: req.webrtcSupported === true,
+      ...(req.directBaseUrl?.trim() ? { directBaseUrl: req.directBaseUrl.trim() } : {}),
+      gatewayOrigin,
+      podBaseUrl,
+      session,
+    },
+    {
+      method: 'POST',
+      path: '/api/host-sessions/start',
+      body,
+      op: 'start',
+      payload: { deviceId, harnessId, cwd, prompt },
+      signal: req.signal,
+    },
+  )
+  req.onTransportMode?.(mode)
+  const payload = response.body && typeof response.body === 'object' && !Array.isArray(response.body)
+    ? response.body as Record<string, unknown>
+    : null
+  const resultRecord = payload?.result && typeof payload.result === 'object' && !Array.isArray(payload.result)
+    ? payload.result as Record<string, unknown>
+    : null
+
+  if (response.status === 404 || response.status === 501) {
+    throw new HostSessionStartError(
+      'endpoint_unsupported',
+      '宿主机或服务端尚未升级支持新建会话',
+      response.status,
+    )
+  }
+
+  const { code, message } = readStartErrorFields(payload)
+  if (response.status === 503 || code === 'device_offline') {
+    throw new HostSessionStartError(
+      'device_offline',
+      message || '宿主机设备当前离线，上线后才能创建新会话。',
+      response.status || 503,
+    )
+  }
+  if (code === 'create_unsupported') {
+    throw new HostSessionStartError(
+      'create_unsupported',
+      message || '该工具暂不支持从远端新建会话。',
+      response.status || 400,
+    )
+  }
+  if (code === 'pending_handoff') {
+    throw new HostSessionStartError(
+      'pending_handoff',
+      message || '宿主机设备尚未连接，无法立即新建会话。请先连接设备后重试。',
+      response.status || 202,
+    )
+  }
+  if (code === 'invalid_request' || response.status === 400) {
+    throw new HostSessionStartError(
+      'invalid_request',
+      message || '新建会话参数无效，请检查工作目录和内容后重试。',
+      response.status || 400,
+    )
+  }
+  if (!response.ok) {
+    throw new HostSessionStartError(
+      'execution_failed',
+      message || `新建宿主机会话失败（HTTP ${response.status}）。`,
+      response.status || 500,
+    )
+  }
+
+  const statusText = typeof payload?.status === 'string' ? payload.status : ''
+  if (response.status === 202) {
+    if (statusText === 'pending_handoff') {
+      throw new HostSessionStartError(
+        'pending_handoff',
+        message || '宿主机设备尚未连接，无法立即新建会话。请先连接设备后重试。',
+        202,
+      )
+    }
+    if (statusText !== 'queued' && statusText !== 'running') {
+      throw new HostSessionStartError(
+        'execution_failed',
+        `新建宿主机会话返回了暂不支持的状态：${statusText || 'unknown'}。`,
+        202,
+      )
+    }
+    return {
+      status: statusText,
+      ...(typeof payload?.jobId === 'string' && payload.jobId.trim() ? { jobId: payload.jobId.trim() } : {}),
+      ...(typeof payload?.pollPath === 'string' && payload.pollPath.trim() ? { pollPath: payload.pollPath.trim() } : {}),
+      transportMode: mode,
+      transportId,
+      raw: payload,
+    }
+  }
+
+  const sessionKey = typeof resultRecord?.sessionKey === 'string' && resultRecord.sessionKey.trim()
+    ? resultRecord.sessionKey.trim()
+    : typeof payload?.sessionKey === 'string' && payload.sessionKey.trim()
+      ? payload.sessionKey.trim()
+      : undefined
+  const nativeSessionId = typeof resultRecord?.nativeSessionId === 'string' && resultRecord.nativeSessionId.trim()
+    ? resultRecord.nativeSessionId.trim()
+    : typeof payload?.nativeSessionId === 'string' && payload.nativeSessionId.trim()
+      ? payload.nativeSessionId.trim()
+      : undefined
+  const replyText = typeof resultRecord?.replyText === 'string'
+    ? resultRecord.replyText
+    : typeof payload?.replyText === 'string'
+      ? payload.replyText
+      : undefined
+
+  return {
+    status: 'completed',
+    ...(sessionKey ? { sessionKey } : {}),
+    ...(nativeSessionId ? { nativeSessionId } : {}),
+    ...(replyText !== undefined ? { replyText } : {}),
+    transportMode: mode,
+    transportId,
+    raw: payload,
+  }
 }
 
 export async function readHostSessionMessages(

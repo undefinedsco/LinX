@@ -45,6 +45,7 @@ import { useHostSessionThreads } from '../features/host-sessions/direct-chat-thr
 import {
   buildHostHarnessCatalogChats,
   isCatalogOnlyHostHarnessChat,
+  readChatHarnessId,
   useHostSessionsCatalog,
 } from '../features/host-sessions/host-harness-catalog'
 import { useChatListEntries } from '../features/list/useChatListEntries'
@@ -52,6 +53,7 @@ import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
 import { AddChatDialog } from './AddChatDialog'
 import { HostSessionListView } from './HostSessionListView'
+import { NewHostSessionDialog } from './NewHostSessionDialog'
 
 type ListFilter = 'all' | 'unread'
 
@@ -73,6 +75,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   const [hideWorkers, setHideWorkers] = useState(false)
   const [debouncedSearch, setDebouncedSearch] = useState(search)
   const [isContactPickerOpen, setIsContactPickerOpen] = useState(false)
+  const [isNewHostSessionOpen, setIsNewHostSessionOpen] = useState(false)
   const [hostSearchOpenRequest, setHostSearchOpenRequest] = useState(0)
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -307,9 +310,20 @@ export function ChatListPane(props: ChatListPaneProps) {
             })
           }}
           onSelectThread={selectThread}
-          onNewSession={() => openAddDialog('ai')}
+          onNewSession={() => setIsNewHostSessionOpen(true)}
           onToggleStar={(threadId, currentStarred) => {
             void handleToggleThreadStar(threadId, currentStarred)
+          }}
+        />
+        <NewHostSessionDialog
+          open={isNewHostSessionOpen}
+          onOpenChange={setIsNewHostSessionOpen}
+          defaultHarnessId={readChatHarnessId(activeChat)}
+          onCreated={(draft) => {
+            if (draft.chatId !== selectedChatId) {
+              selectChat(draft.chatId, { resetThread: true })
+            }
+            selectThread(draft.draftId)
           }}
         />
         <AddChatDialog />

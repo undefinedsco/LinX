@@ -25,12 +25,19 @@ import {
 } from './host-harness-conversation'
 import { readHostHarnessRecord } from '../../domain/host-session-chat'
 import type { HostTransportMode } from '../../data/host-session-transport'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  HOST_SESSIONS_CATALOG_QUERY_KEY,
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
+import {
+  draftHostSessionToThreadRow,
+  promotedHostSessionToThreadRow,
+  useDraftHostSessionStore,
+} from '../host-sessions/draft-host-session'
 import { useChatStore } from '../../store'
 import {
   createSharedRoomConversation,
@@ -102,9 +109,12 @@ export function useLocalChatRuntime({
   const [hostSessionTransportMode, setHostSessionTransportMode] = useState<HostTransportMode | null>(null)
   const [retryingHostSessionMode, setRetryingHostSessionMode] = useState<HostHarnessContinuationMode | null>(null)
   const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
+  const queryClient = useQueryClient()
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
   const hostCatalog = useHostSessionsCatalog()
+  const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
+  const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
   const podChats = (chatQuery.data ?? []) as Array<{ id: string; title?: string | null; metadata?: Record<string, unknown> | null }>
   const selectedChatRow = useMemo(() => {
     const podChat = podChats.find((chat) => chat.id === selectedChatId)
@@ -120,19 +130,22 @@ export function useLocalChatRuntime({
     enabled: Boolean(selectedChatId) && !isSharedRoom && !isCatalogOnly,
   })
   const selectedThreadRow = useMemo(() => {
+    if (draftSession) return draftHostSessionToThreadRow(draftSession) as { id?: string; metadata?: Record<string, unknown> | string | null }
     const podThread = (threadsQuery.data ?? []).find(
       (thread: { id?: string }) => thread.id === selectedThreadId,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (podThread) return podThread
     if (!isCatalogOnly) return undefined
-    return findHostHarnessCatalogThread(
+    const catalogThread = findHostHarnessCatalogThread(
       hostCatalog.entries,
       selectedChatId,
       selectedThreadId,
       selectedChatRow,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
-  }, [hostCatalog.entries, isCatalogOnly, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
-  const isHostHarness = Boolean(!isSharedRoom && isHostHarnessThread(selectedThreadRow, selectedChatRow))
+    if (catalogThread) return catalogThread
+    return promotedSession ? promotedHostSessionToThreadRow(promotedSession) as { id?: string; metadata?: Record<string, unknown> | string | null } : undefined
+  }, [draftSession, hostCatalog.entries, isCatalogOnly, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
+  const isHostHarness = Boolean(!isSharedRoom && (draftSession || isHostHarnessThread(selectedThreadRow, selectedChatRow)))
   const hostSessionCapabilities = useMemo(
     () => getHostHarnessControlCapabilities(selectedThreadRow, selectedChatRow),
     [selectedChatRow, selectedThreadRow],
@@ -421,6 +434,31 @@ export function useLocalChatRuntime({
     pendingContinuationModeRef.current = null
   }, [selectedChatId, selectedThreadId])
 
+  const handleDraftStarted = useCallback((result: {
+    sessionKey: string
+    nativeSessionId: string
+    prompt: string
+    replyText: string
+  }) => {
+    if (!draftSession) return
+    useDraftHostSessionStore.getState().promoteDraft(draftSession.draftId, {
+      sessionKey: result.sessionKey,
+      chatId: draftSession.chatId,
+      harnessId: draftSession.harnessId,
+      harnessName: draftSession.harnessName,
+      nativeSessionId: result.nativeSessionId,
+      deviceId: draftSession.deviceId,
+      hostName: draftSession.hostName,
+      cwd: draftSession.cwd,
+      title: result.prompt.slice(0, 60) || `新会话 · ${draftSession.harnessName}`,
+      ...(draftSession.webrtcSupported !== undefined ? { webrtcSupported: draftSession.webrtcSupported } : {}),
+      ...(draftSession.directBaseUrl ? { directBaseUrl: draftSession.directBaseUrl } : {}),
+      updatedAt: new Date().toISOString(),
+    })
+    void queryClient.invalidateQueries({ queryKey: HOST_SESSIONS_CATALOG_QUERY_KEY })
+    useChatStore.getState().selectThread(result.sessionKey)
+  }, [draftSession, queryClient])
+
   const hostHarnessConversation = useMemo(() => {
     if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
     return createHostHarnessConversation({
@@ -446,8 +484,20 @@ export function useLocalChatRuntime({
       onForkedThreadCreated: handleForkedThreadCreated,
       onOfflineNotice: setHostSessionOfflineNotice,
       onTransportModeChange: setHostSessionTransportMode,
+      ...(draftSession
+        ? {
+            draftSession: {
+              draftId: draftSession.draftId,
+              harnessId: draftSession.harnessId,
+              harnessName: draftSession.harnessName,
+              deviceId: draftSession.deviceId,
+              cwd: draftSession.cwd,
+            },
+            onDraftStarted: handleDraftStarted,
+          }
+        : {}),
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {

@@ -1064,4 +1064,106 @@ describe('createHostHarnessConversation', () => {
     const done = events.find((e) => e.type === 'thread.item.done') as { item: { content: Array<{ text: string }> } }
     expect(done.item.content[0].text).toBe('云端 broker 轮询完成')
   })
+
+  it('starts a draft host session via POST /start, skips /messages on load, caches initial reply, and invokes onDraftStarted', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const startRequest = vi.fn().mockResolvedValueOnce({
+      status: 202,
+      ok: true,
+      body: {
+        status: 'queued',
+        jobId: 'job-draft-1',
+        pollPath: '/api/host-sessions/jobs/job-draft-1',
+      },
+    })
+    const router = new HostClientTransportRouter([{
+      id: 'cloud-relay-http',
+      priority: 90,
+      mode: 'relay',
+      supports: () => true,
+      request: startRequest,
+      dispose: vi.fn(),
+    }])
+    const sessionFetch = vi.fn(async () => jsonResponse({
+      job: {
+        status: 'completed',
+        result: {
+          sessionKey: 'codex:dev-1:native-99',
+          nativeSessionId: 'native-99',
+          replyText: '新会话已启动回复',
+        },
+      },
+    }, 200))
+    const onDraftStarted = vi.fn()
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: sessionFetch } as unknown as Session,
+      threadId: 'draft-host-session:1',
+      deviceId: 'dev-1',
+      harnessId: 'codex',
+      cwd: '/repo/linx',
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      pollIntervalMs: 1,
+      pollTimeoutMs: 5_000,
+      draftSession: {
+        draftId: 'draft-host-session:1',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        deviceId: 'dev-1',
+        cwd: '/repo/linx',
+      },
+      onDraftStarted,
+    })
+
+    // Draft load returns empty without hitting /messages.
+    const loaded = await conversation.load('draft-host-session:1', 'host-harness:codex')
+    expect(loaded.items).toEqual([])
+    expect(startRequest).not.toHaveBeenCalled()
+
+    const events = await collectEvents(conversation.run(makeRequest('你好，帮我查一下 CI')))
+    expect(startRequest).toHaveBeenCalledTimes(1)
+    expect(startRequest.mock.calls[0]?.[1]).toMatchObject({ path: '/api/host-sessions/start', op: 'start' })
+    const done = events.find((e) => e.type === 'thread.item.done') as { item: { content: Array<{ text: string }> } }
+    expect(done.item.content[0].text).toBe('新会话已启动回复')
+    expect(onDraftStarted).toHaveBeenCalledWith({
+      sessionKey: 'codex:dev-1:native-99',
+      nativeSessionId: 'native-99',
+      prompt: '你好，帮我查一下 CI',
+      replyText: '新会话已启动回复',
+    })
+  })
+
+  it('surfaces actionable non-forkable errors when starting a draft fails with 404 or create_unsupported', async () => {
+    const { HostClientTransportRouter } = await import('../../data/host-session-transport')
+    const router = new HostClientTransportRouter([{
+      id: 'cloud-relay-http',
+      priority: 90,
+      mode: 'relay',
+      supports: () => true,
+      request: vi.fn().mockResolvedValueOnce({ status: 501, ok: false, body: {} }),
+      dispose: vi.fn(),
+    }])
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: vi.fn() } as unknown as Session,
+      threadId: 'draft-host-session:2',
+      transportRouter: router,
+      podBaseUrl: POD_URL,
+      draftSession: {
+        draftId: 'draft-host-session:2',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        deviceId: 'dev-1',
+        cwd: '/repo/linx',
+      },
+    })
+
+    await expect(collectEvents(conversation.run(makeRequest('测试')))).rejects.toMatchObject({
+      code: 'execution_failed',
+      canFork: false,
+      canTakeover: false,
+      message: '宿主机或服务端尚未升级支持新建会话',
+    })
+  })
 })

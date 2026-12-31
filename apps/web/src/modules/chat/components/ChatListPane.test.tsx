@@ -32,6 +32,7 @@ vi.mock('@/modules/favorites/collections', () => ({
 
 const mockCatalogEntries = vi.hoisted(() => ({
   entries: [] as Array<Record<string, unknown>>,
+  harnesses: undefined as Array<{ harnessId: string; harnessName: string; supportsCreate: boolean }> | undefined,
 }))
 const mockUseChatStore = vi.fn()
 vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
@@ -40,6 +41,7 @@ vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal)
     ...actual,
     useHostSessionsCatalog: () => ({
       entries: mockCatalogEntries.entries,
+      ...(mockCatalogEntries.harnesses !== undefined ? { harnesses: mockCatalogEntries.harnesses } : {}),
       isLoading: false,
       isError: false,
       isFetching: false,
@@ -130,6 +132,7 @@ describe('ChatListPane', () => {
     mockFavoriteState.rows = []
     mockFavoriteState.onStarredChange.mockResolvedValue(undefined)
     mockCatalogEntries.entries = []
+    mockCatalogEntries.harnesses = undefined
     online.value = true
     Object.assign(listState, { entries: [], isLoading: false, isError: false, isForbidden: false })
     mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
@@ -537,5 +540,35 @@ describe('ChatListPane', () => {
       const targetRow = screen.getAllByTestId('host-session-row').find((row) => row.getAttribute('data-thread-id') === 'codex-2')
       expect(targetRow).toHaveAttribute('data-starred', 'true')
     })
+  })
+
+  it('opens NewHostSessionDialog (not AddChatDialog) when clicking + inside a Harness Level-2 list', async () => {
+    mockCatalogEntries.harnesses = [
+      { harnessId: 'codex', harnessName: 'Codex', supportsCreate: true },
+    ]
+    mockCatalogEntries.entries = [
+      {
+        sessionKey: 'codex-1',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        deviceId: 'dev-1',
+        hostName: 'Mac mini',
+        cwd: '/Users/dev/repos/linx',
+        title: '修复 CI',
+        updatedAt: '2026-12-30T08:00:00.000Z',
+        deviceOnline: true,
+      },
+    ]
+    mockUseChatList.mockReturnValue({ data: [], isLoading: false, error: null, refetch: vi.fn() })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector(storeState({
+      selectedChatId: 'host-harness:codex',
+      selectedThreadId: null,
+    })))
+
+    render(<ChatListPane theme="light" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '新建会话' }))
+    expect(await screen.findByRole('dialog', { name: '新建宿主机对话' })).toBeInTheDocument()
+    expect(openAddDialog).not.toHaveBeenCalled()
   })
 })

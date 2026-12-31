@@ -53,6 +53,11 @@ import {
   useHostSessionsCatalog,
 } from '../features/host-sessions/host-harness-catalog'
 import {
+  draftHostSessionToThreadRow,
+  promotedHostSessionToThreadRow,
+  useDraftHostSessionStore,
+} from '../features/host-sessions/draft-host-session'
+import {
   readCachedCatalogStarredIds,
   useStarredThreadFavoriteIds,
 } from '../features/host-sessions/direct-chat-threads'
@@ -177,19 +182,29 @@ export function ChatHeader() {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
   const favoriteThreadIds = useStarredThreadFavoriteIds()
+  const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
+  const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
   const threads = useMemo(() => {
-    if (!isActiveCatalogOnly) return podThreads
-    const harnessId = readChatHarnessId(chat)
-    if (!harnessId) return []
-    const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
-    const cachedIds = readCachedCatalogStarredIds(scopeKey)
-    if (favoriteThreadIds.size === 0 && cachedIds.size === 0) return built
-    return built.map((row) => (
-      row.id && (favoriteThreadIds.has(row.id) || cachedIds.has(row.id))
-        ? { ...row, starred: true }
-        : row
-    ))
-  }, [chat, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podThreads, scopeKey, selectedChatId])
+    const baseThreads = !isActiveCatalogOnly
+      ? podThreads
+      : (() => {
+          const harnessId = readChatHarnessId(chat)
+          if (!harnessId) return []
+          const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
+          const cachedIds = readCachedCatalogStarredIds(scopeKey)
+          if (favoriteThreadIds.size === 0 && cachedIds.size === 0) return built
+          return built.map((row) => (
+            row.id && (favoriteThreadIds.has(row.id) || cachedIds.has(row.id))
+              ? { ...row, starred: true }
+              : row
+          ))
+        })()
+    if (draftSession) return [draftHostSessionToThreadRow(draftSession), ...baseThreads]
+    if (promotedSession && !baseThreads.some((row) => chatThreadRefsMatch(row.id, promotedSession.sessionKey))) {
+      return [promotedHostSessionToThreadRow(promotedSession), ...baseThreads]
+    }
+    return baseThreads
+  }, [chat, draftSession, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podThreads, promotedSession, scopeKey, selectedChatId])
   const mutations = useChatMutations()
   const { providers: configuredProviders, builtinDirectory: configuredBuiltinDirectory } = useModelServices()
   const isSecretaryChat = isLinxDefaultSecretaryChat(chat) || selectedChatId === LINX_DEFAULT_SECRETARY.chatId
