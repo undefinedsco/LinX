@@ -33,6 +33,9 @@ vi.mock('@/lib/matrix/usePodInterfaceAccess', () => ({
 vi.mock('@tanstack/react-db', () => ({
   useLiveQuery: () => ({ data: [{ id: 'shared-1', metadata: { sharedRoom: sharedRef } }] }),
 }))
+vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}))
 vi.mock('../../collections', () => ({
   chatCollection: {},
   projectChatSummary: (row: unknown) => row,

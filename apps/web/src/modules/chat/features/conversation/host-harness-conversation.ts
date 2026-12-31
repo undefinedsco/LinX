@@ -7,9 +7,11 @@ import {
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   HostSessionNotFoundError,
   HostSessionOfflineError,
+  HostSessionStartError,
   mergeHostSessionMessages,
   readCachedHostSessionMessages,
   readHostSessionMessages,
+  startHostSession,
   writeCachedHostSessionMessages,
   type HostSessionMessageRecord,
 } from '../../data/host-session-api'
@@ -188,6 +190,20 @@ export interface HostHarnessConversationOptions {
   onForkedThreadCreated?: (forkedThreadId: string, forkedThreadIri?: string) => void
   onOfflineNotice?: (notice: string | null) => void
   onTransportModeChange?: (mode: HostTransportMode | null) => void
+  /** Client-only draft session; first send calls `startHostSession` instead of `/continue`. */
+  draftSession?: {
+    draftId: string
+    harnessId: string
+    harnessName: string
+    deviceId: string
+    cwd: string
+  } | null
+  onDraftStarted?: (result: {
+    sessionKey: string
+    nativeSessionId: string
+    prompt: string
+    replyText: string
+  }) => void
 }
 
 export interface HostHarnessConversationApi extends LocalConversationApi {
@@ -621,6 +637,8 @@ export function createHostHarnessConversation(
     onContinuationSettled,
     onForkedThreadCreated,
     onOfflineNotice,
+    draftSession,
+    onDraftStarted,
   } = options
 
   const effectiveSessionKey = (sessionKey?.trim() || threadId).trim()
@@ -801,6 +819,152 @@ export function createHostHarnessConversation(
     const fail = (error: HostHarnessContinuationError): never => {
       onContinuationFailure?.(error)
       throw error
+    }
+
+    if (draftSession) {
+      const gatewayOrigin = resolveGatewayOrigin({
+        gatewayOrigin: options.gatewayOrigin,
+        podBaseUrl,
+        webId: session.info?.webId,
+        matrixAccess: options.matrixAccess,
+      })
+      const router = options.transportRouter ?? defaultHostSessionTransportRouter
+      let started
+      try {
+        started = await startHostSession(gatewayOrigin, session, podBaseUrl, {
+          deviceId: draftSession.deviceId,
+          harnessId: draftSession.harnessId,
+          cwd: draftSession.cwd,
+          prompt,
+          waitMs,
+          signal,
+          webrtcSupported: options.webrtcSupported === true,
+          directBaseUrl: options.directBaseUrl?.trim() || undefined,
+          transportRouter: router,
+          onTransportMode: (mode) => options.onTransportModeChange?.(mode),
+        })
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') throw error
+        if (error instanceof HostSessionStartError) {
+          const mappedCode = error.code === 'device_offline' || error.code === 'pending_handoff'
+            ? 'device_offline'
+            : 'execution_failed'
+          return fail(new HostHarnessContinuationError({
+            code: mappedCode,
+            prompt,
+            canFork: false,
+            canTakeover: false,
+            message: error.message,
+            status: error.status,
+          }))
+        }
+        return fail(createContinuationError({
+          prompt,
+          message: error instanceof Error ? error.message : undefined,
+          canFork: false,
+          canTakeover: false,
+          fallbackMessage: error instanceof Error ? error.message : '新建宿主机会话失败，请稍后重试。',
+        }))
+      }
+      if (signal?.aborted) throw createAbortError()
+
+      let finalSessionKey = started.sessionKey ?? ''
+      let finalNativeSessionId = started.nativeSessionId ?? ''
+      let finalReplyText = started.replyText ?? ''
+
+      if (started.status === 'queued' || started.status === 'running') {
+        const pollUrl = resolvePollUrl(gatewayOrigin, started.raw)
+        const deadline = Date.now() + pollTimeoutMs
+        yield { type: 'progress_update', text: '宿主机正在创建会话并处理中，等待回复…' }
+
+        while (true) {
+          if (Date.now() >= deadline) {
+            fail(createContinuationError({
+              prompt,
+              status: 504,
+              code: 'expired',
+              canFork: false,
+              canTakeover: false,
+              message: '等待宿主机创建会话回复超时，请稍后刷新查看会话记录。',
+            }))
+          }
+          const remainingMs = Math.max(0, deadline - Date.now())
+          await sleepWithAbort(Math.min(pollIntervalMs, remainingMs), signal)
+          const pollResponse = await session.fetch(pollUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'X-Xpod-Pod-Url': podBaseUrl,
+            },
+            ...(signal ? { signal } : {}),
+          })
+          const pollPayload = await readJsonSafely(pollResponse)
+          if (signal?.aborted) throw createAbortError()
+          if (!pollResponse.ok) {
+            const details = extractErrorDetails(pollPayload)
+            fail(createContinuationError({
+              prompt,
+              status: pollResponse.status,
+              code: details.code,
+              canFork: false,
+              canTakeover: false,
+              message: details.message,
+              fallbackMessage: details.message || `查询新建会话任务状态失败（HTTP ${pollResponse.status}）。`,
+            }))
+          }
+          const job = parseMetadataRecord(pollPayload?.job)
+          if (!job) throw new Error('宿主机新建会话任务状态响应缺少 job 字段。')
+          const jobStatus = typeof job.status === 'string' ? job.status : ''
+          if (jobStatus === 'completed') {
+            const result = parseMetadataRecord(job.result)
+            finalReplyText = extractReplyText(job)
+            finalSessionKey = (typeof result?.sessionKey === 'string' && result.sessionKey.trim())
+              || (typeof job.sessionKey === 'string' && job.sessionKey.trim())
+              || ''
+            finalNativeSessionId = (typeof result?.nativeSessionId === 'string' && result.nativeSessionId.trim())
+              || (typeof job.nativeSessionId === 'string' && job.nativeSessionId.trim())
+              || ''
+            break
+          }
+          if (jobStatus === 'failed') {
+            const details = extractErrorDetails(job)
+            fail(new HostHarnessContinuationError({
+              code: details.code === 'device_offline' ? 'device_offline' : 'execution_failed',
+              prompt,
+              canFork: false,
+              canTakeover: false,
+              message: details.message || '宿主机新建会话失败，请稍后重试。',
+            }))
+          }
+          if (jobStatus === 'expired') {
+            fail(createContinuationError({ prompt, code: 'expired', canFork: false, canTakeover: false }))
+          }
+          if (jobStatus !== 'queued' && jobStatus !== 'running') {
+            throw new Error(`宿主机新建会话返回未知任务状态：${jobStatus || 'unknown'}。`)
+          }
+        }
+      }
+
+      if (finalSessionKey) {
+        const nowIso = new Date().toISOString()
+        writeCachedHostSessionMessages(finalSessionKey, [
+          { key: `draft-user-${Date.now()}`, role: 'user', content: prompt, createdAt: nowIso },
+          ...(finalReplyText
+            ? [{ key: `draft-assistant-${Date.now()}`, role: 'assistant' as const, content: finalReplyText, createdAt: nowIso, senderName: draftSession.harnessName }]
+            : []),
+        ], null)
+      }
+      onContinuationSuccess?.()
+      yield* yieldAssistantReply(threadId, finalReplyText)
+      if (finalSessionKey) {
+        onDraftStarted?.({
+          sessionKey: finalSessionKey,
+          nativeSessionId: finalNativeSessionId || finalSessionKey,
+          prompt,
+          replyText: finalReplyText,
+        })
+      }
+      return
     }
 
     if (mode === 'resume' && isReadOnly) {
@@ -995,6 +1159,7 @@ export function createHostHarnessConversation(
       }
     },
     async load(requestedThreadId, chatId) {
+      if (draftSession) return toLoadedConversation(requestedThreadId, [])
       if (legacyPodOnly) return baseConversation.load(requestedThreadId, chatId)
       hydrateFromCache()
       let gatewayOrigin: string
