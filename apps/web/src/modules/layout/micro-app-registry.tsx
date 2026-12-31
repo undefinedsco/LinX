@@ -194,8 +194,12 @@ const ModelServicesContentPane = lazyPane(() =>
 const TasksWorkspacePane = lazyPane(() =>
   import('@/modules/tasks/TasksWorkspacePage').then((mod) => ({ default: mod.TasksWorkspacePage })),
 )
-const MePane = lazyPane(() =>
-  import('./MePage').then((mod) => ({ default: mod.MePage })),
+const loadMePage = () => import('@/modules/layout/MePage')
+const MeListPane = lazyPane(() =>
+  loadMePage().then((mod) => ({ default: mod.MeListPane })),
+)
+const MeContentPane = lazyPane(() =>
+  loadMePage().then((mod) => ({ default: mod.MeContentPane })),
 )
 const ProfileEditorPane = lazyPane(() =>
   import('@/modules/profile/ProfileEditorPage').then((mod) => ({ default: mod.ProfileEditorPage })),
@@ -298,7 +302,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     hideContentHeader: true,
   },
   // R6: 我的 AI 这一轮不做；做事的方法改从聊天信息和联系人里用弹窗打开。
-  // 我: the narrow-window tab (收藏、设置 live inside it).
+  // 我: desktop embeds 个人资料 beside MeListPane; compact shows the flat icon menu.
   me: {
     id: 'me',
     label: '我',
@@ -306,8 +310,9 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     header: {
       moduleTitle: '我',
     },
-    ContentPane: MePane,
-    hideContentHeaderOnCompact: true,
+    ListPane: MeListPane,
+    ContentPane: MeContentPane,
+    hideContentHeader: true,
   },
   profile: {
     id: 'profile',

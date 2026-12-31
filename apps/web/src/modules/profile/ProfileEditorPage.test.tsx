@@ -156,6 +156,17 @@ describe('ProfileEditorPage', () => {
     expect(await screen.findByRole('button', { name: '已复制' })).toBeInTheDocument()
   })
 
+  it('shows the back button standalone and hides it when embedded', () => {
+    const { rerender } = render(<ProfileEditorPage theme="light" />)
+
+    expect(screen.getByRole('heading', { level: 1, name: '个人资料' }).className).toContain('text-sm')
+    expect(screen.getByRole('heading', { level: 1, name: '个人资料' }).className).toContain('font-semibold')
+    expect(screen.getByRole('button', { name: '返回' })).toBeInTheDocument()
+
+    rerender(<ProfileEditorPage theme="light" hideBackButton />)
+    expect(screen.queryByRole('button', { name: '返回' })).toBeNull()
+  })
+
   it('lists who can see me and links shared files to Files', () => {
     render(<ProfileEditorPage theme="light" />)
     const panel = screen.getByRole('region', { name: '还有谁能看到' })

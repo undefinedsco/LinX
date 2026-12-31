@@ -582,6 +582,45 @@ describe('PrimaryLayout', () => {
     }
   })
 
+  it('renders 我 as a two-pane layout without a duplicate shell header on desktop', async () => {
+    render(<PrimaryLayout microAppId="me" />)
+
+    const listPanel = await screen.findByTestId('micro-app-list-panel')
+    expect(await within(listPanel).findByRole('heading', { level: 2, name: '我' })).toBeInTheDocument()
+    const profilePane = await screen.findByRole('main', { name: '个人资料' })
+    expect(within(profilePane).getByRole('heading', { level: 1, name: '个人资料' })).toBeInTheDocument()
+    expect(within(profilePane).queryByRole('button', { name: '返回' })).toBeNull()
+    expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
+  })
+
+  it('omits the MeListPane and renders compact 我 with its unified header on narrow viewports', async () => {
+    const previousMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 699px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      render(<PrimaryLayout microAppId="me" />)
+      expect(screen.queryByTestId('micro-app-list-panel')).toBeNull()
+      expect(screen.queryByTestId('micro-app-content-head')).toBeNull()
+      expect(await screen.findByRole('heading', { level: 1, name: '我' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '更多功能与设备' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '项目' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
+    }
+  })
+
   it('hides the application shell after sign out', () => {
     mockSessionState.isLoggedIn = false
 
