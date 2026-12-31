@@ -74,6 +74,7 @@ describe('host-session-chat domain helpers', () => {
       folderName: 'my-project',
       gitBranch: 'feat/auth',
       resumable: true,
+      canContinueWhileActive: false,
       updatedAt: Date.parse('2026-12-28T06:30:00.000Z'),
       messageCount: 14,
       lastMessagePreview: '需要确认回调地址配置',
@@ -103,6 +104,7 @@ describe('host-session-chat domain helpers', () => {
       folderName: 'web-app',
       gitBranch: 'main',
       resumable: false,
+      canContinueWhileActive: false,
       updatedAt: 1_700_000_000_000,
       messageCount: 3,
       lastMessagePreview: '正在跑测试',
@@ -126,8 +128,37 @@ describe('host-session-chat domain helpers', () => {
 
     const emptyFallback = parseHostSessionThreadMeta({ id: 'hs_4', metadata: 'not-json' })
     expect(emptyFallback.title).toBe('未命名会话')
+    expect(emptyFallback.canContinueWhileActive).toBe(false)
     expect(extractFolderBasename('/')).toBeNull()
     expect(extractFolderBasename('')).toBeNull()
+  })
+
+  it('parses canContinueWhileActive from structured metadata and defaults to false', () => {
+    expect(parseHostSessionThreadMeta({
+      id: 'hs_nc_1',
+      metadata: { protocols: { hostHarness: { status: 'active', canContinueWhileActive: true } } },
+    }).canContinueWhileActive).toBe(true)
+
+    expect(parseHostSessionThreadMeta({
+      id: 'hs_nc_2',
+      metadata: JSON.stringify({ hostHarness: { status: 'active', canContinueWhileActive: 'true' } }),
+    }).canContinueWhileActive).toBe(true)
+
+    // Nested hostHarness explicit false overrides top-level true.
+    expect(parseHostSessionThreadMeta({
+      id: 'hs_nc_3',
+      metadata: { canContinueWhileActive: true, hostHarness: { status: 'active', canContinueWhileActive: false } },
+    }).canContinueWhileActive).toBe(false)
+
+    expect(parseHostSessionThreadMeta({
+      id: 'hs_nc_4',
+      metadata: { status: 'active', canContinueWhileActive: true },
+    }).canContinueWhileActive).toBe(true)
+
+    expect(parseHostSessionThreadMeta({
+      id: 'hs_nc_5',
+      metadata: { protocols: { hostHarness: { status: 'active' } } },
+    }).canContinueWhileActive).toBe(false)
   })
 
   it('sorts sessions newest first, filters by metadata, and formats relative times', () => {

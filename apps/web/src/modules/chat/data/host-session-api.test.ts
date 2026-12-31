@@ -217,6 +217,7 @@ describe('host-session-api', () => {
         harnessId: 'codex',
         nativeSessionId: 'sess-2',
         title: '全新零 Pod 会话',
+        canContinueWhileActive: true,
         deviceOnline: true,
       }),
     ]
@@ -229,12 +230,14 @@ describe('host-session-api', () => {
     expect(legacy.starred).toBe(true)
     expect(legacy.metadata.protocols.hostHarness.sessionKey).toBe('codex:dev-1:sess-1')
     expect(legacy.metadata.protocols.hostHarness.deviceOnline).toBe(false)
+    expect(legacy.metadata.protocols.hostHarness.canContinueWhileActive).toBeUndefined()
     expect(legacy.updatedAt).toEqual(new Date('2026-12-30T03:00:00.000Z'))
 
     const zeroPod = merged[1] as ThreadRow & { metadata: { protocols: { hostHarness: Record<string, unknown> } } }
     expect(zeroPod.id).toBe('codex:dev-1:sess-2')
     expect(zeroPod.title).toBe('全新零 Pod 会话')
     expect(zeroPod.metadata.protocols.hostHarness.deviceOnline).toBe(true)
+    expect(zeroPod.metadata.protocols.hostHarness.canContinueWhileActive).toBe(true)
     expect(new HostSessionOfflineError().status).toBe(503)
   })
 

@@ -2,7 +2,7 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
-import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
+import { isActiveHostSessionStatus, parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
 import {
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   HostSessionNotFoundError,
@@ -111,6 +111,7 @@ export type HostHarnessContinuationMode = 'resume' | 'takeover' | 'fork'
 export interface HostHarnessControlCapabilities {
   isReadOnly: boolean
   resumable: boolean
+  canContinueWhileActive?: boolean
   canTakeover: boolean
   canFork: boolean
   sessionStatus: string | null
@@ -247,11 +248,13 @@ export function isHostHarnessThread(
 }
 
 /**
- * Returns true only when structured metadata explicitly marks `resumable` as false.
+ * Returns true only when structured metadata explicitly marks `resumable` as false,
+ * unless the session is active and explicitly declares `canContinueWhileActive: true`.
  * Threads omitting the optional field stay enabled so older sync payloads never lock out.
  */
 export function isHostHarnessThreadReadOnly(
   thread: HostHarnessMetadataCandidate | null | undefined,
+  chat?: HostHarnessMetadataCandidate | null,
 ): boolean {
   if (!thread) return false
   const protocol = readHostHarnessRecord(thread.metadata)
@@ -259,7 +262,18 @@ export function isHostHarnessThreadReadOnly(
   const raw = protocol && 'resumable' in protocol && protocol.resumable !== undefined
     ? protocol.resumable
     : root?.resumable
-  return raw === false || raw === 'false'
+  if (raw !== false && raw !== 'false') return false
+  const chatProtocol = readHostHarnessRecord(chat?.metadata)
+  const chatRoot = parseMetadataRecord(chat?.metadata)
+  const canContinueWhileActive = readOptionalCapabilityFlag(
+    [protocol, root, chatProtocol, chatRoot],
+    'canContinueWhileActive',
+  ) ?? false
+  const sessionStatus = readOptionalTrimmedString([protocol, root], ['sessionStatus', 'status'])
+  if (canContinueWhileActive && isActiveHostSessionStatus(sessionStatus)) {
+    return false
+  }
+  return true
 }
 
 function parseOptionalBoolean(value: unknown): boolean | undefined {
@@ -336,8 +350,9 @@ export function getHostHarnessControlCapabilities(
   const chatProtocol = readHostHarnessRecord(chat?.metadata)
   const chatRoot = parseMetadataRecord(chat?.metadata)
   const sources = [threadProtocol, threadRoot, chatProtocol, chatRoot]
-  const isReadOnly = isHostHarnessThreadReadOnly(thread)
+  const isReadOnly = isHostHarnessThreadReadOnly(thread, chat)
   const resumable = !isReadOnly
+  const canContinueWhileActive = readOptionalCapabilityFlag(sources, 'canContinueWhileActive') ?? false
   const canFork = readOptionalCapabilityFlag(sources, 'canFork') ?? true
   const canTakeover = readOptionalCapabilityFlag(sources, 'canTakeover') ?? !isReadOnly
   const sessionStatus = readOptionalTrimmedString(
@@ -347,6 +362,7 @@ export function getHostHarnessControlCapabilities(
   return {
     isReadOnly,
     resumable,
+    canContinueWhileActive,
     canTakeover,
     canFork,
     sessionStatus,
@@ -358,8 +374,7 @@ export function getHostHarnessStatusBadgeKind(
   capabilities: HostHarnessControlCapabilities,
 ): HostHarnessStatusBadgeKind {
   if (capabilities.isReadOnly) return 'readonly'
-  const status = capabilities.sessionStatus?.toLowerCase()
-  if (status === 'active' || status === 'running' || status === 'in_progress' || status === 'working') {
+  if (isActiveHostSessionStatus(capabilities.sessionStatus)) {
     return 'active'
   }
   return null
@@ -1030,6 +1045,11 @@ export function createHostHarnessConversation(
     }
 
     if (response.status === 200) {
+      if (payload?.queued === true || payload?.delivery === 'queued') {
+        onContinuationSuccess?.()
+        yield { type: 'progress_update', text: '已排入宿主机队列，回复将自动同步…' }
+        return
+      }
       const replyText = extractReplyText(payload)
       const forked = extractForkedThreadInfo(payload)
       onContinuationSuccess?.()

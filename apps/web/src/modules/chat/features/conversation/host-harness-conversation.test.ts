@@ -140,6 +140,7 @@ describe('host-harness metadata helpers', () => {
     })).toEqual({
       isReadOnly: true,
       resumable: false,
+      canContinueWhileActive: false,
       canTakeover: false,
       canFork: true,
       sessionStatus: 'completed',
@@ -152,6 +153,7 @@ describe('host-harness metadata helpers', () => {
     })).toEqual({
       isReadOnly: true,
       resumable: false,
+      canContinueWhileActive: false,
       canTakeover: false,
       canFork: true,
       sessionStatus: null,
@@ -163,6 +165,7 @@ describe('host-harness metadata helpers', () => {
     })).toEqual({
       isReadOnly: false,
       resumable: true,
+      canContinueWhileActive: false,
       canTakeover: true,
       canFork: true,
       sessionStatus: 'active',
@@ -178,10 +181,55 @@ describe('host-harness metadata helpers', () => {
     )).toEqual({
       isReadOnly: false,
       resumable: true,
+      canContinueWhileActive: false,
       canTakeover: false,
       canFork: false,
       sessionStatus: null,
     })
+
+    // Active sessions declaring canContinueWhileActive: true remain writable even when resumable: false.
+    const nonCompetingActive = getHostHarnessControlCapabilities({
+      metadata: {
+        protocols: {
+          hostHarness: { status: 'active', resumable: false, canContinueWhileActive: true },
+        },
+      },
+    })
+    expect(nonCompetingActive).toEqual({
+      isReadOnly: false,
+      resumable: true,
+      canContinueWhileActive: true,
+      canTakeover: true,
+      canFork: true,
+      sessionStatus: 'active',
+    })
+    expect(isHostHarnessThreadReadOnly({
+      metadata: {
+        protocols: {
+          hostHarness: { status: 'active', resumable: false, canContinueWhileActive: true },
+        },
+      },
+    })).toBe(false)
+    expect(getHostHarnessStatusBadgeKind(nonCompetingActive)).toBe('active')
+
+    // Chat-level canContinueWhileActive: true also unlocks active sessions.
+    expect(isHostHarnessThreadReadOnly(
+      { metadata: { protocols: { hostHarness: { status: 'active', resumable: false } } } },
+      { metadata: { protocols: { hostHarness: { canContinueWhileActive: true } } } },
+    )).toBe(false)
+
+    // Without canContinueWhileActive: true, active + resumable: false stays read-only.
+    expect(isHostHarnessThreadReadOnly({
+      metadata: { protocols: { hostHarness: { status: 'active', resumable: false } } },
+    })).toBe(true)
+    expect(isHostHarnessThreadReadOnly({
+      metadata: { protocols: { hostHarness: { status: 'active', resumable: false, canContinueWhileActive: false } } },
+    })).toBe(true)
+
+    // Non-active sessions with resumable: false stay read-only even if canContinueWhileActive is true.
+    expect(isHostHarnessThreadReadOnly({
+      metadata: { protocols: { hostHarness: { status: 'completed', resumable: false, canContinueWhileActive: true } } },
+    })).toBe(true)
 
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: true, resumable: false, canTakeover: false, canFork: true, sessionStatus: 'active' })).toBe('readonly')
     expect(getHostHarnessStatusBadgeKind({ isReadOnly: false, resumable: true, canTakeover: true, canFork: true, sessionStatus: 'active' })).toBe('active')
@@ -418,6 +466,28 @@ describe('createHostHarnessConversation', () => {
     expect(done.item.type).toBe('assistant_message')
     expect(done.item.status).toBe('completed')
     expect(done.item.content).toEqual([{ type: 'output_text', text: '已经帮你继续执行完成。' }])
+  })
+
+  it.each([
+    { queued: true },
+    { delivery: 'queued' },
+  ])('handles 200 OK queued continuation %j with progress_update and onContinuationSuccess', async (body) => {
+    const onSuccess = vi.fn()
+    const fetchMock = vi.fn(async () => jsonResponse(body, 200))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      podBaseUrl: POD_URL,
+      onContinuationSuccess: onSuccess,
+    })
+
+    const events = await collectEvents(conversation.run(makeRequest('顺便检查单测')))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(events).toEqual([
+      { type: 'progress_update', text: '已排入宿主机队列，回复将自动同步…' },
+    ])
   })
 
   it('polls 202 queued/running jobs until completed using Xpod { job } envelope', async () => {

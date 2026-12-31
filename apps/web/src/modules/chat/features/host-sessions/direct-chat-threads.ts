@@ -528,6 +528,8 @@ function readInlineThreadMetadata(
   }
   const resumable = readBooleanProperty(metadataThing, UDFS.term('resumable'))
   if (resumable !== undefined) metadata.resumable = resumable
+  const canContinueWhileActive = readBooleanProperty(metadataThing, UDFS.term('canContinueWhileActive'))
+  if (canContinueWhileActive !== undefined) metadata.canContinueWhileActive = canContinueWhileActive
 
   const messageCountRaw = getLiteral(metadataThing, UDFS.term('messageCount'))?.value
   if (messageCountRaw !== undefined && messageCountRaw.trim()) {
