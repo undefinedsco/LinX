@@ -12,6 +12,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -147,11 +148,7 @@ export function MeListPane(_props: MicroAppPaneProps) {
   const { previewUrl, failed, markFailed } = me.avatar
 
   return (
-    <div className="flex h-full flex-col bg-layout-list-item">
-      <div className="flex h-12 shrink-0 items-center border-b border-border bg-layout-list-header px-3">
-        <h2 className="truncate text-sm font-semibold text-foreground">我</h2>
-      </div>
-
+    <ListPaneShell title={{ text: '我' }}>
       <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-3 py-3">
         <Avatar className="h-10 w-10 rounded-lg">
           {previewUrl && !failed ? <AvatarImage src={previewUrl} alt={me.name} className="object-cover" onError={markFailed} /> : null}
@@ -179,7 +176,7 @@ export function MeListPane(_props: MicroAppPaneProps) {
         <MeNavItem icon={ArrowLeftRight} label="切换账号" onClick={me.switchAccount} />
         <MeNavItem icon={LogOut} label="退出登录" onClick={me.openSignOut} />
       </nav>
-    </div>
+    </ListPaneShell>
   )
 }
 
@@ -192,12 +189,7 @@ export function MePage({ compactNavigation }: MicroAppPaneProps) {
   const { previewUrl, failed, markFailed } = me.avatar
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-layout-list-item">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-layout-list-header px-3">
-        <h1 className="truncate text-sm font-semibold text-foreground">我</h1>
-        {compactNavigation}
-      </div>
-
+    <ListPaneShell title={{ text: '我', level: 1 }} compact compactNavigation={compactNavigation} className="min-h-0">
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <button
           type="button"
@@ -234,7 +226,7 @@ export function MePage({ compactNavigation }: MicroAppPaneProps) {
           ) : null}
         </nav>
       </div>
-    </div>
+    </ListPaneShell>
   )
 }
 
