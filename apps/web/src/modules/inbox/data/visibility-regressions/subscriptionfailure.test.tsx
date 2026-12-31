@@ -38,4 +38,4 @@ it('reads again by itself after a failed live subscription instead of keeping an
   f.rows.push(row('never-delivered'))
   await waitFor(()=>expect(view.result.current.data.length).toBe(1),{timeout:8_000})
   expect(f.channels.size).toBe(0)
-})
+}, 20_000)

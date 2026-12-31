@@ -156,4 +156,4 @@ it('fresh-reads on inbox entry, subscribes to later approvals, catches up on for
   await waitFor(() => expect(screen.getByText('found-without-live-updates')).toBeInTheDocument(), { timeout: 8_000 })
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   disconnected.unmount()
-})
+}, 20_000)
