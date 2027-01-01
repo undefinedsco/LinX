@@ -191,4 +191,13 @@ describe('host-session-chat domain helpers', () => {
     expect(sorted[2].starred).toBe(false)
     expect(filterHostSessionThreads(sorted, '收藏').map((item) => item.id)).toEqual(['older-star', 'string-star'])
   })
+  it('keeps same-title same-time sessions separate, including a starred row', () => {
+    const timestamp = '2027-01-01T00:00:00Z'
+    const rows = listHostSessionThreads([
+      {id:'device-a/one',title:'same name',updatedAt:timestamp,starred:false,metadata:{}},
+      {id:'device-b/two',title:'same name',updatedAt:timestamp,starred:true,metadata:{}},
+    ])
+    expect(filterHostSessionThreads(rows, 'same name').map(row => row.id)).toEqual(['device-b/two','device-a/one'])
+  })
+
 })

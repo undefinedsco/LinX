@@ -163,8 +163,11 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   const isStagedSecretaryWelcome = isSecretary && !activeThread
   const isWaitingForChat = isChatsLoading && !activeChat
   const isWaitingForThread = isThreadsLoading && !effectiveThreadId && !isMultiSessionWorker
-
   const isAuthenticated = Boolean(session.info.webId && session.fetch)
+  const draftAccountScope = isAuthenticated && databaseScopeKey
+    ? `${databaseScopeKey}:${session.info.webId}`
+    : null
+
   const rawContentState = projectChatContentState({
     isAuthenticated,
     isLoading: !isReady
@@ -355,6 +358,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
       sendDisabled={databaseStatus !== 'ready' || !db}
       mergeChatThreads={!isMultiSessionWorker}
       welcome={welcome}
+      draftAccountScope={draftAccountScope ?? undefined}
     />
   )
 

@@ -37,10 +37,16 @@ const mockCatalogEntries = vi.hoisted(() => ({
 const mockUseChatStore = vi.fn()
 vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
+  const entriesForChat = () => mockCatalogEntries.entries
+  const addDiscovered = () => false
+  const isDiscoveredForChat = () => false
   return {
     ...actual,
     useHostSessionsCatalog: () => ({
       entries: mockCatalogEntries.entries,
+      entriesForChat,
+      addDiscovered,
+      isDiscoveredForChat,
       ...(mockCatalogEntries.harnesses !== undefined ? { harnesses: mockCatalogEntries.harnesses } : {}),
       isLoading: false,
       isError: false,
@@ -449,7 +455,7 @@ describe('ChatListPane', () => {
     const header = screen.getByTestId('host-session-list-header')
     expect(header).toHaveClass('h-12')
     expect(screen.getByText('Worker Surface')).toBeInTheDocument()
-    expect(screen.getByLabelText('共 2 个会话')).toHaveTextContent('2')
+    expect(screen.getByLabelText('已加载 2 个会话')).toHaveTextContent('2')
 
     // ⌘K expands and focuses the Level 2 inline search input.
     fireEvent.keyDown(window, { key: 'k', metaKey: true })

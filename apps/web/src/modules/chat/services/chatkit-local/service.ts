@@ -27,6 +27,7 @@ import {
   chatResource,
   contactResource,
   extractChatIdFromChatRef,
+  extractChatThreadRef,
   grantResource,
   normalizeAIConfigProviderId,
   normalizeAIConfigResourceId,
@@ -1098,16 +1099,36 @@ export class LocalChatKitService {
   private async chatThreadIds(chatId: string, currentThreadId: string, context: StoreContext): Promise<string[]> {
     const normalizedChatId = extractChatIdFromChatRef(chatId) ?? chatId
     const seeded = this.store.getSeededThreadIdsForChat?.(normalizedChatId)
-    if (seeded && seeded.length > 0) {
-      if (!seeded.includes(currentThreadId)) seeded.push(currentThreadId)
-      return seeded
+    const ids = seeded?.length
+      ? [...seeded]
+      : (await this.store.loadThreads(1000, undefined, 'asc', context)).data
+        .filter((thread) => readChatIdFromThread(thread) === normalizedChatId)
+        .map((thread) => thread.id)
+    const identity = (id: string) => {
+      if (/^[a-z][a-z\d+.-]*:/iu.test(id)) {
+        try {
+          const pod = resolveCurrentPodBaseUrl(this.db)
+          const podPrefix = pod ? `${new URL(pod).href.replace(/\/+$/u, '')}/` : null
+          const absolute = new URL(id).href
+          if (!podPrefix || !absolute.startsWith(podPrefix)) return JSON.stringify(['foreign', absolute])
+        } catch {
+          return JSON.stringify(['opaque', id])
+        }
+      }
+      const ref = extractChatThreadRef(id)
+      return JSON.stringify([ref.chatId ?? normalizedChatId, ref.threadId ?? id])
     }
-    const listed = await this.store.loadThreads(1000, undefined, 'asc', context)
-    const ids = listed.data
-      .filter((thread) => readChatIdFromThread(thread) === normalizedChatId)
-      .map((thread) => thread.id)
-    if (!ids.includes(currentThreadId)) ids.push(currentThreadId)
-    return ids
+    const currentIdentity = identity(currentThreadId)
+    const currentIndex = ids.findIndex((id) => identity(id) === currentIdentity)
+    if (currentIndex === -1) ids.push(currentThreadId)
+    else ids[currentIndex] = currentThreadId
+    const seen = new Set<string>()
+    return ids.filter((id) => {
+      const key = identity(id)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   }
 
   /**

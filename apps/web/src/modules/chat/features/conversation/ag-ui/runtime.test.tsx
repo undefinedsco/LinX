@@ -179,4 +179,107 @@ describe('useLinxConversationRuntime', () => {
     await waitFor(() => expect(result.current.thread.getState().isRunning).toBe(false))
     expect(result.current.thread.getState().messages[1].status).toEqual({ type: 'incomplete', reason: 'cancelled' })
   })
+  it('imports a branch snapshot without dispatching or replacing the composer', async () => {
+    const stream = vi.fn(async function* () {})
+    const agent = { threadId: THREAD, stream, abortRun: vi.fn() }
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent }))
+    const composer = result.current.thread.composer
+    act(() => composer.setText('unsent draft'))
+    const repository = ExportedMessageRepository.fromBranchableArray([
+      { parentId: null, message: { id: 'user', role: 'user', content: 'pending request' } },
+      { parentId: 'user', message: { id: 'old', role: 'assistant', content: 'old version' } },
+      { parentId: 'user', message: { id: 'new', role: 'assistant', content: 'new version' } },
+    ], { headId: 'old' })
+    act(() => result.current.importHistory(repository))
+    expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual(['user', 'old'])
+    expect(result.current.thread.getMessageById('old').getState().branchCount).toBe(2)
+    expect(result.current.thread.export()).toMatchObject({ headId: 'old', messages: expect.arrayContaining([
+      expect.objectContaining({ parentId: 'user', message: expect.objectContaining({ id: 'new' }) }),
+      expect.objectContaining({ parentId: null, message: expect.objectContaining({ id: 'user', content: [{ type: 'text', text: 'pending request' }] }) }),
+    ]) })
+    expect(result.current.thread.composer).toBe(composer)
+    expect(composer.getState().text).toBe('unsent draft')
+    expect(stream).not.toHaveBeenCalled()
+    expect(agent.abortRun).not.toHaveBeenCalled()
+  })
+
+  it.each([['short', ['old']], ['replacement', ['new']], ['empty', []]])(
+    'keeps synchronous message subscribers consistent during %s imports', async (_name, ids) => {
+      const repository = (values: string[]) => ExportedMessageRepository.fromArray(values.map((id) => ({ id, role: 'assistant' as const, content: id })))
+      const agent = { threadId: THREAD, abortRun: vi.fn(), stream: vi.fn(async function* () {}) }
+      const history = { load: async () => repository(['old', 'user', 'reply']), append: async () => undefined }
+      const { result } = renderHook(() => useLinxConversationRuntime({ agent, adapters: { history } }))
+      await waitFor(() => expect(result.current.thread.getState().messages).toHaveLength(3))
+      const binding = (result.current.thread as unknown as { __internal_threadBinding: {
+        getState: () => { messages: readonly { id: string }[]; getMessageById: (id: string) => unknown }
+        subscribe: (listener: () => void) => () => void
+      } }).__internal_threadBinding
+      const snapshots: string[][] = []
+      const missing: string[] = []
+      const unsubscribe = binding.subscribe(() => {
+        const core = binding.getState()
+        const ids = core.messages.map((message) => message.id)
+        missing.push(...ids.filter((id) => !core.getMessageById(id)))
+        snapshots.push(ids)
+      })
+      try {
+        act(() => result.current.importHistory(repository(ids as string[])))
+        expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual(ids)
+        expect(snapshots.length).toBeGreaterThan(0)
+        expect(missing).toEqual([])
+        expect(agent.stream).not.toHaveBeenCalled()
+      } finally { unsubscribe() }
+    },
+  )
+
+  it('preserves only locally appended unsaved messages during host history replacement', async () => {
+    const agent = { threadId: THREAD, abortRun: vi.fn(), stream: vi.fn(async function* () {}) }
+    const history = { load: async () => ExportedMessageRepository.fromArray([{ id: 'cached-old', role: 'assistant', content: 'stale cache' }]), append: async () => undefined }
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent, adapters: { history } }))
+    await waitFor(() => expect(result.current.thread.getState().messages).toHaveLength(1))
+    await act(async () => { result.current.thread.append({ role: 'user', content: [{ type: 'text', text: 'not yet saved' }], startRun: false }) })
+    const localId = result.current.thread.getState().messages[1].id
+    const fresh = ExportedMessageRepository.fromArray([{ id: 'saved', role: 'assistant', content: 'authoritative' }])
+    act(() => result.current.importHistory(fresh, { preserveLocal: true }))
+    expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual(['saved', localId])
+    expect(result.current.thread.export().messages.find((entry) => entry.message.id === localId)?.parentId).toBe('saved')
+    expect(agent.stream).not.toHaveBeenCalled()
+  })
+
+  it('retires a local message only when its exact saved identity appears', async () => {
+    const identity = { savedId: undefined as string | undefined }
+    const agent = { threadId: THREAD, abortRun: vi.fn(), stream: vi.fn(async function* () {}), resolveHistoryMessageId: (id: string) => identity.savedId ?? id }
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent }))
+    await act(async () => { result.current.thread.append({ role: 'user', content: [{ type: 'text', text: 'pending' }], startRun: false }) })
+    const localId = result.current.thread.getState().messages[0].id
+    act(() => result.current.importHistory({ messages: [] }, { preserveLocal: true }))
+    expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual([localId])
+    identity.savedId = 'https://alice.example/saved-user'
+    act(() => result.current.importHistory(ExportedMessageRepository.fromArray([{ id: identity.savedId, role: 'user', content: 'pending' }]), { preserveLocal: true }))
+    expect(result.current.thread.getState().messages.map((message) => message.id)).toEqual([identity.savedId])
+    act(() => result.current.importHistory({ messages: [] }, { preserveLocal: true }))
+    expect(result.current.thread.getState().messages).toEqual([])
+    expect(agent.stream).not.toHaveBeenCalled()
+  })
+
+  it('keeps a completed but unsaved streamed turn without dispatching again', async () => {
+    const stream = vi.fn(async function* (): AsyncGenerator<AgUiEvent> {
+      yield { type: 'REASONING_MESSAGE_CONTENT', messageId: 'reasoning', delta: 'thinking' }
+      yield { type: 'TEXT_MESSAGE_START', messageId: 'https://alice.example/unsaved-reply', role: 'assistant' }
+      yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 'https://alice.example/unsaved-reply', delta: 'local answer' }
+      yield { type: 'RUN_FINISHED', threadId: THREAD, runId: 'run' }
+    })
+    const agent = { threadId: THREAD, abortRun: vi.fn(), stream }
+    const { result } = renderHook(() => useLinxConversationRuntime({ agent }))
+    await act(async () => { result.current.thread.append('local request') })
+    await waitFor(() => expect(result.current.thread.getState().isRunning).toBe(false))
+    const before = result.current.thread.getState().messages
+    act(() => result.current.importHistory({ messages: [] }, { preserveLocal: true }))
+    expect(result.current.thread.getState().messages).toEqual(before)
+    expect(before[1].id).toBe('https://alice.example/unsaved-reply')
+    expect(stream).toHaveBeenCalledTimes(1)
+    act(() => result.current.importHistory({ messages: [] }))
+    expect(result.current.thread.getState().messages).toEqual([])
+  })
+
 })

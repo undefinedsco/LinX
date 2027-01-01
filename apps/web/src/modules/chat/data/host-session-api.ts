@@ -17,6 +17,7 @@ export const HOST_SESSION_CACHE_STORAGE_KEY = 'linx:host-session-messages:v1'
 export const HOST_SESSION_CACHE_MAX_SESSIONS = 40
 export const HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION = 200
 export const DEFAULT_HOST_SESSION_MESSAGES_LIMIT = 50
+export const HOST_SESSION_PAGE_TIMEOUT_MS = 30_000
 
 export class HostSessionOfflineError extends Error {
   public readonly status = 503
@@ -101,9 +102,92 @@ export interface HostHarnessCapability {
   supportsCreate: boolean
 }
 
+export interface HostSessionCatalogPage {
+  version: 1
+  nextCursor: string | null
+  hasOlder: boolean
+}
+
 export interface HostSessionCatalogPayload {
   sessions: HostSessionCatalogEntry[]
   harnesses?: HostHarnessCapability[]
+  catalogPage?: HostSessionCatalogPage
+}
+
+export type HostCatalogPageErrorCode =
+  | 'cursor_invalid'
+  | 'unsupported_pagination'
+  | 'invalid_pagination'
+  | 'not_found'
+  | 'invalid_response'
+
+function hostCatalogPageErrorMessage(code: HostCatalogPageErrorCode): string {
+  switch (code) {
+    case 'cursor_invalid':
+      return '宿主机会话目录游标无效，请刷新列表后重试。'
+    case 'unsupported_pagination':
+      return '宿主机不支持会话目录分页，仅显示当前返回的有限记录。'
+    case 'invalid_pagination':
+      return '无效的宿主机会话目录分页请求。'
+    case 'not_found':
+      return '未找到宿主机实时会话目录。'
+    case 'invalid_response':
+      return '宿主机会话目录分页响应格式无效。'
+  }
+}
+
+export class HostCatalogPageError extends Error {
+  public readonly status?: number
+
+  constructor(
+    public readonly code: HostCatalogPageErrorCode,
+    message: string = hostCatalogPageErrorMessage(code),
+    status?: number,
+  ) {
+    super(message)
+    this.name = 'HostCatalogPageError'
+    if (status !== undefined) this.status = status
+  }
+}
+
+function readHostCatalogErrorCode(payload: Record<string, unknown> | null): string | undefined {
+  if (!payload) return undefined
+  const nested = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown>
+    : null
+  const raw = typeof nested?.code === 'string'
+    ? nested.code
+    : typeof payload.error === 'string'
+      ? payload.error
+      : typeof payload.code === 'string'
+        ? payload.code
+        : undefined
+  const code = raw?.trim()
+  return code ? code : undefined
+}
+
+function parseHostCatalogPage(raw: unknown): HostSessionCatalogPage | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  const record = raw as Record<string, unknown>
+  const nextCursorValid = record.nextCursor === null
+    || (typeof record.nextCursor === 'string' && record.nextCursor.trim().length > 0)
+  if (record.version !== 1 || typeof record.hasOlder !== 'boolean' || !nextCursorValid) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  if (record.hasOlder === true && (typeof record.nextCursor !== 'string' || !record.nextCursor.trim())) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  if (record.hasOlder === false && record.nextCursor !== null) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  return {
+    version: 1,
+    nextCursor: record.nextCursor as string | null,
+    hasOlder: record.hasOlder,
+  }
 }
 
 export type HostSessionStartErrorCode =
@@ -156,6 +240,8 @@ export interface HostSessionCatalogFilter {
   host?: string
   device?: string
   limit?: number
+  page?: 'latest' | 'before'
+  cursor?: string
 }
 
 export interface HostSessionMessageRecord {
@@ -164,6 +250,34 @@ export interface HostSessionMessageRecord {
   content: string
   createdAt: string
   senderName?: string
+}
+
+export type HostSessionPageRequest =
+  | { mode: 'latest'; cursor?: never }
+  | { mode: 'before' | 'after'; cursor: string }
+
+export interface HostSessionPageInfo {
+  version: 1
+  oldestCursor: string | null
+  newestCursor: string | null
+  hasOlder: boolean
+  hasNewer: boolean
+  uncertainMirrors?: boolean
+}
+
+export class HostSessionPaginationUnsupportedError extends Error {
+  readonly code = 'unsupported_pagination'
+  constructor(readonly legacyMessages: HostSessionMessageRecord[] = []) {
+    super('宿主机不支持最新分页，显示旧版有限记录。')
+    this.name = 'HostSessionPaginationUnsupportedError'
+  }
+}
+
+export class HostSessionHistoryPageError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message)
+    this.name = 'HostSessionHistoryPageError'
+  }
 }
 
 export interface HostSessionMessagesResponse {
@@ -175,6 +289,7 @@ export interface HostSessionMessagesResponse {
   messages: HostSessionMessageRecord[]
   nextCursor: string | null
   hasMore: boolean
+  pageInfo?: HostSessionPageInfo
   deviceOnline: boolean
   transportId: string
 }
@@ -183,6 +298,7 @@ export interface CachedHostSessionMessages {
   messages: HostSessionMessageRecord[]
   nextCursor: string | null
   updatedAt: number
+  uncertainMessageKeys?: string[]
 }
 
 const memoryCache = new Map<string, CachedHostSessionMessages>()
@@ -202,6 +318,7 @@ function readStorageMap(): Map<string, CachedHostSessionMessages> {
         messages: entry.messages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION),
         nextCursor: typeof entry.nextCursor === 'string' ? entry.nextCursor : null,
         updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
+        ...(Array.isArray(entry.uncertainMessageKeys) ? { uncertainMessageKeys: entry.uncertainMessageKeys.filter((value): value is string => typeof value === 'string') } : {}),
       })
     }
   } catch {
@@ -272,6 +389,7 @@ export function readCachedHostSessionMessages(sessionKey: string): CachedHostSes
     messages: [...entry.messages],
     nextCursor: entry.nextCursor,
     updatedAt: entry.updatedAt,
+    ...(entry.uncertainMessageKeys ? { uncertainMessageKeys: [...entry.uncertainMessageKeys] } : {}),
   }
 }
 
@@ -280,15 +398,19 @@ export function writeCachedHostSessionMessages(
   messages: readonly HostSessionMessageRecord[],
   nextCursor: string | null,
   now = Date.now(),
+  uncertainMessageKeys: readonly string[] = [],
 ): CachedHostSessionMessages {
   const key = sessionKey.trim()
   const bounded = messages.length > HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION
     ? messages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION)
     : [...messages]
+  const boundedIds = new Set(bounded.map((message) => message.key))
+  const uncertain = uncertainMessageKeys.filter((key) => boundedIds.has(key))
   const entry: CachedHostSessionMessages = {
     messages: bounded,
     nextCursor: typeof nextCursor === 'string' && nextCursor.trim() ? nextCursor.trim() : null,
     updatedAt: now,
+    ...(uncertain.length ? { uncertainMessageKeys: [...new Set(uncertain)] } : {}),
   }
   if (!key) return entry
   const map = readStorageMap()
@@ -380,10 +502,36 @@ export async function listHostSessionsCatalog(
   filter?: HostSessionCatalogFilter,
   signal?: AbortSignal,
 ): Promise<HostSessionCatalogPayload> {
+  const rawPage = filter?.page as unknown
+  const explicitPage = rawPage !== undefined
+  let pageQuery: { page: 'latest' | 'before'; cursor?: string } | undefined
+  if (explicitPage) {
+    if (rawPage !== 'latest' && rawPage !== 'before') {
+      throw new HostCatalogPageError('invalid_pagination')
+    }
+    if (rawPage === 'latest') {
+      if (filter?.cursor !== undefined) {
+        throw new HostCatalogPageError('invalid_pagination')
+      }
+      pageQuery = { page: 'latest' }
+    } else {
+      const cursor = typeof filter?.cursor === 'string' ? filter.cursor.trim() : ''
+      if (!cursor) {
+        throw new HostCatalogPageError('invalid_pagination')
+      }
+      pageQuery = { page: 'before', cursor }
+    }
+  } else if (filter?.cursor !== undefined) {
+    throw new HostCatalogPageError('invalid_pagination')
+  }
   const url = new URL(`${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions`)
   if (filter?.harness) url.searchParams.set('harness', filter.harness)
   if (filter?.host) url.searchParams.set('host', filter.host)
   if (filter?.device) url.searchParams.set('device', filter.device)
+  if (pageQuery) {
+    url.searchParams.set('page', pageQuery.page)
+    if (pageQuery.cursor) url.searchParams.set('cursor', pageQuery.cursor)
+  }
   if (filter?.limit !== undefined && Number.isFinite(filter.limit)) {
     url.searchParams.set('limit', String(Math.max(1, Math.floor(filter.limit))))
   }
@@ -396,9 +544,27 @@ export async function listHostSessionsCatalog(
     ...(signal ? { signal } : {}),
   })
   const payload = await readJsonPayload(response)
-  if (response.status === 404) return { sessions: [] }
-  if (!response.ok) {
-    throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+  if (explicitPage) {
+    if (response.status === 404) {
+      throw new HostCatalogPageError('not_found', hostCatalogPageErrorMessage('not_found'), 404)
+    }
+    if (!response.ok) {
+      const errorCode = response.status === 400 ? readHostCatalogErrorCode(payload) : undefined
+      if (errorCode === 'cursor_invalid'
+        || errorCode === 'unsupported_pagination'
+        || errorCode === 'invalid_pagination') {
+        throw new HostCatalogPageError(errorCode, hostCatalogPageErrorMessage(errorCode), response.status)
+      }
+      if (response.status === 400) {
+        throw new HostCatalogPageError('invalid_pagination', hostCatalogPageErrorMessage('invalid_pagination'), 400)
+      }
+      throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+    }
+  } else {
+    if (response.status === 404) return { sessions: [] }
+    if (!response.ok) {
+      throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+    }
   }
   const rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : []
   const sessions = rawSessions.filter((entry): entry is HostSessionCatalogEntry => Boolean(
@@ -408,7 +574,11 @@ export async function listHostSessionsCatalog(
     && (entry as HostSessionCatalogEntry).sessionKey.trim().length > 0,
   ))
   const harnesses = parseHostHarnessCapabilities(payload?.harnesses)
-  return harnesses !== undefined ? { sessions, harnesses } : { sessions }
+  const catalogPage = parseHostCatalogPage(payload?.catalogPage)
+  if (harnesses !== undefined) {
+    return catalogPage ? { sessions, harnesses, catalogPage } : { sessions, harnesses }
+  }
+  return catalogPage ? { sessions, catalogPage } : { sessions }
 }
 
 export async function listHostSessions(
@@ -594,6 +764,7 @@ export async function readHostSessionMessages(
   sessionKey: string,
   options: {
     after?: string | null
+    page?: HostSessionPageRequest
     limit?: number
     signal?: AbortSignal
     deviceId?: string
@@ -608,9 +779,28 @@ export async function readHostSessionMessages(
   const limit = options.limit ?? DEFAULT_HOST_SESSION_MESSAGES_LIMIT
   const normalizedLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined
   const afterCursor = options.after?.trim() || undefined
+  const page = options.page
+  if (page && (afterCursor || (page.mode === 'latest' && 'cursor' in page)
+    || (page.mode !== 'latest' && !page.cursor?.trim())
+    || !['latest', 'before', 'after'].includes(page.mode))) {
+    throw new Error('无效的宿主机会话分页请求。')
+  }
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   const router = options.transportRouter ?? defaultHostSessionTransportRouter
   const canUseTypedRpc = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
-  const { response, mode, transportId: routerTransportId } = await router.request(
+  const controller = page ? new AbortController() : null
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let abortListener: (() => void) | undefined
+  const cancelled = controller ? new Promise<never>((_resolve, reject) => {
+    abortListener = () => { controller.abort(); reject(new DOMException('Aborted', 'AbortError')) }
+    if (options.signal?.aborted) abortListener()
+    else options.signal?.addEventListener('abort', abortListener, { once: true })
+    timeout = setTimeout(() => {
+      controller.abort()
+      reject(new Error('读取宿主机消息超时，请稍后重试。'))
+    }, HOST_SESSION_PAGE_TIMEOUT_MS)
+  }) : null
+  const request = router.request(
     {
       deviceId: options.deviceId?.trim() || '',
       webrtcSupported: options.webrtcSupported === true,
@@ -623,7 +813,8 @@ export async function readHostSessionMessages(
       method: 'GET',
       path: `/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/messages`,
       query: {
-        after: afterCursor,
+        after: page ? undefined : afterCursor,
+        ...(page ? { page: page.mode, cursor: page.mode === 'latest' ? undefined : page.cursor } : {}),
         limit: normalizedLimit !== undefined ? String(normalizedLimit) : undefined,
       },
       ...(canUseTypedRpc
@@ -632,18 +823,34 @@ export async function readHostSessionMessages(
             payload: {
               harnessId: options.harnessId!.trim(),
               nativeSessionId: options.nativeSessionId!.trim(),
-              ...(afterCursor ? { afterCursor } : {}),
+              ...(page ? { page } : afterCursor ? { afterCursor } : {}),
               ...(normalizedLimit !== undefined ? { limit: normalizedLimit } : {}),
             },
           }
         : {}),
-      signal: options.signal,
+      signal: controller?.signal ?? options.signal,
     },
   )
+  let result: Awaited<typeof request>
+  try {
+    result = await (cancelled ? Promise.race([request, cancelled]) : request)
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout)
+    if (abortListener) options.signal?.removeEventListener('abort', abortListener)
+  }
+  const { response, mode, transportId: routerTransportId } = result
   options.onTransportMode?.(mode)
   const payload = response.body && typeof response.body === 'object' && !Array.isArray(response.body)
     ? response.body as Record<string, unknown>
     : null
+  const code = typeof payload?.error === 'string' ? payload.error
+    : payload?.error && typeof payload.error === 'object' && 'code' in payload.error && typeof payload.error.code === 'string'
+      ? payload.error.code : typeof payload?.code === 'string' ? payload.code : undefined
+  if (page && code === 'unsupported_pagination') throw new HostSessionPaginationUnsupportedError()
+  if (page && code && ['invalid_request', 'cursor_invalid', 'history_unavailable', 'scan_limit_exceeded'].includes(code)) {
+    const message = typeof payload?.message === 'string' ? payload.message : `读取宿主机历史失败（${code}）。`
+    throw new HostSessionHistoryPageError(code, message)
+  }
   if (response.status === 503 || payload?.error === 'device_offline') {
     throw new HostSessionOfflineError()
   }
@@ -667,6 +874,44 @@ export async function readHostSessionMessages(
     }))
     .filter((entry) => entry.key.length > 0)
 
+
+  const rawPageInfo = payload?.pageInfo
+  let pageInfo: HostSessionPageInfo | undefined
+  if (page) {
+    if (!rawPageInfo || typeof rawPageInfo !== 'object' || Array.isArray(rawPageInfo)) {
+      throw new HostSessionPaginationUnsupportedError(messages)
+    }
+    const info = rawPageInfo as Record<string, unknown>
+    const cursorValid = (value: unknown) => value === null || (typeof value === 'string' && value.trim().length > 0)
+    if (info.version !== 1 || !cursorValid(info.oldestCursor) || !cursorValid(info.newestCursor)
+      || typeof info.hasOlder !== 'boolean' || typeof info.hasNewer !== 'boolean'
+      || (info.uncertainMirrors !== undefined && typeof info.uncertainMirrors !== 'boolean')) {
+      throw new HostSessionPaginationUnsupportedError(messages)
+    }
+    if ((page.mode !== 'after' && info.hasOlder && !info.oldestCursor) || (info.hasNewer && !info.newestCursor)
+      || (messages.length > 0 && (!info.oldestCursor || !info.newestCursor))) {
+      throw new HostSessionHistoryPageError('history_invalid_response', '宿主机分页响应不完整，请稍后重试。')
+    }
+    pageInfo = info as unknown as HostSessionPageInfo
+  }
+
+  if (page) {
+    if (normalizedLimit !== undefined && messages.length > normalizedLimit) {
+      throw new HostSessionHistoryPageError('history_invalid_response', '宿主机返回的分页超过请求上限。')
+    }
+    const seen = new Map<string, HostSessionMessageRecord>()
+    for (const message of messages) {
+      const previous = seen.get(message.key)
+      if (previous && (previous.role !== message.role || previous.content !== message.content
+        || previous.createdAt !== message.createdAt || previous.senderName !== message.senderName)) {
+        throw new HostSessionHistoryPageError('history_invalid_response', '宿主机返回了冲突的消息标识，请稍后重试。')
+      }
+      seen.set(message.key, message)
+    }
+  }
+
+
+
   return {
     sessionKey: typeof payload?.sessionKey === 'string' ? payload.sessionKey : sessionKey,
     harnessId: typeof payload?.harnessId === 'string' ? payload.harnessId : '',
@@ -676,6 +921,7 @@ export async function readHostSessionMessages(
     messages,
     nextCursor: typeof payload?.nextCursor === 'string' && payload.nextCursor.trim() ? payload.nextCursor.trim() : null,
     hasMore: payload?.hasMore === true,
+    ...(pageInfo ? { pageInfo } : {}),
     deviceOnline: payload?.deviceOnline !== false,
     transportId: typeof payload?.transportId === 'string' && payload.transportId ? payload.transportId : routerTransportId,
   }
@@ -694,9 +940,10 @@ function readIdentityTokens(metadata: unknown, fallbackId?: string | null): {
       : fallbackId?.trim() || undefined
   const harnessId = typeof protocol?.harnessId === 'string' ? protocol.harnessId.trim().toLowerCase() : ''
   const nativeSessionId = typeof protocol?.nativeSessionId === 'string' ? protocol.nativeSessionId.trim() : ''
+  const deviceId = typeof protocol?.deviceId === 'string' ? protocol.deviceId.trim() : ''
   return {
     ...(sessionKey ? { sessionKey } : {}),
-    ...(harnessId && nativeSessionId ? { pairKey: `${harnessId}::${nativeSessionId}` } : {}),
+    ...(harnessId && deviceId && nativeSessionId ? { pairKey: JSON.stringify([harnessId, deviceId, nativeSessionId]) } : {}),
   }
 }
 
@@ -757,7 +1004,7 @@ function catalogEntryToThreadRow(entry: HostSessionCatalogEntry, chatId?: string
 /**
  * Merges zero-Pod catalog entries from `GET /api/host-sessions` with legacy
  * Pod `ThreadRow` records during migration. Deduplicates strictly by
- * `sessionKey`, `thread.id`, or `(harnessId, nativeSessionId)` so nothing
+ * `sessionKey`, `thread.id`, or `(harnessId, deviceId, nativeSessionId)` so nothing
  * duplicates or disappears while enriching matched rows with `deviceOnline`.
  */
 export function mergeHostSessionCatalogWithThreads(
@@ -768,6 +1015,8 @@ export function mergeHostSessionCatalogWithThreads(
   if (catalogEntries.length === 0) return [...podThreads]
 
   const result = [...podThreads]
+  const blockedIndexes = new Set<number>()
+  const blockedKeys = new Set<string>()
   const indexBySessionKey = new Map<string, number>()
   const indexByPair = new Map<string, number>()
 
@@ -780,14 +1029,25 @@ export function mergeHostSessionCatalogWithThreads(
   }
 
   for (const entry of catalogEntries) {
-    const pairKey = entry.harnessId && entry.nativeSessionId
-      ? `${entry.harnessId.trim().toLowerCase()}::${entry.nativeSessionId.trim()}`
+    if (blockedKeys.has(entry.sessionKey)) continue
+    const pairKey = entry.harnessId && entry.deviceId && entry.nativeSessionId
+      ? JSON.stringify([entry.harnessId.trim().toLowerCase(), entry.deviceId.trim(), entry.nativeSessionId.trim()])
       : null
     const existingIndex = indexBySessionKey.get(entry.sessionKey)
       ?? (pairKey ? indexByPair.get(pairKey) : undefined)
 
     if (existingIndex !== undefined) {
       const existing = result[existingIndex]
+      const identity = readHostHarnessRecord(existing.metadata)
+      const conflict = (key: 'harnessId' | 'deviceId' | 'nativeSessionId') => {
+        const value = identity?.[key]
+        return typeof value === 'string' && value.trim().length > 0 && value.trim() !== entry[key]?.trim()
+      }
+      if (conflict('harnessId') || conflict('deviceId') || conflict('nativeSessionId')) {
+        blockedIndexes.add(existingIndex)
+        blockedKeys.add(entry.sessionKey)
+        continue
+      }
       const entryTime = Date.parse(entry.updatedAt)
       const existingTime = existing.updatedAt instanceof Date
         ? existing.updatedAt.getTime()
@@ -814,5 +1074,5 @@ export function mergeHostSessionCatalogWithThreads(
     if (pairKey) indexByPair.set(pairKey, nextIndex)
   }
 
-  return result
+  return result.filter((_, index) => !blockedIndexes.has(index))
 }

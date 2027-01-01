@@ -45,7 +45,12 @@ vi.mock('../host-sessions/host-harness-catalog', () => ({
   buildHostHarnessCatalogChats: () => [],
   findHostHarnessCatalogThread: () => null,
   isCatalogOnlyHostHarnessChat: () => false,
-  useHostSessionsCatalog: () => ({ entries: [] }),
+  readChatHarnessId: () => null,
+  useHostSessionsCatalog: () => ({
+    entries: [],
+    entriesForChat: () => [],
+    isDiscoveredForChat: () => false,
+  }),
 }))
 vi.mock('../../data/shared-room-runtime', () => ({
   isSharedRoomChatRow: () => true,

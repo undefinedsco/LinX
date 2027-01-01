@@ -9,6 +9,7 @@ import {
   unavailableResponse,
   type LocalChatKitFetch,
 } from '../../services/chatkit-local/fetch-handler'
+import { getLocalChatKitRuntimeCache } from '../../services/chatkit-local/runtime-cache'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useLiveQuery } from '@tanstack/react-db'
@@ -31,6 +32,7 @@ import {
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
+  readChatHarnessId,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
 import {
@@ -113,16 +115,24 @@ export function useLocalChatRuntime({
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
   const hostCatalog = useHostSessionsCatalog()
+  const { entriesForChat, isDiscoveredForChat } = hostCatalog
   const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
   const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
-  const podChats = (chatQuery.data ?? []) as Array<{ id: string; title?: string | null; metadata?: Record<string, unknown> | null }>
+  const podChats = useMemo(
+    () => (chatQuery.data ?? []) as Array<{ id: string; title?: string | null; metadata?: Record<string, unknown> | null }>,
+    [chatQuery.data],
+  )
+  const catalogEntries = useMemo(
+    () => entriesForChat(selectedChatId),
+    [entriesForChat, selectedChatId],
+  )
   const selectedChatRow = useMemo(() => {
     const podChat = podChats.find((chat) => chat.id === selectedChatId)
     if (podChat) return podChat
-    return buildHostHarnessCatalogChats(hostCatalog.entries, podChats as never).find(
+    return buildHostHarnessCatalogChats(catalogEntries, podChats as never).find(
       (chat) => chat.id === selectedChatId,
     ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
-  }, [hostCatalog.entries, podChats, selectedChatId])
+  }, [catalogEntries, podChats, selectedChatId])
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(selectedChatRow)
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
   const isOwnerMatrixGroup = Boolean(selectedChatRow && !isSharedRoom && readMatrixRoomId(selectedChatRow.metadata))
@@ -135,17 +145,18 @@ export function useLocalChatRuntime({
       (thread: { id?: string }) => thread.id === selectedThreadId,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (podThread) return podThread
-    if (!isCatalogOnly) return undefined
+    if (!isCatalogOnly && !readChatHarnessId(selectedChatRow) && !isDiscoveredForChat(selectedChatId, selectedThreadId)) return undefined
     const catalogThread = findHostHarnessCatalogThread(
-      hostCatalog.entries,
+      catalogEntries,
       selectedChatId,
       selectedThreadId,
       selectedChatRow,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (catalogThread) return catalogThread
     return promotedSession ? promotedHostSessionToThreadRow(promotedSession) as { id?: string; metadata?: Record<string, unknown> | string | null } : undefined
-  }, [draftSession, hostCatalog.entries, isCatalogOnly, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
+  }, [catalogEntries, draftSession, isCatalogOnly, isDiscoveredForChat, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
   const isHostHarness = Boolean(!isSharedRoom && (draftSession || isHostHarnessThread(selectedThreadRow, selectedChatRow)))
+  const isUnresolvedSelection = Boolean(selectedChatId && selectedThreadId && !selectedChatRow && !selectedThreadRow && !draftSession)
   const hostSessionCapabilities = useMemo(
     () => getHostHarnessControlCapabilities(selectedThreadRow, selectedChatRow),
     [selectedChatRow, selectedThreadRow],
@@ -171,21 +182,17 @@ export function useLocalChatRuntime({
       webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
     }
   }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
+  // A promoted draft can temporarily carry sessionKey as a compatibility fallback,
+  // which is suitable for routing but cannot prove the native session identity.
+  const hostNativeIdentityVerified = !(promotedSession && promotedSession.sessionKey === selectedThreadId
+    && promotedSession.nativeSessionId === promotedSession.sessionKey)
   const hostSessionReadOnly = Boolean(isHostHarness && hostSessionCapabilities.isReadOnly)
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
   knownThreadsRef.current = threadsQuery.data
-  const rawSharedReference = sharedRoomReferenceForSelection(selectedChatRow)
   const sharedReference = useMemo(
-    () => (rawSharedReference ? { ...rawSharedReference } : null),
-    [
-      rawSharedReference?.roomId,
-      rawSharedReference?.roomContainer,
-      rawSharedReference?.chatIri,
-      rawSharedReference?.threadIri,
-      rawSharedReference?.storageBinding,
-      rawSharedReference?.name,
-    ],
+    () => sharedRoomReferenceForSelection(selectedChatRow),
+    [selectedChatRow],
   )
   // Session/credential objects can be recreated by their providers; hold them
   // in refs so the conversation (and its polling timer) is not rebuilt every
@@ -459,16 +466,94 @@ export function useLocalChatRuntime({
     useChatStore.getState().selectThread(result.sessionKey)
   }, [draftSession, queryClient])
 
+  const hostHistoryScope = useMemo(() => ({ localFetch, active: true, controller: null as AbortController | null }), [localFetch])
+  const currentHostHistoryScope = useRef(hostHistoryScope)
+  currentHostHistoryScope.current = hostHistoryScope
+  useEffect(() => {
+    hostHistoryScope.active = true
+    const cancelHiddenRead = () => {
+      if (document.visibilityState === 'hidden') hostHistoryScope.controller?.abort()
+    }
+    document.addEventListener('visibilitychange', cancelHiddenRead)
+    return () => {
+      // StrictMode reattaches the same scope immediately. A real departure is
+      // rejected by the live scope guard before any cache mutation.
+      hostHistoryScope.active = false
+      document.removeEventListener('visibilitychange', cancelHiddenRead)
+    }
+  }, [hostHistoryScope])
+  const hostBaseConversation = useMemo(() => {
+    if (!isHostHarness || !db || !sessionWebId) return { ...localFetch.conversation, refreshHistory: async () => undefined }
+    const cache = getLocalChatKitRuntimeCache(db, sessionWebId)
+    const key = JSON.stringify([selectedChatId, selectedThreadId])
+    // Snapshot eligibility now: a cold load completing in this attachment must
+    // not turn ordinary renders/loads into additional Pod reads.
+    const warm = cache.threadItemsByThreadId.has(selectedThreadId)
+    let attempted = false
+    let usedPodHistory = false
+    let initialRead: Promise<void> | undefined
+    const isAttached = () => hostHistoryScope.active
+      && currentHostHistoryScope.current === hostHistoryScope
+      && liveSession.info.webId === sessionWebId && liveSession.info.isLoggedIn !== false
+    const isCurrent = () => isAttached() && document.visibilityState !== 'hidden'
+    const assertAttached = () => {
+      if (!isAttached()) throw new DOMException('Host history attachment changed', 'AbortError')
+    }
+    return {
+      ...localFetch.conversation,
+      refreshHistory: async () => {
+        // Explicit UI retry only affects a Pod-backed attachment. Live host
+        // history retains its existing direct transport and refresh behavior.
+        if (!usedPodHistory) return
+        assertAttached()
+        const controller = new AbortController()
+        hostHistoryScope.controller = controller
+        try {
+          await localFetch.refreshThreadItems(selectedThreadId, { readFromPod: true, signal: controller.signal, isCurrent })
+          cache.blockedHostHistoryReads.delete(key)
+        } finally {
+          if (hostHistoryScope.controller === controller) hostHistoryScope.controller = null
+        }
+      },
+      load: async (requestedThreadId: string, chatId?: string) => {
+        assertAttached()
+        usedPodHistory = true
+        if (!attempted && requestedThreadId === selectedThreadId && isCurrent()) {
+          attempted = true
+          if (warm && !cache.blockedHostHistoryReads.has(key)) {
+            // Claim before starting. Failed/cancelled reads stay blocked across
+            // remounts; an explicit refresh can still read without this gate.
+            cache.blockedHostHistoryReads.add(key)
+            const controller = new AbortController()
+            hostHistoryScope.controller = controller
+            initialRead = localFetch.refreshThreadItems(selectedThreadId, { readFromPod: true, signal: controller.signal, isCurrent })
+              .then(() => { cache.blockedHostHistoryReads.delete(key) })
+              .finally(() => { if (hostHistoryScope.controller === controller) hostHistoryScope.controller = null })
+          }
+        }
+        const reading = initialRead
+        if (reading) {
+          try { await reading } finally { if (initialRead === reading) initialRead = undefined }
+        }
+        assertAttached()
+        const loaded = await localFetch.conversation.load(requestedThreadId, chatId)
+        assertAttached()
+        return loaded
+      },
+    }
+  }, [db, hostHistoryScope, isHostHarness, liveSession, localFetch, selectedChatId, selectedThreadId, sessionWebId])
+
   const hostHarnessConversation = useMemo(() => {
-    if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
+    if (!isHostHarness || !podBaseUrl || !selectedThreadId || (!selectedThreadRow && !draftSession)) return null
     return createHostHarnessConversation({
-      baseConversation: localFetch.conversation,
+      baseConversation: hostBaseConversation,
       session: liveSession,
       threadId: selectedThreadId,
       sessionKey: hostSessionKey,
       deviceId: hostSessionDeviceMeta.deviceId,
       harnessId: hostSessionDeviceMeta.harnessId,
       nativeSessionId: hostSessionDeviceMeta.nativeSessionId,
+      cacheIdentityVerified: hostNativeIdentityVerified,
       cwd: hostSessionDeviceMeta.cwd,
       webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
       directBaseUrl: hostSessionDeviceMeta.directBaseUrl,
@@ -497,7 +582,7 @@ export function useLocalChatRuntime({
           }
         : {}),
     })
-  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, hostNativeIdentityVerified, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, selectedThreadRow, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -506,9 +591,9 @@ export function useLocalChatRuntime({
   }, [localFetch, selectedChatId, threadsQuery.data])
 
   useEffect(() => {
-    if (!db || !sessionWebId || !hasSessionFetch || isSharedRoom || isHostHarness) return
+    if (!db || !sessionWebId || !hasSessionFetch || isSharedRoom || isHostHarness || isUnresolvedSelection) return
     void localFetch.conversation.warmup?.(selectedThreadId)
-  }, [db, hasSessionFetch, isHostHarness, isSharedRoom, localFetch, selectedThreadId, sessionWebId])
+  }, [db, hasSessionFetch, isHostHarness, isUnresolvedSelection, isSharedRoom, localFetch, selectedThreadId, sessionWebId])
 
   useEffect(() => {
     setThreadAttachments([])
@@ -591,14 +676,26 @@ export function useLocalChatRuntime({
     }
   }, [localFetch])
 
+  const unresolvedHostConversation = useMemo(() => {
+    if (!isUnresolvedSelection && (!isHostHarness || selectedThreadRow || draftSession)) return null
+    return {
+      ...localFetch.conversation,
+      load: async () => { throw new Error('会话身份尚未确认，请返回列表重试。') },
+      async *run() { throw new Error('会话身份尚未确认，请返回列表重试。') },
+    }
+  }, [isHostHarness, isUnresolvedSelection, selectedThreadRow, draftSession, localFetch])
+
   return {
     db,
     localFetch,
+    hostDraftIdentity: isHostHarness && !draftSession ? { podBaseUrl, ...hostSessionDeviceMeta, nativeSessionId: hostNativeIdentityVerified ? hostSessionDeviceMeta.nativeSessionId : null, sessionKey: hostSessionKey } : null,
+    hostHistory: !draftSession && !sharedConversation && !pendingSharedConversation ? hostHarnessConversation : null,
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
-    conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
+    conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? unresolvedHostConversation ?? localFetch.conversation,
     isSharedRoom,
     isOwnerMatrixGroup,
     isHostHarness,
+    refreshHostHistory: hostBaseConversation.refreshHistory,
     hostSessionCapabilities,
     hostSessionReadOnly,
     hostSessionOfflineNotice,
