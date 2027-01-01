@@ -17,6 +17,124 @@ export const HOST_SESSION_CACHE_STORAGE_KEY = 'linx:host-session-messages:v1'
 export const HOST_SESSION_CACHE_MAX_SESSIONS = 40
 export const HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION = 200
 export const DEFAULT_HOST_SESSION_MESSAGES_LIMIT = 50
+export const HOST_ACTIVITY_GROUP_TOOL_NAME = 'host_activity_group'
+export const HOST_SESSION_MESSAGE_MAX_ACTIVITIES = 32
+export const HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH = 160
+export const HOST_SESSION_ACTIVITY_MAX_DETAIL_LENGTH = 320
+
+export type HostSessionActivityKind = 'command' | 'read' | 'edit' | 'search' | 'tool' | 'subagent'
+
+export type HostSessionActivityStatus = 'running' | 'completed' | 'failed'
+
+export interface HostSessionMessageActivity {
+  id: string
+  kind: HostSessionActivityKind
+  toolName: string
+  label: string
+  detail?: string
+  status?: HostSessionActivityStatus
+}
+
+const VALID_ACTIVITY_KINDS: ReadonlySet<HostSessionActivityKind> = new Set([
+  'command',
+  'read',
+  'edit',
+  'search',
+  'tool',
+  'subagent',
+])
+
+function normalizeSingleLine(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return ''
+  return value.replace(/\s+/gu, ' ').trim().slice(0, maxLength)
+}
+
+function normalizeDetailText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().slice(0, maxLength)
+}
+
+function normalizeActivityKind(value: unknown): HostSessionActivityKind {
+  if (typeof value !== 'string') return 'tool'
+  const normalized = value.trim().toLowerCase() as HostSessionActivityKind
+  return VALID_ACTIVITY_KINDS.has(normalized) ? normalized : 'tool'
+}
+
+function normalizeActivityStatus(value: unknown): HostSessionActivityStatus | undefined {
+  if (value === 'running' || value === 'completed' || value === 'failed') return value
+  return undefined
+}
+
+export function parseHostSessionMessageActivities(raw: unknown): HostSessionMessageActivity[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const result: HostSessionMessageActivity[] = []
+  for (const item of raw) {
+    if (result.length >= HOST_SESSION_MESSAGE_MAX_ACTIVITIES) break
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    const toolName = normalizeSingleLine(record.toolName, HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH)
+    const label = normalizeSingleLine(record.label, HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH)
+    if (!id || !toolName || !label) continue
+    const kind = normalizeActivityKind(record.kind)
+    const detail = normalizeDetailText(record.detail, HOST_SESSION_ACTIVITY_MAX_DETAIL_LENGTH)
+    const status = normalizeActivityStatus(record.status)
+    result.push({
+      id,
+      kind,
+      toolName,
+      label,
+      ...(detail ? { detail } : {}),
+      ...(status ? { status } : {}),
+    })
+  }
+  return result.length > 0 ? result : undefined
+}
+
+function activitiesEqual(
+  a: readonly HostSessionMessageActivity[] | undefined,
+  b: readonly HostSessionMessageActivity[] | undefined,
+): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    const l = left[i]
+    const r = right[i]
+    if (
+      l.id !== r.id
+      || l.kind !== r.kind
+      || l.toolName !== r.toolName
+      || l.label !== r.label
+      || l.detail !== r.detail
+      || l.status !== r.status
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+export function parseHostSessionMessages(raw: unknown): HostSessionMessageRecord[] {
+  if (!Array.isArray(raw)) return []
+  const messages: HostSessionMessageRecord[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const entry = item as Record<string, unknown>
+    const key = typeof entry.key === 'string' ? entry.key : ''
+    if (!key) continue
+    const activities = parseHostSessionMessageActivities(entry.activities)
+    messages.push({
+      key,
+      role: entry.role === 'user' || entry.role === 'assistant' || entry.role === 'system' ? entry.role : 'assistant',
+      content: typeof entry.content === 'string' ? entry.content : '',
+      createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date(0).toISOString(),
+      ...(typeof entry.senderName === 'string' && entry.senderName.trim() ? { senderName: entry.senderName.trim() } : {}),
+      ...(activities ? { activities } : {}),
+    })
+  }
+  return messages
+}
 
 export class HostSessionOfflineError extends Error {
   public readonly status = 503
@@ -140,6 +258,7 @@ export interface HostSessionMessageRecord {
   content: string
   createdAt: string
   senderName?: string
+  activities?: HostSessionMessageActivity[]
 }
 
 export interface HostSessionMessagesResponse {
@@ -175,7 +294,7 @@ function readStorageMap(): Map<string, CachedHostSessionMessages> {
     for (const [key, entry] of Object.entries(parsed)) {
       if (!entry || !Array.isArray(entry.messages)) continue
       memoryCache.set(key, {
-        messages: entry.messages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION),
+        messages: parseHostSessionMessages(entry.messages).slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION),
         nextCursor: typeof entry.nextCursor === 'string' ? entry.nextCursor : null,
         updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
       })
@@ -223,7 +342,13 @@ export function mergeHostSessionMessages(
     const existingIndex = indexByKey.get(message.key)
     if (existingIndex !== undefined) {
       const prev = merged[existingIndex]
-      if (prev.content !== message.content || prev.role !== message.role || prev.createdAt !== message.createdAt || prev.senderName !== message.senderName) {
+      if (
+        prev.content !== message.content
+        || prev.role !== message.role
+        || prev.createdAt !== message.createdAt
+        || prev.senderName !== message.senderName
+        || !activitiesEqual(prev.activities, message.activities)
+      ) {
         merged[existingIndex] = message
         changed = true
       }
@@ -631,17 +756,7 @@ export async function readHostSessionMessages(
     throw new Error(`读取宿主机实时消息失败（${message}）。`)
   }
 
-  const rawMessages = Array.isArray(payload?.messages) ? payload.messages : []
-  const messages: HostSessionMessageRecord[] = rawMessages
-    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
-    .map((entry): HostSessionMessageRecord => ({
-      key: typeof entry.key === 'string' ? entry.key : '',
-      role: entry.role === 'user' || entry.role === 'assistant' || entry.role === 'system' ? entry.role : 'assistant',
-      content: typeof entry.content === 'string' ? entry.content : '',
-      createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date(0).toISOString(),
-      ...(typeof entry.senderName === 'string' && entry.senderName.trim() ? { senderName: entry.senderName.trim() } : {}),
-    }))
-    .filter((entry) => entry.key.length > 0)
+  const messages = parseHostSessionMessages(payload?.messages)
 
   return {
     sessionKey: typeof payload?.sessionKey === 'string' ? payload.sessionKey : sessionKey,

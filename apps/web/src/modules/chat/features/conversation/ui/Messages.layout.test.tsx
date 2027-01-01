@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import type { ThreadItem } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../../services/chatkit-local/fetch-handler'
@@ -271,5 +271,73 @@ describe('mobile full-width message layout', () => {
     expect(formatToolLineText('web_search', true)).toBe('正在联网搜索…')
     expect(formatToolLineText('unknown_mcp_tool', true)).toBe('正在执行操作…')
     expect(formatToolLineText('unknown_mcp_tool', false)).toBe('已完成操作')
+  })
+
+  it('renders host_activity_group as a collapsed quiet disclosure that expands to show labels, details, and status indicators', async () => {
+    speakerState.assistant = null
+    speakerState.user = null
+    const agent = makeAgent([
+      {
+        uri: 'https://alice.example/a-tools',
+        item: {
+          id: 'a-tools',
+          thread_id: 't1',
+          type: 'assistant_message',
+          content: [
+            {
+              type: 'tool_call',
+              call_id: 'm1:activities',
+              name: 'host_activity_group',
+              arguments: {
+                summary: '运行了 1 条命令，读取了 1 个文件，修改了 1 个文件',
+                activities: [
+                  { id: 'act-1', kind: 'command', toolName: 'sh', label: 'yarn test', detail: '3 passed', status: 'completed' },
+                  { id: 'act-2', kind: 'read', toolName: 'read_file', label: 'Messages.tsx', status: 'running' },
+                  { id: 'act-3', kind: 'edit', toolName: 'edit_file', label: 'host-session-api.ts', detail: 'line 12 error', status: 'failed' },
+                ],
+              },
+              output: { status: 'failed', count: 3 },
+            },
+          ],
+          created_at: 1,
+        } as unknown as ThreadItem,
+      },
+      {
+        uri: 'https://alice.example/a-normal-tool',
+        item: {
+          id: 'a-normal-tool',
+          thread_id: 't1',
+          type: 'client_tool_call',
+          name: 'pod_read_file',
+          call_id: 'normal-1',
+          arguments: {},
+          output: 'ok',
+          created_at: 2,
+        } as unknown as ThreadItem,
+      },
+    ])
+
+    const { container } = render(<Harness agent={agent} identity={{ ...baseIdentity, isGroup: false }} />)
+    await waitFor(() => expect(container.querySelector('[data-testid="host-activity-group"]')).not.toBeNull())
+
+    const details = container.querySelector('[data-testid="host-activity-group"]') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    const summary = details.querySelector('summary')!
+    expect(summary.textContent).toContain('运行了 1 条命令，读取了 1 个文件，修改了 1 个文件')
+    expect(tokensOf(summary).has('max-md:min-h-11')).toBe(true)
+
+    fireEvent.click(summary)
+    details.open = true
+    expect(details.textContent).toContain('yarn test')
+    expect(details.textContent).toContain('3 passed')
+    expect(details.textContent).toContain('Messages.tsx')
+    expect(details.textContent).toContain('host-session-api.ts')
+    expect(details.textContent).toContain('line 12 error')
+    expect(details.querySelector('[aria-label="已完成"]')).not.toBeNull()
+    expect(details.querySelector('[aria-label="进行中"]')).not.toBeNull()
+    expect(details.querySelector('[aria-label="失败"]')).not.toBeNull()
+
+    // Ordinary ToolLine stays untouched.
+    expect(container.textContent).toContain('已读取文件')
   })
 })

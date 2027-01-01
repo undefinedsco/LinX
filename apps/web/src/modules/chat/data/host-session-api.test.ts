@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadRow } from '@undefineds.co/models'
 import {
+  HOST_SESSION_ACTIVITY_MAX_DETAIL_LENGTH,
+  HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH,
   HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION,
   HOST_SESSION_CACHE_MAX_SESSIONS,
+  HOST_SESSION_MESSAGE_MAX_ACTIVITIES,
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   HostSessionNotFoundError,
   HostSessionOfflineError,
@@ -13,6 +16,7 @@ import {
   listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
   mergeHostSessionMessages,
+  parseHostSessionMessages,
   readCachedHostSessionMessages,
   readHostSessionMessages,
   startHostSession,
@@ -346,5 +350,89 @@ describe('host-session-api', () => {
       code: 'invalid_request',
       message: 'cwd 无效',
     })
+  })
+
+  it('parses, bounds, and sanitizes message activities while preserving tool-only messages across cache round-trips', () => {
+    const oversizedLabel = `  ${'a'.repeat(HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH + 40)}\n  extra  `
+    const oversizedDetail = `  ${'d'.repeat(HOST_SESSION_ACTIVITY_MAX_DETAIL_LENGTH + 50)}  `
+    const rawActivities = [
+      {
+        id: 'act-1',
+        kind: 'command',
+        toolName: 'exec_command',
+        label: oversizedLabel,
+        detail: oversizedDetail,
+        status: 'completed',
+      },
+      {
+        id: 'act-2',
+        kind: 'mystery_kind',
+        toolName: 'custom_tool',
+        label: '  running\n\tcustom  ',
+        status: 'running',
+      },
+      // Malformed entries must be dropped.
+      null,
+      'bad',
+      { id: '', kind: 'read', toolName: 'read_file', label: 'missing id' },
+      { id: 'act-bad-tool', kind: 'read', toolName: '   ', label: 'missing tool' },
+      { id: 'act-bad-label', kind: 'read', toolName: 'read_file', label: '\n  ' },
+      // Extra valid entries to test max 32 bound.
+      ...Array.from({ length: HOST_SESSION_MESSAGE_MAX_ACTIVITIES + 5 }, (_, idx) => ({
+        id: `act-extra-${idx}`,
+        kind: 'read',
+        toolName: 'read_file',
+        label: `file-${idx}.ts`,
+        status: 'completed',
+      })),
+    ]
+
+    const parsed = parseHostSessionMessages([
+      {
+        key: 'tool-only-1',
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-30T01:00:00.000Z',
+        activities: rawActivities,
+      },
+    ])
+
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0].content).toBe('')
+    expect(parsed[0].activities).toHaveLength(HOST_SESSION_MESSAGE_MAX_ACTIVITIES)
+    expect(parsed[0].activities?.[0].kind).toBe('command')
+    expect(parsed[0].activities?.[0].label.length).toBe(HOST_SESSION_ACTIVITY_MAX_LABEL_LENGTH)
+    expect(parsed[0].activities?.[0].label).not.toContain('\n')
+    expect(parsed[0].activities?.[0].detail?.length).toBe(HOST_SESSION_ACTIVITY_MAX_DETAIL_LENGTH)
+    expect(parsed[0].activities?.[1]).toMatchObject({
+      id: 'act-2',
+      kind: 'tool',
+      toolName: 'custom_tool',
+      label: 'running custom',
+      status: 'running',
+    })
+    expect(parsed[0].activities?.every((item) => item.id && item.toolName && item.label)).toBe(true)
+
+    // localStorage cache round-trip preserves activities and tool-only message across cold hydration.
+    writeCachedHostSessionMessages('sess-act', parsed, 'cur-act', 5000)
+    const rawStored = window.localStorage.getItem('linx:host-session-messages:v1')
+    expect(rawStored).toContain('tool-only-1')
+    clearHostSessionMessagesCacheForTests()
+    window.localStorage.setItem('linx:host-session-messages:v1', rawStored!)
+    const roundTripped = readCachedHostSessionMessages('sess-act')
+    expect(roundTripped?.messages).toHaveLength(1)
+    expect(roundTripped?.messages[0].content).toBe('')
+    expect(roundTripped?.messages[0].activities).toHaveLength(HOST_SESSION_MESSAGE_MAX_ACTIVITIES)
+
+    // mergeHostSessionMessages detects activity status updates as changed.
+    const updated = mergeHostSessionMessages(
+      [{ key: 'm-act', role: 'assistant', content: '', createdAt: '2026-12-30T01:00:00.000Z', activities: [{ id: 'a1', kind: 'command', toolName: 'sh', label: 'yarn test', status: 'running' }] }],
+      [{ key: 'm-act', role: 'assistant', content: '', createdAt: '2026-12-30T01:00:00.000Z', activities: [{ id: 'a1', kind: 'command', toolName: 'sh', label: 'yarn test', status: 'completed' }] }],
+    )
+    expect(updated.changed).toBe(true)
+    expect(updated.messages[0].activities?.[0].status).toBe('completed')
+
+    const identical = mergeHostSessionMessages(updated.messages, updated.messages)
+    expect(identical.changed).toBe(false)
   })
 })

@@ -1,10 +1,30 @@
 import { useState, type MouseEvent } from 'react'
 import { ActionBarPrimitive, AttachmentPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
-import { AlertCircle, ChevronLeft, ChevronRight, FileText, Loader2, RotateCcw, Wrench } from 'lucide-react'
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FilePenLine,
+  FileText,
+  Loader2,
+  RotateCcw,
+  Search,
+  Terminal,
+  Wrench,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
+import {
+  HOST_ACTIVITY_GROUP_TOOL_NAME,
+  parseHostSessionMessageActivities,
+  type HostSessionActivityKind,
+  type HostSessionActivityStatus,
+} from '../../../data/host-session-api'
 import { isLinxCardPart, LinxCardPart } from '../cards/CardCatalog'
 import { useOptionalConversationIdentity } from '../ConversationContext'
+import { summarizeHostSessionActivities } from '../host-harness-conversation'
 import { MarkdownText, PlainText } from './MarkdownText'
 import { EditComposer } from './message-actions/EditComposer'
 import { MessageActionsBoundary } from './MessageActions'
@@ -54,16 +74,92 @@ export function formatToolLineText(toolName: string, running: boolean): string {
   return running ? '正在执行操作…' : '已完成操作'
 }
 
-/** Tool work stays one quiet line; the process line already summarises it. */
-function ToolLine(props: ToolCallMessagePartProps) {
-  if (isLinxCardPart(props)) return <LinxCardPart {...props} />
-  const running = props.result === undefined
+const ACTIVITY_KIND_ICON: Record<HostSessionActivityKind, typeof Wrench> = {
+  command: Terminal,
+  read: FileText,
+  edit: FilePenLine,
+  search: Search,
+  subagent: Bot,
+  tool: Wrench,
+}
+
+function ActivityStatusIndicator({ status }: { status?: HostSessionActivityStatus }) {
+  if (status === 'running') {
+    return <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-label="进行中" />
+  }
+  if (status === 'failed') {
+    return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-label="失败" />
+  }
+  if (status === 'completed') {
+    return <Check className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-label="已完成" />
+  }
+  return null
+}
+
+function DefaultToolLine({ toolName, running }: { toolName: string; running: boolean }) {
   return (
     <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
       {running ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Wrench className="h-3 w-3" aria-hidden="true" />}
-      {formatToolLineText(props.toolName, running)}
+      {formatToolLineText(toolName, running)}
     </p>
   )
+}
+
+function HostActivityGroup(props: ToolCallMessagePartProps) {
+  const args = props.args && typeof props.args === 'object' && !Array.isArray(props.args)
+    ? props.args as Record<string, unknown>
+    : null
+  const activities = parseHostSessionMessageActivities(args?.activities) ?? []
+  const running = props.result === undefined
+  if (activities.length === 0) {
+    return <DefaultToolLine toolName={props.toolName} running={running} />
+  }
+  const rawSummary = typeof args?.summary === 'string' ? args.summary.trim() : ''
+  const summary = rawSummary || summarizeHostSessionActivities(activities) || formatToolLineText(props.toolName, running)
+
+  return (
+    <details
+      className="group w-full min-w-0 max-w-full text-xs text-muted-foreground sm:max-w-[560px]"
+      data-testid="host-activity-group"
+    >
+      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden max-md:min-h-11">
+        <ChevronRight
+          className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        {running ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" /> : null}
+        <span className="min-w-0 break-words">{summary}</span>
+      </summary>
+      <ul className="mt-1 flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2">
+        {activities.map((activity) => {
+          const KindIcon = ACTIVITY_KIND_ICON[activity.kind] ?? Wrench
+          return (
+            <li key={activity.id} className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
+              <KindIcon className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 break-words text-foreground/85">{activity.label}</span>
+                  <ActivityStatusIndicator status={activity.status} />
+                </div>
+                {activity.detail ? (
+                  <p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] text-muted-foreground/90">
+                    {activity.detail}
+                  </p>
+                ) : null}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
+  )
+}
+
+/** Tool work stays one quiet line; the process line already summarises it. */
+function ToolLine(props: ToolCallMessagePartProps) {
+  if (isLinxCardPart(props)) return <LinxCardPart {...props} />
+  if (props.toolName === HOST_ACTIVITY_GROUP_TOOL_NAME) return <HostActivityGroup {...props} />
+  return <DefaultToolLine toolName={props.toolName} running={props.result === undefined} />
 }
 
 function Reasoning({ text }: { text: string }) {
