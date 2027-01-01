@@ -66,6 +66,15 @@ A page must be shorter than what it came from. When two statements contradict
 each other and it is not clear which holds, keep both with their source. Do not
 change text that the user wrote; put your remark next to it.
 
+Some pages tell others what to do: rules, specifications, plans, control
+records. Capturing never changes them, even when they look outdated. Write what
+the user said on the page of its subject, link the rule, and tell the user when
+the two disagree.
+
+A conversation can be older than what is already written. What is newer holds:
+do not reopen what has been settled or done since. Before you call something
+open, look whether a page or the control record of the project settles it.
+
 ## Versions
 
 Every page ends with its history, newest first:
