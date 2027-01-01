@@ -56,6 +56,30 @@ async function writeRequest(page: Page, key: string, state: Record<string, unkno
   expect(status).toBeLessThan(300)
 }
 
+/** What the request was decided on, kept next to it by the computer. */
+async function writeMaterial(page: Page, key: string) {
+  const status = await page.evaluate(async ({ key, day }) => {
+    const w = window as any
+    const base = String(w.__SOLID_DB_POD_URL__).replace(/\/?$/, '/')
+    const put = (path: string, type: string, body: string) => w.__SOLID_DB__.getDialect().getAuthenticatedFetch()(base + path, {
+      method: 'PUT', headers: { 'Content-Type': type }, body,
+    })
+    const source = `.data/evidence/${day}/material_${key}.json`
+    const body = await put(source, 'application/json', JSON.stringify({
+      v: 1, request: { operation: {}, command: { line: 'curl https://docs.example' }, files: [], changes: [] }, claim: '要查接口', scope: {},
+    }))
+    const row = await put(`.data/evidence/${day}.ttl`, 'text/turtle', [
+      '@prefix udfs: <https://undefineds.co/ns#> .',
+      '@prefix dct: <http://purl.org/dc/terms/> .',
+      `<#material_${key}> a udfs:Evidence ; udfs:evidenceKind "decision_material" ;`,
+      `  <http://schema.org/about> <${base}.data/approvals/${day}/${key}.ttl#${key}> ; dct:source <${base}${source}> ;`,
+      `  dct:created "${new Date().toISOString()}"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
+    ].join('\n'))
+    return [body.status, row.status]
+  }, { key, day: DAY })
+  expect(Math.max(...status)).toBeLessThan(300)
+}
+
 async function read(page: Page, path: string): Promise<string> {
   return page.evaluate(async (path) => {
     const w = window as any
@@ -71,6 +95,7 @@ test('answers, hands over and takes back on a phone', async ({ page }) => {
   await writeRequest(page, 'mine', { phase: 'asking', question: '要装依赖吗？' })
   await writeRequest(page, 'over', { phase: 'asking', question: '要删旧接口吗？' })
   await writeRequest(page, 'done', { phase: 'decided', how: 'waited', question: '要看公开文档吗？' }, true)
+  await writeMaterial(page, 'done')
   const tab = (name: RegExp) => page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name }).click()
   const searchBox = async () => {
     const box = await page.getByRole('textbox', { name: /搜索/ }).first().boundingBox()
@@ -96,6 +121,11 @@ test('answers, hands over and takes back on a phone', async ({ page }) => {
   await page.getByRole('button', { name: '不同意' }).click()
   await expect(page.getByRole('img', { name: '我定的：不同意' })).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => read(page, `.data/approvals/${DAY}/mine.ttl`), { timeout: 30_000 }).toMatch(/status[^.;]*rejected/)
+  // It leaned the other way, so the page asks why, and does not insist.
+  await page.getByRole('textbox', { name: '理由' }).fill('先别加依赖')
+  await page.getByRole('button', { name: '记下' }).click()
+  await expect(page.getByText('你的理由：先别加依赖')).toBeVisible({ timeout: 30_000 })
+  expect(await read(page, `.data/approvals/${DAY}/mine.ttl`)).toContain('先别加依赖')
   await page.getByRole('button', { name: '返回收件箱' }).click()
 
   await page.getByRole('option', { name: /要删旧接口吗/ }).click()
@@ -107,6 +137,12 @@ test('answers, hands over and takes back on a phone', async ({ page }) => {
   await page.getByRole('button', { name: '已处理' }).click()
   await page.getByRole('option', { name: /要看公开文档吗/ }).click()
   await expect(page.getByRole('img', { name: 'LinX 定的：同意' })).toBeVisible()
+  await page.getByRole('button', { name: '看原始的命令和改动' }).click({ timeout: 30_000 })
+  await expect(page.getByText('curl https://docs.example')).toBeVisible()
+  await page.getByRole('button', { name: '不该这么定' }).click()
+  await expect(page.getByText(/你说不该这么定/)).toBeVisible({ timeout: 30_000 })
+  const today = new Date().toISOString().slice(0, 10).replaceAll('-', '/')
+  expect(await read(page, `.data/evidence/${today}.ttl`)).toMatch(/overturned/)
   await page.getByRole('button', { name: '以后这类问我' }).click()
   await expect(page.getByRole('button', { name: '交还给 LinX' })).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: '返回收件箱' }).click()

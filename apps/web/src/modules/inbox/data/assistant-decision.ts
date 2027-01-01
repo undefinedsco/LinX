@@ -139,7 +139,7 @@ export function useAssistantDecision(approval: ApprovalRow, { attended = false }
     return () => document.removeEventListener('visibilitychange', bringForward)
   }, [approval, db, iri, longWait])
 
-  return { state, name: assistant.name, busy, error, decide, handOver, toggleKind, kindTakenBack: kindGrant !== null }
+  return { iri, state, name: assistant.name, busy, error, decide, handOver, toggleKind, kindTakenBack: kindGrant !== null }
 }
 
 /** Lets the assistant decide a kind again. */
