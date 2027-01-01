@@ -148,12 +148,20 @@ it('fresh-reads on inbox entry, subscribes to later approvals, catches up on for
   const finalReads = reads.mock.calls.length
   fireEvent(document, new Event('visibilitychange'))
   expect(reads).toHaveBeenCalledTimes(finalReads)
-  vi.mocked(db.subscribe).mockRejectedValue(new Error('synthetic unavailable transport'))
-  const disconnected = openInbox()
-  await waitFor(() => expect(screen.getByText('没有要决定的事')).toBeInTheDocument())
-  // Without live updates the open inbox reads again by itself, so there is nothing to ask of the person.
-  rows.push(row('found-without-live-updates'))
-  await waitFor(() => expect(screen.getByText('found-without-live-updates')).toBeInTheDocument(), { timeout: 8_000 })
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  disconnected.unmount()
+  let disconnected: ReturnType<typeof openInbox> | undefined
+  try {
+    vi.useFakeTimers()
+    vi.mocked(db.subscribe).mockRejectedValue(new Error('synthetic unavailable transport'))
+    disconnected = openInbox()
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('没有要决定的事')).toBeInTheDocument()
+    // Without live updates the open inbox reads again by itself, so there is nothing to ask of the person.
+    rows.push(row('found-without-live-updates'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('found-without-live-updates')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  } finally {
+    disconnected?.unmount()
+    vi.useRealTimers()
+  }
 }, 15_000)
