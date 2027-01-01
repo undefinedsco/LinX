@@ -54,13 +54,51 @@ export function itemsToAgUiMessages(entries: readonly ConversationHistoryItem[])
         break
       }
       case 'assistant_message': {
-        const rawText = item.content.map((part) => part.text).join('')
+        const textParts: string[] = []
+        const toolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> = []
+        const toolResults: Array<{ id: string; toolCallId: string; content: string }> = []
+        for (const part of item.content as unknown as ReadonlyArray<Record<string, unknown>>) {
+          if (part?.type === 'tool_call' && typeof part.name === 'string' && part.name) {
+            const callId = typeof part.call_id === 'string' && part.call_id ? part.call_id : `${uri}#tool-${toolCalls.length}`
+            toolCalls.push({
+              id: callId,
+              type: 'function',
+              function: {
+                name: part.name,
+                arguments: typeof part.arguments === 'string' ? part.arguments : JSON.stringify(part.arguments ?? {}),
+              },
+            })
+            if (part.output !== undefined && part.output !== null) {
+              toolResults.push({
+                id: `${uri}#${callId}#result`,
+                toolCallId: callId,
+                content: typeof part.output === 'string' ? part.output : JSON.stringify(part.output),
+              })
+            }
+          } else if (typeof part?.text === 'string') {
+            textParts.push(part.text)
+          }
+        }
+        const rawText = textParts.join('')
         // Legacy Pod rows stored error prose or '已停止生成。' in assistant.content.
         // Keep reloaded turns visually identical to live turns by clearing legacy notice prose.
         const isLegacyErrorOnly = item.status === 'failed' && !item.error
         const isLegacyCancelledOnly = item.status === 'incomplete' && rawText.trim() === '已停止生成。'
         const content = isLegacyErrorOnly || isLegacyCancelledOnly ? '' : rawText
-        messages.push({ id: uri, role: 'assistant', content })
+        messages.push({
+          id: uri,
+          role: 'assistant',
+          ...(toolCalls.length > 0 && !content ? {} : { content }),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        })
+        for (const result of toolResults) {
+          messages.push({
+            id: result.id,
+            role: 'tool',
+            toolCallId: result.toolCallId,
+            content: result.content,
+          })
+        }
         const sources = sourcesOfItem(item)
         if (sources.length > 0) {
           messages.push({

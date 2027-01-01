@@ -4,6 +4,7 @@ import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import { isActiveHostSessionStatus, parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
 import {
+  HOST_ACTIVITY_GROUP_TOOL_NAME,
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   HostSessionNotFoundError,
   HostSessionOfflineError,
@@ -13,6 +14,8 @@ import {
   readHostSessionMessages,
   startHostSession,
   writeCachedHostSessionMessages,
+  type HostSessionActivityKind,
+  type HostSessionMessageActivity,
   type HostSessionMessageRecord,
 } from '../../data/host-session-api'
 import {
@@ -24,6 +27,35 @@ import harnessAntigravityIconUrl from '@/assets/icons/harness-antigravity.svg'
 import harnessClaudeCodeIconUrl from '@/assets/icons/harness-claude-code.svg'
 import harnessCodexIconUrl from '@/assets/icons/harness-codex.svg'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
+
+const ACTIVITY_SUMMARY_TEMPLATES: ReadonlyArray<readonly [HostSessionActivityKind, (count: number) => string]> = [
+  ['command', (n) => `运行了 ${n} 条命令`],
+  ['read', (n) => `读取了 ${n} 个文件`],
+  ['edit', (n) => `修改了 ${n} 个文件`],
+  ['search', (n) => `搜索了 ${n} 次`],
+  ['subagent', (n) => `调用了 ${n} 个子任务`],
+  ['tool', (n) => `执行了 ${n} 项操作`],
+]
+
+/**
+ * Formats a concise, calm Chinese summary of generic host-session tool activities
+ * strictly from activity kinds and counts (zero harness-name branching).
+ */
+export function summarizeHostSessionActivities(
+  activities: readonly HostSessionMessageActivity[],
+): string {
+  if (activities.length === 0) return ''
+  const counts = new Map<HostSessionActivityKind, number>()
+  for (const activity of activities) {
+    counts.set(activity.kind, (counts.get(activity.kind) ?? 0) + 1)
+  }
+  const parts: string[] = []
+  for (const [kind, format] of ACTIVITY_SUMMARY_TEMPLATES) {
+    const count = counts.get(kind) ?? 0
+    if (count > 0) parts.push(format(count))
+  }
+  return parts.join('，')
+}
 
 export const HOST_HARNESS_SESSION_BUSY_MESSAGE =
   '该会话正在宿主机活跃写入中，请稍候重试或在宿主机使用 fork 模式续聊'
@@ -694,14 +726,35 @@ export function createHostHarnessConversation(
               content: [{ type: 'output_text', text: message.content }],
               created_at: createdAt,
             } as unknown as ThreadItem
-          : {
-              id: message.key,
-              thread_id: requestedThreadId,
-              type: 'assistant_message',
-              content: [{ type: 'output_text', text: message.content }],
-              status: 'completed',
-              created_at: createdAt,
-            }
+          : (() => {
+              const contentParts: Array<Record<string, unknown>> = []
+              if (message.content.trim().length > 0) {
+                contentParts.push({ type: 'output_text', text: message.content })
+              }
+              const activities = message.activities ?? []
+              if (activities.length > 0) {
+                const hasRunning = activities.some((activity) => activity.status === 'running')
+                const hasFailed = activities.some((activity) => activity.status === 'failed')
+                contentParts.push({
+                  type: 'tool_call',
+                  call_id: `${message.key}:activities`,
+                  name: HOST_ACTIVITY_GROUP_TOOL_NAME,
+                  arguments: {
+                    summary: summarizeHostSessionActivities(activities),
+                    activities,
+                  },
+                  ...(hasRunning ? {} : { output: { status: hasFailed ? 'failed' : 'completed', count: activities.length } }),
+                })
+              }
+              return {
+                id: message.key,
+                thread_id: requestedThreadId,
+                type: 'assistant_message',
+                content: contentParts,
+                status: 'completed',
+                created_at: createdAt,
+              } as unknown as ThreadItem
+            })()
       return {
         item,
         uri: `${requestedThreadId}#${encodeURIComponent(message.key)}`,

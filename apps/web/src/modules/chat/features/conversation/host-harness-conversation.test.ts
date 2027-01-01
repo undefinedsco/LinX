@@ -6,6 +6,7 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import {
+  HOST_ACTIVITY_GROUP_TOOL_NAME,
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   clearHostSessionMessagesCacheForTests,
 } from '../../data/host-session-api'
@@ -23,6 +24,7 @@ import {
   isHostHarnessThread,
   isHostHarnessThreadReadOnly,
   resolveHostHarnessIconUrl,
+  summarizeHostSessionActivities,
 } from './host-harness-conversation'
 
 const POD_URL = 'https://id.undefineds.cn/alice/'
@@ -1235,5 +1237,122 @@ describe('createHostHarnessConversation', () => {
       canTakeover: false,
       message: '宿主机或服务端尚未升级支持新建会话',
     })
+  })
+})
+
+describe('host session tool activities', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    clearHostSessionMessagesCacheForTests()
+  })
+
+  it('summarizes single and mixed activity kinds in concise calm Chinese without harness branching', () => {
+    expect(summarizeHostSessionActivities([])).toBe('')
+    expect(summarizeHostSessionActivities([
+      { id: '1', kind: 'command', toolName: 'sh', label: 'yarn test' },
+      { id: '2', kind: 'command', toolName: 'sh', label: 'yarn build' },
+    ])).toBe('运行了 2 条命令')
+
+    expect(summarizeHostSessionActivities([
+      { id: '1', kind: 'read', toolName: 'read_file', label: 'a.ts' },
+      { id: '2', kind: 'edit', toolName: 'edit_file', label: 'b.ts' },
+      { id: '3', kind: 'search', toolName: 'grep', label: 'foo' },
+      { id: '4', kind: 'subagent', toolName: 'task', label: 'worker' },
+      { id: '5', kind: 'tool', toolName: 'mcp', label: 'ping' },
+      { id: '6', kind: 'command', toolName: 'sh', label: 'git status' },
+    ])).toBe('运行了 1 条命令，读取了 1 个文件，修改了 1 个文件，搜索了 1 次，调用了 1 个子任务，执行了 1 项操作')
+  })
+
+  it('maps assistant activities to a single grouped tool_call part and omits output_text on tool-only turns', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({
+      sessionKey: 'any-harness:dev-1:s1',
+      harnessId: 'any-harness',
+      harnessName: 'Generic',
+      nativeSessionId: 's1',
+      deviceId: 'dev-1',
+      messages: [
+        {
+          key: 'm-tool-only',
+          role: 'assistant',
+          content: '',
+          createdAt: '2026-12-30T01:00:00.000Z',
+          activities: [
+            { id: 'a1', kind: 'command', toolName: 'sh', label: 'yarn test', status: 'completed' },
+            { id: 'a2', kind: 'read', toolName: 'read_file', label: 'README.md', status: 'completed' },
+          ],
+        },
+        {
+          key: 'm-mixed',
+          role: 'assistant',
+          content: '检查完成',
+          createdAt: '2026-12-30T01:00:05.000Z',
+          activities: [
+            { id: 'a3', kind: 'edit', toolName: 'edit_file', label: 'src/index.ts', status: 'running' },
+          ],
+        },
+      ],
+      nextCursor: 'cur-2',
+      hasMore: false,
+      deviceOnline: true,
+      transportId: 't1',
+    }))
+    const conversation = createHostHarnessConversation({
+      baseConversation: createBaseConversation(),
+      session: { info: { webId: 'https://id.undefineds.cn/alice/profile/card#me' }, fetch: fetchMock } as unknown as Session,
+      threadId: THREAD_ID,
+      sessionKey: 'any-harness:dev-1:s1',
+      podBaseUrl: POD_URL,
+    })
+
+    const loaded = await conversation.load(THREAD_ID, 'chat-1')
+    expect(loaded.items).toHaveLength(2)
+
+    const toolOnlyParts = (loaded.items[0].item as unknown as { content: Array<Record<string, unknown>> }).content
+    expect(toolOnlyParts).toHaveLength(1)
+    expect(toolOnlyParts[0]).toMatchObject({
+      type: 'tool_call',
+      call_id: 'm-tool-only:activities',
+      name: HOST_ACTIVITY_GROUP_TOOL_NAME,
+      arguments: {
+        summary: '运行了 1 条命令，读取了 1 个文件',
+      },
+      output: { status: 'completed', count: 2 },
+    })
+
+    const mixedParts = (loaded.items[1].item as unknown as { content: Array<Record<string, unknown>> }).content
+    expect(mixedParts).toHaveLength(2)
+    expect(mixedParts[0]).toEqual({ type: 'output_text', text: '检查完成' })
+    expect(mixedParts[1]).toMatchObject({
+      type: 'tool_call',
+      call_id: 'm-mixed:activities',
+      name: HOST_ACTIVITY_GROUP_TOOL_NAME,
+      arguments: {
+        summary: '修改了 1 个文件',
+      },
+    })
+    expect('output' in mixedParts[1]).toBe(false)
+
+    // Verify full conversion pipeline: itemsToAgUiMessages -> fromAgUiMessages.
+    const { itemsToAgUiMessages } = await import('./ag-ui/history')
+    const { fromAgUiMessages } = await import('./ag-ui/runtime')
+    const agUiMessages = itemsToAgUiMessages(loaded.items)
+    const converted = fromAgUiMessages(agUiMessages)
+    expect(converted).toHaveLength(2)
+    expect(converted[0].content).toEqual([
+      expect.objectContaining({
+        type: 'tool-call',
+        toolCallId: 'm-tool-only:activities',
+        toolName: HOST_ACTIVITY_GROUP_TOOL_NAME,
+        result: { status: 'completed', count: 2 },
+      }),
+    ])
+    expect(converted[1].content).toEqual([
+      { type: 'text', text: '检查完成' },
+      expect.objectContaining({
+        type: 'tool-call',
+        toolCallId: 'm-mixed:activities',
+        toolName: HOST_ACTIVITY_GROUP_TOOL_NAME,
+      }),
+    ])
   })
 })
