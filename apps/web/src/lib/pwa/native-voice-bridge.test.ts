@@ -1,11 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  NATIVE_VOICE_DEFAULT_STT_MODEL,
+  NATIVE_VOICE_DEFAULT_TTS_MODEL,
   NATIVE_VOICE_EVENT_NAME,
+  clearNativeVoiceGatewayAuth,
+  computeNativeVoiceRefreshDelayMs,
   formatVoiceModeLabel,
   formatVoiceRouteLabel,
   getNativeVoiceBridge,
   isNativeVoiceBridgeAvailable,
+  normalizeNativeVoiceGatewayBaseUrl,
+  notifyNativeVoiceDialogOpened,
+  parseNativeVoiceAudioTokenResponse,
   parseVoiceStatusSnapshot,
+  registerNativeVoiceAuthClearListener,
+  registerNativeVoiceDialogOpenListener,
+  requestNativeVoiceAudioToken,
+  resolveNativeVoiceGatewayBaseUrl,
+  resolveNativeVoiceModels,
   subscribeNativeVoiceEvents,
   type NativeVoiceJsProxy,
   type NativeVoiceStatusSnapshot,
@@ -195,5 +207,171 @@ describe('native-voice-bridge', () => {
     expect(formatVoiceModeLabel('idle')).toBe('停止')
     expect(formatVoiceRouteLabel('bluetooth_sco')).toBe('蓝牙耳机(SCO)')
     expect(formatVoiceRouteLabel('wired_headset')).toBe('有线耳机')
+  })
+
+  it('normalizes and derives gateway base URLs without hardcoded hostnames', () => {
+    expect(normalizeNativeVoiceGatewayBaseUrl(' https://api.example.com/v1/ ')).toBe('https://api.example.com')
+    expect(normalizeNativeVoiceGatewayBaseUrl('https://node.example.com///')).toBe('https://node.example.com')
+    expect(normalizeNativeVoiceGatewayBaseUrl('   ')).toBeNull()
+    expect(resolveNativeVoiceGatewayBaseUrl(null, null)).toBeNull()
+    expect(resolveNativeVoiceGatewayBaseUrl('https://pod.custom.example/alice/')).toMatch(/^https:\/\//)
+    expect(resolveNativeVoiceGatewayBaseUrl('https://pod.custom.example/alice/')).not.toMatch(/\/v1$/)
+  })
+
+  it('resolves STT/TTS models: prefs -> Pod BYOK -> server default -> linx-stt/linx-tts', () => {
+    expect(resolveNativeVoiceModels()).toEqual({
+      sttModel: NATIVE_VOICE_DEFAULT_STT_MODEL,
+      ttsModel: NATIVE_VOICE_DEFAULT_TTS_MODEL,
+    })
+
+    expect(resolveNativeVoiceModels({
+      defaultSttModel: 'server-stt',
+      defaultTtsModel: 'server-tts',
+    })).toEqual({
+      sttModel: 'server-stt',
+      ttsModel: 'server-tts',
+    })
+
+    const byokModels = [
+      { id: 'disabled-stt', capabilities: ['speech_recognition'], enabled: false },
+      { id: 'chat-only', capabilities: ['chat'], enabled: true },
+      { id: 'byok-stt-1', capabilities: ['speech_recognition'], enabled: true },
+      { id: 'byok-tts-1', capabilities: ['speech_synthesis'], enabled: true },
+    ]
+    expect(resolveNativeVoiceModels({
+      byokModels,
+      defaultSttModel: 'server-stt',
+      defaultTtsModel: 'server-tts',
+    })).toEqual({
+      sttModel: 'byok-stt-1',
+      ttsModel: 'byok-tts-1',
+    })
+
+    expect(resolveNativeVoiceModels({
+      preferredSttModelId: 'pref-stt',
+      preferredTtsModelId: 'pref-tts',
+      byokModels,
+      defaultSttModel: 'server-stt',
+      defaultTtsModel: 'server-tts',
+    })).toEqual({
+      sttModel: 'pref-stt',
+      ttsModel: 'pref-tts',
+    })
+  })
+
+  it('computes token refresh delays with a safe floor, skips expired tokens, and parses valid responses', () => {
+    const now = Date.parse('2027-01-01T00:00:00.000Z')
+    expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:10:00.000Z', now, 60_000)).toBe(540_000)
+    expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:00:30.000Z', now, 60_000)).toBe(5_000)
+    expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:00:00.000Z', now, 60_000)).toBeNull()
+    expect(computeNativeVoiceRefreshDelayMs('2026-12-31T23:59:00.000Z', now, 60_000)).toBeNull()
+    expect(computeNativeVoiceRefreshDelayMs('not-a-date', now)).toBeNull()
+
+    expect(parseNativeVoiceAudioTokenResponse({
+      token: 'xpod_inv_v1.abc',
+      expiresAt: '2027-01-01T00:10:00.000Z',
+      baseUrl: 'https://gateway.example',
+      defaultSttModel: 'linx-stt',
+      defaultTtsModel: null,
+    })).toEqual({
+      token: 'xpod_inv_v1.abc',
+      expiresAt: '2027-01-01T00:10:00.000Z',
+      baseUrl: 'https://gateway.example',
+      defaultSttModel: 'linx-stt',
+      defaultTtsModel: null,
+    })
+    expect(parseNativeVoiceAudioTokenResponse({ token: '', expiresAt: '2027-01-01T00:10:00.000Z' })).toBeNull()
+    expect(parseNativeVoiceAudioTokenResponse({ token: 'xpod_inv_v1.abc', expiresAt: 'bad' })).toBeNull()
+  })
+
+  it('requests /api/ai/audio-token safely without logging or throwing on 401/404/5xx', async () => {
+    const secret = 'xpod_inv_v1.super-secret-audio-token'
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const okFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      token: secret,
+      expiresAt: '2027-01-01T00:10:00.000Z',
+      baseUrl: 'https://gateway.example',
+      defaultSttModel: 'linx-stt',
+      defaultTtsModel: 'linx-tts',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+
+    const okResult = await requestNativeVoiceAudioToken({
+      gatewayBaseUrl: 'https://gateway.example/v1/',
+      authFetch: okFetch,
+    })
+    expect(okFetch).toHaveBeenCalledWith(
+      'https://gateway.example/api/ai/audio-token',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Accept: 'application/json',
+          'Cache-Control': 'no-store',
+        }),
+      }),
+    )
+    expect(okResult).toEqual({
+      status: 'ok',
+      data: {
+        token: secret,
+        expiresAt: '2027-01-01T00:10:00.000Z',
+        baseUrl: 'https://gateway.example',
+        defaultSttModel: 'linx-stt',
+        defaultTtsModel: 'linx-tts',
+      },
+    })
+
+    expect(await requestNativeVoiceAudioToken({
+      gatewayBaseUrl: 'https://gateway.example',
+      authFetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 })),
+    })).toEqual({ status: 'unauthorized' })
+
+    expect(await requestNativeVoiceAudioToken({
+      gatewayBaseUrl: 'https://gateway.example',
+      authFetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 404 })),
+    })).toEqual({ status: 'unavailable' })
+
+    expect(await requestNativeVoiceAudioToken({
+      gatewayBaseUrl: 'https://gateway.example',
+      authFetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 503 })),
+    })).toEqual({ status: 'unavailable' })
+
+    expect(await requestNativeVoiceAudioToken({
+      gatewayBaseUrl: 'https://gateway.example',
+      authFetch: vi.fn<typeof fetch>().mockRejectedValue(new TypeError('network down')),
+    })).toEqual({ status: 'unavailable' })
+
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    for (const spy of [logSpy, infoSpy, warnSpy, errorSpy]) {
+      expect(JSON.stringify(spy.mock.calls)).not.toContain(secret)
+    }
+  })
+
+  it('notifies clear and dialog-open listeners cleanly', () => {
+    const { proxy } = makeProxy()
+    ;(window as unknown as Record<string, unknown>).LinxVoice = proxy
+
+    const onClear = vi.fn()
+    const onOpen = vi.fn()
+    const unregClear = registerNativeVoiceAuthClearListener(onClear)
+    const unregOpen = registerNativeVoiceDialogOpenListener(onOpen)
+
+    notifyNativeVoiceDialogOpened()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    expect(clearNativeVoiceGatewayAuth()?.hasAuthToken).toBe(false)
+    expect(onClear).toHaveBeenCalledTimes(1)
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(1)
+
+    unregClear()
+    unregOpen()
+    notifyNativeVoiceDialogOpened()
+    clearNativeVoiceGatewayAuth()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onClear).toHaveBeenCalledTimes(1)
   })
 })

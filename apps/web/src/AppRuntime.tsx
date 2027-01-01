@@ -6,6 +6,7 @@ import { PodCollectionsBootstrap } from './providers/pod-collections-bootstrap'
 import { TelemetryProvider } from './lib/telemetry/telemetry-provider'
 import { useCapacitorRuntimeBridge } from './lib/pwa/capacitor-bridge'
 import { useMobileViewportSync } from './lib/pwa/use-mobile-viewport'
+import { NativeVoiceGatewayAutoConfig } from './modules/voice/app/use-native-voice-gateway-autoconfig'
 import { useSessionTokenMaintenance } from './modules/login/hooks/use-session-token-maintenance'
 import {
   cleanupExpiredLoginTransaction,
@@ -76,6 +77,7 @@ export function AppRuntime() {
     >
       <SolidDatabaseProvider>
         <SessionTokenMaintenance />
+        <NativeVoiceGatewayAutoConfig />
         <PodCollectionsBootstrap>
           <TelemetryProvider>
             <RouterProvider router={router} />
