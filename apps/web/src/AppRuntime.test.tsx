@@ -105,4 +105,14 @@ describe('AppRuntime', () => {
       expect.objectContaining({ restorePreviousSession: false }),
     )
   })
+
+  it('preserves /invite/:token?issuer=... as pending post-login path before session restore redirects', () => {
+    window.sessionStorage.clear()
+    const invitePath = '/invite/inv_abc123?issuer=https%3A%2F%2Fid.undefineds.co'
+    window.history.replaceState({}, '', invitePath)
+
+    render(<AppRuntime />)
+
+    expect(window.sessionStorage.getItem('linx-post-login-path')).toBe(invitePath)
+  })
 })

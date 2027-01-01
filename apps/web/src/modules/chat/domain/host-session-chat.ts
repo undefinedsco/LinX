@@ -29,6 +29,7 @@ export interface HostSessionThreadMeta {
   folderName: string | null
   gitBranch: string | null
   resumable: boolean
+  canContinueWhileActive?: boolean
   updatedAt: number
   messageCount: number | null
   lastMessagePreview: string | null
@@ -109,10 +110,15 @@ function readMessageCount(value: unknown): number | null {
   return null
 }
 
+export function isActiveHostSessionStatus(value: unknown): boolean {
+  const raw = readNonEmptyString(value)?.toLowerCase()
+  return raw === 'active' || raw === 'running' || raw === 'in_progress' || raw === 'working'
+}
+
 function normalizeSessionStatus(value: unknown): HostSessionStatus {
   const raw = readNonEmptyString(value)?.toLowerCase()
   if (!raw) return 'completed'
-  if (raw === 'active' || raw === 'running' || raw === 'in_progress' || raw === 'working') {
+  if (isActiveHostSessionStatus(raw)) {
     return 'active'
   }
   if (
@@ -190,6 +196,10 @@ export function parseHostSessionThreadMeta(thread: HostSessionMetadataCandidate)
     ?? readNonEmptyString(meta?.lastMessagePreview)
   const messageCount = readMessageCount(hostHarness?.messageCount ?? meta?.messageCount)
   const resumable = Boolean(hostHarness?.resumable ?? meta?.resumable)
+  const rawCanContinueWhileActive = hostHarness && 'canContinueWhileActive' in hostHarness && hostHarness.canContinueWhileActive !== undefined
+    ? hostHarness.canContinueWhileActive
+    : meta?.canContinueWhileActive
+  const canContinueWhileActive = rawCanContinueWhileActive === true || rawCanContinueWhileActive === 'true'
   const starred = thread.starred === true || thread.starred === 'true'
   const status = normalizeSessionStatus(
     hostHarness?.status
@@ -220,6 +230,7 @@ export function parseHostSessionThreadMeta(thread: HostSessionMetadataCandidate)
     folderName,
     gitBranch,
     resumable,
+    canContinueWhileActive,
     updatedAt,
     messageCount,
     lastMessagePreview,

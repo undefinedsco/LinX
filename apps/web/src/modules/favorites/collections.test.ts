@@ -113,7 +113,7 @@ describe('favoriteHooks.onStarredChange', () => {
       expect(insertedData.snapshotContent).toBe('Last message preview')
       expect(insertedData.favoredAt).toBeInstanceOf(Date)
 
-      expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['favorites'] })
     })
 
     it('stores a single message with snippet, author, chat and topic; tolerates missing fields', async () => {
@@ -157,7 +157,7 @@ describe('favoriteHooks.onStarredChange', () => {
       expect(mockUpdate).toHaveBeenCalledTimes(1)
       expect(mockUpdate).toHaveBeenCalledWith('existing-fav', expect.any(Function))
 
-      expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['favorites'] })
     })
 
     it('should use sourceId as fallback title when metadata.title is missing', async () => {
@@ -185,7 +185,64 @@ describe('favoriteHooks.onStarredChange', () => {
       expect(mockDelete).toHaveBeenCalledTimes(1)
       expect(mockDelete).toHaveBeenCalledWith('fav-to-delete')
 
-      expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['favorites'] })
+    })
+
+    it('should delete all matching duplicate, URI/fragment, and snapshotMeta.threadId rows for thread unfavorite', async () => {
+      mockCollectionState.set('fav-exact', {
+        id: 'fav-exact',
+        sourceModule: 'thread',
+        sourceId: 'hs_1',
+        title: 'Exact',
+      })
+      mockCollectionState.set('fav-uri', {
+        id: 'fav-uri',
+        sourceModule: 'thread',
+        sourceId: 'chat/hch_worker/index.ttl#hs_1',
+        title: 'URI ref',
+      })
+      mockCollectionState.set('fav-meta', {
+        id: 'fav-meta',
+        sourceModule: 'thread',
+        sourceId: 'other-id',
+        snapshotMeta: JSON.stringify({ threadId: 'hs_1', chatId: 'hch_worker' }),
+        title: 'Meta match',
+      })
+      mockCollectionState.set('fav-other', {
+        id: 'fav-other',
+        sourceModule: 'thread',
+        sourceId: 'hs_2',
+        title: 'Keep me',
+      })
+
+      await favoriteHooks.onStarredChange('thread', 'hs_1', false)
+
+      expect(mockDelete).toHaveBeenCalledTimes(3)
+      expect(mockDelete).toHaveBeenCalledWith('fav-exact')
+      expect(mockDelete).toHaveBeenCalledWith('fav-uri')
+      expect(mockDelete).toHaveBeenCalledWith('fav-meta')
+      expect(mockDelete).not.toHaveBeenCalledWith('fav-other')
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['favorites'] })
+    })
+
+    it('hydrates empty favoriteCollection from Pod before deleting on unstar', async () => {
+      const db = { id: 'favorites-db' }
+      setFavoritesDatabaseGetter(() => db as any)
+      mockFetch.mockImplementationOnce(async () => {
+        mockCollectionState.set('fav-hydrated', {
+          id: 'fav-hydrated',
+          sourceModule: 'thread',
+          sourceId: 'codex:dev-1:s1',
+          title: 'Hydrated thread',
+        })
+        return []
+      })
+
+      await favoriteHooks.onStarredChange('thread', 'codex:dev-1:s1', false)
+
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(mockDelete).toHaveBeenCalledWith('fav-hydrated')
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['favorites'] })
     })
 
     it('should do nothing if no matching favorite exists', async () => {

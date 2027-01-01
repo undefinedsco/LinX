@@ -18,6 +18,11 @@ import {
   isCatalogOnlyHostHarnessChat,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
+import {
+  draftHostSessionToThreadRow,
+  promotedHostSessionToThreadRow,
+  useDraftHostSessionStore,
+} from '../host-sessions/draft-host-session'
 import { useSecretaryDraft } from './useSecretaryDraft'
 
 interface ScopedError { message: string; scopeKey: string; chatId: string }
@@ -91,13 +96,18 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
   const isSharedRoom = Boolean(activeChat && isSharedRoomChatRow(activeChat))
   const isMultiSessionWorker = isActiveCatalogOnly
     || resolveIsMultiSessionWorkerChat(activeChat, threads, { isSecretary })
+  const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
+  const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
   const activeThread = useMemo(() => {
     if (!selectedThreadId) return null
+    if (draftSession) return draftHostSessionToThreadRow(draftSession)
     const podThread = threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId))
     if (podThread) return podThread
     if (!isActiveCatalogOnly) return null
-    return findHostHarnessCatalogThread(hostCatalog.entries, selectedChatId, selectedThreadId, activeChat)
-  }, [activeChat, hostCatalog.entries, isActiveCatalogOnly, selectedChatId, selectedThreadId, threads])
+    const catalogThread = findHostHarnessCatalogThread(hostCatalog.entries, selectedChatId, selectedThreadId, activeChat)
+    if (catalogThread) return catalogThread
+    return promotedSession ? promotedHostSessionToThreadRow(promotedSession) : null
+  }, [activeChat, draftSession, hostCatalog.entries, isActiveCatalogOnly, promotedSession, selectedChatId, selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 
   useEffect(() => {

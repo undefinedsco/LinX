@@ -9,6 +9,10 @@ const mockUpdateChat = vi.fn()
 const mockUpdateAgentProfile = vi.fn()
 const mockUpdateAgentModel = vi.fn()
 const mockUpdateThread = vi.fn()
+const mockToggleThreadStar = vi.fn()
+const mockOnFavoriteStarredChange = vi.fn(async () => undefined)
+const mockFavoriteListRows = { current: [] as Array<{ sourceModule?: string; sourceId?: string; snapshotMeta?: unknown }> }
+const mockHostCatalogState = { current: [] as any[] }
 const mockSessionFetch = vi.fn()
 const mockRefreshContact = vi.fn().mockResolvedValue(undefined)
 const mockRefreshAgent = vi.fn().mockResolvedValue(undefined)
@@ -24,8 +28,8 @@ const mockOpenAgentMethod = vi.fn()
 let conditionsRequest = 0
 
 vi.mock('@/modules/favorites/collections', () => ({
-  favoriteHooks: { onStarredChange: vi.fn(async () => undefined) },
-  useFavoriteList: () => ({ data: [] }),
+  favoriteHooks: { onStarredChange: (...args: unknown[]) => mockOnFavoriteStarredChange(...(args as [])) },
+  useFavoriteList: () => ({ data: mockFavoriteListRows.current }),
 }))
 
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
@@ -43,7 +47,7 @@ vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal)
   return {
     ...actual,
     useHostSessionsCatalog: () => ({
-      entries: [],
+      entries: mockHostCatalogState.current,
       isLoading: false,
       isError: false,
       isFetching: false,
@@ -191,6 +195,10 @@ vi.mock('../collections', () => ({
     },
     updateThread: {
       mutateAsync: mockUpdateThread,
+      isPending: false,
+    },
+    toggleThreadStar: {
+      mutateAsync: mockToggleThreadStar,
       isPending: false,
     },
   }),
@@ -746,6 +754,151 @@ describe('ChatHeader', () => {
 
     expect(screen.getByText('常驻调度')).toBeInTheDocument()
     expect(screen.getByTestId('starred-session-indicator')).toHaveAttribute('aria-label', '已收藏')
+    expect(screen.getByTestId('chat-header-star-button')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('allows unstarring a Pod-backed Harness session directly from ChatHeader', async () => {
+    mockToggleThreadStar.mockReset().mockResolvedValue(undefined)
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_star',
+        title: '常驻调度',
+        starred: true,
+        metadata: {
+          protocols: { hostHarness: { source: 'host-harness', cwd: '/repo/xpod', gitBranch: 'staging' } },
+        },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: 'hs_star',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    render(<ChatHeader />)
+
+    const starButton = screen.getByTestId('chat-header-star-button')
+    expect(starButton).toHaveAttribute('aria-label', '取消收藏')
+    fireEvent.click(starButton)
+
+    await waitFor(() => {
+      expect(mockToggleThreadStar).toHaveBeenCalledWith({
+        id: 'hs_star',
+        chatId: 'chat-worker',
+        currentStarred: true,
+      })
+    })
+    expect(starButton).toHaveAttribute('aria-pressed', 'false')
+    expect(starButton).toHaveAttribute('aria-label', '收藏')
+    expect(screen.queryByTestId('starred-session-indicator')).not.toBeInTheDocument()
+  })
+
+  it('allows unstarring a catalog-only Harness session from ChatHeader without snapping back', async () => {
+    const sessionKey = 'codex:dev-1:hdr-1'
+    mockOnFavoriteStarredChange.mockReset().mockResolvedValue(undefined)
+    mockFavoriteListRows.current = [{ sourceModule: 'thread', sourceId: sessionKey }]
+    mockHostCatalogState.current = [{
+      sessionKey,
+      harnessId: 'codex',
+      harnessName: 'Codex',
+      nativeSessionId: 'hdr-1',
+      title: '目录会话',
+      deviceId: 'dev-1',
+      status: 'idle',
+      resumable: true,
+      updatedAt: '2026-12-30T10:00:00.000Z',
+      deviceOnline: true,
+    }]
+    mockUseChatList.mockReturnValue({ data: [] })
+    mockUseThreadList.mockReturnValue({ data: [] })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'host-harness:codex',
+      selectedThreadId: sessionKey,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    try {
+      render(<ChatHeader />)
+      const starButton = screen.getByTestId('chat-header-star-button')
+      expect(starButton).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(starButton)
+
+      await waitFor(() => {
+        expect(mockOnFavoriteStarredChange).toHaveBeenCalledWith(
+          'thread',
+          sessionKey,
+          false,
+          expect.objectContaining({ chatId: 'host-harness:codex', threadId: sessionKey }),
+        )
+      })
+      // Stays unstarred even while mockFavoriteListRows still holds the stale row.
+      expect(starButton).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.queryByTestId('starred-session-indicator')).not.toBeInTheDocument()
+    } finally {
+      mockFavoriteListRows.current = []
+      mockHostCatalogState.current = []
+    }
+  })
+
+  it('hides chat-header-star-button for ephemeral draft host sessions', async () => {
+    const { useDraftHostSessionStore } = await import('../features/host-sessions/draft-host-session')
+    const draftId = 'draft-host-session:codex:test-1'
+    useDraftHostSessionStore.setState({
+      drafts: {
+        [draftId]: {
+          draftId,
+          chatId: 'host-harness:codex',
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          deviceId: 'dev-1',
+          hostName: 'Mac mini',
+          cwd: '/repo/xpod',
+          createdAt: '2026-12-31T00:00:00.000Z',
+        },
+      },
+      promoted: {},
+    })
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'host-harness:codex',
+        title: 'Codex',
+        metadata: { source: 'host-harness', harnessId: 'codex', catalogOnly: true, protocols: { hostHarness: { source: 'host-harness', harnessId: 'codex', catalogOnly: true } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({ data: [] })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'host-harness:codex',
+      selectedThreadId: draftId,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    try {
+      render(<ChatHeader />)
+      expect(screen.queryByTestId('chat-header-star-button')).not.toBeInTheDocument()
+    } finally {
+      useDraftHostSessionStore.setState({ drafts: {}, promoted: {} })
+    }
   })
 
   it('renders cleanly for a multi-session worker chat backed by declarative harness icon metadata', () => {

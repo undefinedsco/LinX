@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLocalChatRuntime } from './useLocalChatRuntime'
 import { LocalChatKitStore } from '../../services/chatkit-local/store'
@@ -54,9 +55,10 @@ function setup(host = true) {
   state.threads = [{ ...rawThread, id: thread }]
   const network = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ error: 'session_not_found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
   const session = { info: { webId: `${root}profile/card#me`, sessionId: 'cross-device', isLoggedIn: true }, fetch: network }
+  const queryClient = new QueryClient()
   const mount = (strict = false) => renderHook(() => useLocalChatRuntime({
     session: session as never, selectedThreadId: thread, selectedChatId: chat, sendDisabled: false,
-  }), { wrapper: strict ? StrictMode : undefined })
+  }), { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{strict ? <StrictMode>{children}</StrictMode> : children}</QueryClientProvider> })
   const cache = getLocalChatKitRuntimeCache(db, session.info.webId)
   return { mount, execute, network, session, cache, db }
 }

@@ -212,6 +212,39 @@ and required action. If scope, acceptance, release boundary, compatibility,
 privacy, authority, or blocker rules changed, tell the worker to reread the
 affected authoritative sections before continuing.
 
+## Cross-Runtime Alignment
+
+All AI runtimes and launchers—Claude Code, Codex, Antigravity/SuperAgent,
+Secretary, or human-launched workers—must align to the same shared roadmap and
+control record.
+
+- **Single shared roadmap**: Treat the project's shared roadmap / control record
+  as the one authoritative coordination surface regardless of which runtime
+  launched a worker. Do not maintain private per-launcher ledgers.
+- **Pre-flight alignment scan**: Before starting non-trivial work, opening a PR,
+  or cutting/re-running a release candidate, run a read-only pre-flight scan of
+  the shared roadmap plus live execution surfaces: open PRs across active
+  repositories, active RC/CI runs, and running workers/sessions. Bind to or
+  coordinate with existing work instead of creating duplicate fixes or
+  conflicting branches.
+- **Consistent visibility fields**: Record every active worker/track using the
+  same fields so any runtime can inspect status without guessing:
+  - launcher/runtime;
+  - worker/branch/PR;
+  - owning track;
+  - state (`running`, `waiting_input`, `release_ready`, `blocked`, `dirty`, or
+    `duplicate`);
+  - current blocker or support needed;
+  - last verified timestamp.
+- **Immediate state write-back**: Update the shared roadmap / control record
+  immediately on every state transition—entering `waiting_input`, opening or
+  merging a PR, hitting a blocker, or producing a green release candidate
+  awaiting approval.
+- **Single release lock**: When another runtime has already produced a green
+  release candidate awaiting user confirmation, record it as `release_ready` and
+  coordinate around that candidate instead of spawning a competing release
+  candidate.
+
 ## State And Ownership
 
 Distinguish these axes instead of collapsing everything into one status:
@@ -776,6 +809,9 @@ raw transcripts, prompts, secrets, or private worker context into metrics.
 - Do not create work before binding the input to the relevant system object.
 - Do not dispatch workers before updating the relevant control record enough for
   bounded execution.
+- Do not bypass the shared roadmap or maintain launcher-private work ledgers;
+  run a pre-flight scan across active workers, open PRs, and release candidates
+  before creating work or starting a release.
 - Do not steer active workers through unrecorded chat context.
 - Do not treat breaking changes as ordinary status changes.
 - Do not invent Pod paths, RDF predicates, URI templates, or shared model fields.

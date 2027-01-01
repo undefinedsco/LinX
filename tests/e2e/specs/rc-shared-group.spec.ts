@@ -127,7 +127,7 @@ async function openChat(page: Page): Promise<void> {
 async function openInbox(page: Page): Promise<void> {
   await page.goto('/inbox', { waitUntil: 'domcontentloaded' })
   await expect(
-    page.getByTestId('micro-app-list-panel').getByRole('heading', { name: '收件箱', exact: true }),
+    page.getByTestId('micro-app-list-panel').getByRole('textbox', { name: '搜索收件箱', exact: true }),
   ).toBeVisible({ timeout: 30_000 })
 }
 
@@ -387,6 +387,11 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
       await completeNativeMatrixGrant(bob)
     }
     await expect(invitations.getByText(groupName, { exact: true }), 'Bob must discover the persisted invitation').toBeVisible({ timeout: 60_000 })
+      .catch(async (cause: Error) => {
+        // The page's own message tells a failed read from an invitation that never arrived.
+        const shown = await invitations.innerText({ timeout: 1_000 }).catch(() => 'no invitation area')
+        throw new Error(`${cause.message}\nThe page showed: ${shown.slice(0, 300)}`)
+      })
     const acceptInvitation = invitations.getByRole('button', { name: '接受', exact: true })
     await expect(acceptInvitation).toHaveCount(1)
     await acceptInvitation.click()

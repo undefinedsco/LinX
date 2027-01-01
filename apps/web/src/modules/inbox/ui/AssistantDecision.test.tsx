@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { ApprovalRow } from '@undefineds.co/models'
 import { readAssistantDecision } from '../domain/assistant-decision'
-import { AssistantDecisionCard, AssistantDecisionDetail, type AssistantDecisionControls } from './AssistantDecision'
+import { AssistantDecisionCard, AssistantDecisionDetail, type AssistantDecisionControls, type DecisionEvidenceControls } from './AssistantDecision'
 
 const decide = vi.fn<AssistantDecisionControls['decide']>(async () => undefined)
 const handOver = vi.fn(async () => undefined)
@@ -11,7 +11,12 @@ const toggleKind = vi.fn(async () => undefined)
 const controls = (approval: ApprovalRow, patch: Partial<AssistantDecisionControls> = {}): AssistantDecisionControls => ({
   state: readAssistantDecision(approval), name: '小林', busy: null, error: null, decide, handOver, toggleKind, kindTakenBack: false, ...patch,
 })
-const Card = ({ approval }: { approval: ApprovalRow }) => <AssistantDecisionCard approval={approval} decision={controls(approval)} title="电脑请求运行命令" />
+const saveReview = vi.fn<DecisionEvidenceControls['saveReview']>(async () => undefined)
+const saveReason = vi.fn<DecisionEvidenceControls['saveReason']>(async () => undefined)
+const evidence = (patch: Partial<DecisionEvidenceControls> = {}): DecisionEvidenceControls => ({
+  material: null, review: null, reason: null, saving: false, failed: false, saveReview, saveReason, ...patch,
+})
+const Card = ({ approval }: { approval: ApprovalRow }) => <AssistantDecisionCard approval={approval} decision={controls(approval)} evidence={evidence()} title="电脑请求运行命令" />
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -51,10 +56,40 @@ it('seals with the name only when the assistant decided', () => {
 
 it('lets the person take the kind back in the detail of what the assistant decided, and give it back', () => {
   const decided = approval({ phase: 'decided', how: 'waited' }, { status: 'approved', decisionRole: 'secretary' })
-  const view = render(<AssistantDecisionDetail approval={decided} decision={controls(decided)} title="x" />)
+  const view = render(<AssistantDecisionDetail approval={decided} decision={controls(decided)} evidence={evidence()} title="x" />)
   expect(screen.getByText('只装在副本里。')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '以后这类问我' }))
   expect(toggleKind).toHaveBeenCalledOnce()
-  view.rerender(<AssistantDecisionDetail approval={decided} decision={controls(decided, { kindTakenBack: true })} title="x" />)
+  view.rerender(<AssistantDecisionDetail approval={decided} decision={controls(decided, { kindTakenBack: true })} evidence={evidence()} title="x" />)
   expect(screen.getByRole('button', { name: '交还给小林' })).toBeInTheDocument()
+})
+
+it('asks why only when the person decided otherwise, and takes no answer for an answer', () => {
+  const mine = (status: string) => approval({ phase: 'counting' }, { status, decisionRole: 'human' })
+  const view = render(<AssistantDecisionDetail approval={mine('approved')} decision={controls(mine('approved'))} evidence={evidence()} title="x" />)
+  expect(screen.queryByRole('textbox', { name: '理由' })).toBeNull()
+  view.rerender(<AssistantDecisionDetail approval={mine('rejected')} decision={controls(mine('rejected'))} evidence={evidence()} title="x" />)
+  expect(screen.getByRole('button', { name: '记下' })).toBeDisabled()
+  fireEvent.change(screen.getByRole('textbox', { name: '理由' }), { target: { value: ' 先别加依赖 ' } })
+  fireEvent.click(screen.getByRole('button', { name: '记下' }))
+  expect(saveReason).toHaveBeenCalledWith('先别加依赖')
+  view.rerender(<AssistantDecisionDetail approval={mine('rejected')} decision={controls(mine('rejected'))} evidence={evidence({ reason: '先别加依赖' })} title="x" />)
+  expect(screen.getByText('你的理由：先别加依赖')).toBeInTheDocument()
+})
+
+it('lets the person overrule what the assistant decided and shows what it was decided on', () => {
+  const decided = approval({ phase: 'decided', how: 'waited' }, { status: 'approved', decisionRole: 'secretary' })
+  const material = { command: 'npm install jsdom', files: [], changes: [], claim: '测试缺它', redacted: true, truncated: false }
+  const view = render(<AssistantDecisionDetail approval={decided} decision={controls(decided)} evidence={evidence({ material })} title="x" />)
+  expect(screen.queryByText('npm install jsdom')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '看原始的命令和改动' }))
+  expect(screen.getByText('npm install jsdom')).toBeInTheDocument()
+  expect(screen.getByText('测试缺它')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '不该这么定' }))
+  expect(saveReview).toHaveBeenCalledWith('overturned')
+  view.rerender(<AssistantDecisionDetail approval={decided} decision={controls(decided)} evidence={evidence({ review: { outcome: 'overturned', why: null } })} title="x" />)
+  expect(screen.getByText(/已经做了的不会撤回/)).toBeInTheDocument()
+  fireEvent.change(screen.getByRole('textbox', { name: '理由' }), { target: { value: '太大了' } })
+  fireEvent.click(screen.getByRole('button', { name: '记下' }))
+  expect(saveReview).toHaveBeenLastCalledWith('overturned', '太大了')
 })

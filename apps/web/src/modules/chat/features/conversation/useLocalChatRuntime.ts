@@ -15,6 +15,7 @@ import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useLiveQuery } from '@tanstack/react-db'
 import { chatCollection } from '../../collections'
 import { isSharedRoomChatRow, sharedRoomReferenceForSelection } from '../../data/shared-room-runtime'
+import { readMatrixRoomId } from '../../data/matrix-service'
 import {
   HOST_HARNESS_READONLY_SEND_MESSAGE,
   HostHarnessContinuationError,
@@ -25,16 +26,24 @@ import {
 } from './host-harness-conversation'
 import { readHostHarnessRecord } from '../../domain/host-session-chat'
 import type { HostTransportMode } from '../../data/host-session-transport'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  HOST_SESSIONS_CATALOG_QUERY_KEY,
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
+import {
+  draftHostSessionToThreadRow,
+  promotedHostSessionToThreadRow,
+  useDraftHostSessionStore,
+} from '../host-sessions/draft-host-session'
 import { useChatStore } from '../../store'
 import {
   createSharedRoomConversation,
   SharedRoomAuthorizationRequiredError,
+  type SharedRoomConversation,
 } from './shared-room-conversation'
 import { MatrixInterfaceAuthorizeUnavailableError, type MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 
@@ -101,9 +110,12 @@ export function useLocalChatRuntime({
   const [hostSessionTransportMode, setHostSessionTransportMode] = useState<HostTransportMode | null>(null)
   const [retryingHostSessionMode, setRetryingHostSessionMode] = useState<HostHarnessContinuationMode | null>(null)
   const pendingContinuationModeRef = useRef<HostHarnessContinuationMode | null>(null)
+  const queryClient = useQueryClient()
   const matrixAccess = usePodInterfaceAccess()
   const chatQuery = useLiveQuery(chatCollection)
   const hostCatalog = useHostSessionsCatalog()
+  const draftSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.drafts[selectedThreadId] ?? null : null))
+  const promotedSession = useDraftHostSessionStore((state) => (selectedThreadId ? state.promoted[selectedThreadId] ?? null : null))
   const podChats = (chatQuery.data ?? []) as Array<{ id: string; title?: string | null; metadata?: Record<string, unknown> | null }>
   const selectedChatRow = useMemo(() => {
     const podChat = podChats.find((chat) => chat.id === selectedChatId)
@@ -114,23 +126,27 @@ export function useLocalChatRuntime({
   }, [hostCatalog.entries, podChats, selectedChatId])
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(selectedChatRow)
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
+  const isOwnerMatrixGroup = Boolean(selectedChatRow && !isSharedRoom && readMatrixRoomId(selectedChatRow.metadata))
   const threadsQuery = useThreadList(selectedChatId, {
     enabled: Boolean(selectedChatId) && !isSharedRoom && !isCatalogOnly,
   })
   const selectedThreadRow = useMemo(() => {
+    if (draftSession) return draftHostSessionToThreadRow(draftSession) as { id?: string; metadata?: Record<string, unknown> | string | null }
     const podThread = (threadsQuery.data ?? []).find(
       (thread: { id?: string }) => thread.id === selectedThreadId,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (podThread) return podThread
     if (!isCatalogOnly) return undefined
-    return findHostHarnessCatalogThread(
+    const catalogThread = findHostHarnessCatalogThread(
       hostCatalog.entries,
       selectedChatId,
       selectedThreadId,
       selectedChatRow,
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
-  }, [hostCatalog.entries, isCatalogOnly, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
-  const isHostHarness = Boolean(!isSharedRoom && isHostHarnessThread(selectedThreadRow, selectedChatRow))
+    if (catalogThread) return catalogThread
+    return promotedSession ? promotedHostSessionToThreadRow(promotedSession) as { id?: string; metadata?: Record<string, unknown> | string | null } : undefined
+  }, [draftSession, hostCatalog.entries, isCatalogOnly, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
+  const isHostHarness = Boolean(!isSharedRoom && (draftSession || isHostHarnessThread(selectedThreadRow, selectedChatRow)))
   const hostSessionCapabilities = useMemo(
     () => getHostHarnessControlCapabilities(selectedThreadRow, selectedChatRow),
     [selectedChatRow, selectedThreadRow],
@@ -197,13 +213,33 @@ export function useLocalChatRuntime({
     release: () => matrixAccessRef.current?.release() ?? Promise.resolve(),
   }), [])
   const hasMatrixAccess = Boolean(matrixAccess)
-  const sharedConversation = useMemo(() => {
+  // Create sharedConversation inside the effect that disposes it so React
+  // StrictMode (mount -> cleanup -> remount) never reuses a disposed instance.
+  const [sharedConversation, setSharedConversation] = useState<SharedRoomConversation | null>(null)
+  const pendingSharedConversation = useMemo<LocalChatKitFetch['conversation'] | null>(() => {
     if (!sharedReference) return null
-    return createSharedRoomConversation({
+    return {
+      load: async (threadId: string) => ({
+        thread: { id: threadId, status: { type: 'active' as const }, created_at: 0, updated_at: 0 },
+        threadUri: sharedReference.threadIri,
+        items: [],
+      }),
+      resolveItemUri: (itemId) => itemId,
+      uploadAttachment: async () => { throw new Error('共享群聊正在初始化，请稍后重试。') },
+      run: async function* () { throw new Error('共享群聊正在初始化，请稍后重试。') },
+    }
+  }, [sharedReference])
+  useEffect(() => {
+    if (!sharedReference) {
+      setSharedConversation(null)
+      return undefined
+    }
+    const conversation = createSharedRoomConversation({
       session: sharedSessionRef.current,
       reference: sharedReference,
       matrixAccess: stableMatrixAccess,
       onError: (error) => {
+        if (cancelled) return
         if (error instanceof SharedRoomAuthorizationRequiredError) {
           setMatrixAuthorizationRequired(true)
           setMatrixAuthorizationError(null)
@@ -216,17 +252,18 @@ export function useLocalChatRuntime({
         }
       },
     })
-  }, [sharedReference, stableMatrixAccess])
-  useEffect(() => {
-    if (!sharedConversation) return
+    let cancelled = false
+    setSharedConversation(conversation)
     // Reading uses Bob's WebID login, so a missing Matrix credential never hides
     // the history; the banner comes from a real permission failure here, or from
     // a send without a credential.
-    void sharedConversation.load().then((loaded) => {
+    void conversation.load().then((loaded) => {
+      if (cancelled) return
       setThreadItems(loaded.items.map((entry) => entry.item))
       setMatrixAuthorizationRequired(false)
       setMatrixAuthorizationError(null)
     }).catch((cause) => {
+      if (cancelled) return
       if (cause instanceof SharedRoomAuthorizationRequiredError) {
         setMatrixAuthorizationRequired(true)
         setMatrixAuthorizationError(null)
@@ -241,16 +278,19 @@ export function useLocalChatRuntime({
     })
     // One poll owner: the surface subscribes for imports; this hook only tracks
     // the timeline for the welcome/empty heuristics.
-    const unsubscribe = sharedConversation.subscribe(() => {
-      void sharedConversation.load().then((loaded) => {
+    const unsubscribe = conversation.subscribe(() => {
+      void conversation.load().then((loaded) => {
+        if (cancelled) return
         setThreadItems(loaded.items.map((entry) => entry.item))
       }).catch(() => undefined)
     })
     return () => {
+      cancelled = true
       unsubscribe()
-      sharedConversation.dispose()
+      conversation.dispose()
+      setSharedConversation((current) => (current === conversation ? null : current))
     }
-  }, [sharedConversation])
+  }, [sharedReference, stableMatrixAccess])
   const abortGenerationRef = useRef<(() => void) | null>(null)
   const sendAvailableRef = useRef(!sendDisabled)
   const selectedThreadTitleRef = useRef(selectedThreadTitle)
@@ -395,6 +435,31 @@ export function useLocalChatRuntime({
     pendingContinuationModeRef.current = null
   }, [selectedChatId, selectedThreadId])
 
+  const handleDraftStarted = useCallback((result: {
+    sessionKey: string
+    nativeSessionId: string
+    prompt: string
+    replyText: string
+  }) => {
+    if (!draftSession) return
+    useDraftHostSessionStore.getState().promoteDraft(draftSession.draftId, {
+      sessionKey: result.sessionKey,
+      chatId: draftSession.chatId,
+      harnessId: draftSession.harnessId,
+      harnessName: draftSession.harnessName,
+      nativeSessionId: result.nativeSessionId,
+      deviceId: draftSession.deviceId,
+      hostName: draftSession.hostName,
+      cwd: draftSession.cwd,
+      title: result.prompt.slice(0, 60) || `新会话 · ${draftSession.harnessName}`,
+      ...(draftSession.webrtcSupported !== undefined ? { webrtcSupported: draftSession.webrtcSupported } : {}),
+      ...(draftSession.directBaseUrl ? { directBaseUrl: draftSession.directBaseUrl } : {}),
+      updatedAt: new Date().toISOString(),
+    })
+    void queryClient.invalidateQueries({ queryKey: HOST_SESSIONS_CATALOG_QUERY_KEY })
+    useChatStore.getState().selectThread(result.sessionKey)
+  }, [draftSession, queryClient])
+
   const hostHistoryScope = useMemo(() => ({ localFetch, active: true, controller: null as AbortController | null }), [localFetch])
   const currentHostHistoryScope = useRef(hostHistoryScope)
   currentHostHistoryScope.current = hostHistoryScope
@@ -497,8 +562,20 @@ export function useLocalChatRuntime({
       onForkedThreadCreated: handleForkedThreadCreated,
       onOfflineNotice: setHostSessionOfflineNotice,
       onTransportModeChange: setHostSessionTransportMode,
+      ...(draftSession
+        ? {
+            draftSession: {
+              draftId: draftSession.draftId,
+              harnessId: draftSession.harnessId,
+              harnessName: draftSession.harnessName,
+              deviceId: draftSession.deviceId,
+              cwd: draftSession.cwd,
+            },
+            onDraftStarted: handleDraftStarted,
+          }
+        : {}),
     })
-  }, [handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -596,8 +673,9 @@ export function useLocalChatRuntime({
     db,
     localFetch,
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
-    conversation: sharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
+    conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
+    isOwnerMatrixGroup,
     isHostHarness,
     refreshHostHistory: hostBaseConversation.refreshHistory,
     hostSessionCapabilities,

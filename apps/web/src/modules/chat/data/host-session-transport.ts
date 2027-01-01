@@ -98,7 +98,7 @@ function decodeTypedRpcResponsePayload(record: Record<string, unknown>): HostRpc
  * - Signaling poll:   `GET /api/host-sessions/webrtc/sessions/:signalId`
  *                     -> `{ signalId, deviceId, status: "pending" | "answered" | "expired", offer, answer?, clientCandidates, hostCandidates, createdAt, expiresAt }`
  * - Trickle ICE:      `POST /api/host-sessions/webrtc/sessions/:signalId/candidates` `{ candidate }`
- * - DC RPC request:   `{ type: "rpc_request", id, op: "read_messages" | "continue", payload }`
+ * - DC RPC request:   `{ type: "rpc_request", id, op: "read_messages" | "continue" | "start", payload }`
  * - DC RPC response:  `{ type: "rpc_response", id, ok: true, result }`
  *                   | `{ type: "rpc_response", id, ok: false, error: { code, message } }`
  * - Chunk frame:      `{ type: "chunk", id, seq, total, data }` (UTF-8-safe JSON slices, 48 KiB = 49,152 bytes)
@@ -170,6 +170,7 @@ export const HOST_WEBRTC_WIRE = {
       case 'invalid_request':
       case 'unsupported_op':
       case 'takeover_unsupported':
+      case 'create_unsupported':
         return 400
       case 'session_not_found':
         return 404
@@ -232,7 +233,7 @@ export const HOST_WEBRTC_WIRE = {
   }),
 }
 
-export type HostRpcOp = 'read_messages' | 'continue'
+export type HostRpcOp = 'read_messages' | 'continue' | 'start'
 
 export interface HostTransportTarget {
   deviceId: string

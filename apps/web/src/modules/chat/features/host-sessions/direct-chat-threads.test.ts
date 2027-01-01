@@ -15,6 +15,12 @@ const mockSolidDb = {
   retry: vi.fn(),
 }
 
+const mockFavoriteRows = { current: [] as Array<{ sourceModule?: string; sourceId?: string; snapshotMeta?: unknown }> }
+
+vi.mock('@/modules/favorites/collections', () => ({
+  useFavoriteList: () => ({ data: mockFavoriteRows.current }),
+}))
+
 const mockHostCatalog = vi.fn(() => ({
   entries: [] as any[],
   isLoading: false,
@@ -37,11 +43,14 @@ vi.mock('./host-harness-catalog', async (importOriginal) => {
 })
 
 import {
+  clearCatalogStarredThreadsCache,
   clearHostSessionThreadsCache,
   patchCachedHostSessionThreadStar,
   readCachedHostSessionThreads,
   readDirectChatThreads,
+  useCatalogStarState,
   useHostSessionThreads,
+  writeCachedCatalogStarredId,
   writeCachedHostSessionThreads,
 } from './direct-chat-threads'
 
@@ -90,6 +99,8 @@ describe('direct-chat-threads', () => {
   beforeEach(() => {
     window.localStorage.clear()
     clearHostSessionThreadsCache()
+    clearCatalogStarredThreadsCache()
+    mockFavoriteRows.current = []
     mockSolidDb.db = null
     mockHostCatalog.mockReturnValue({
       entries: [],
@@ -180,6 +191,71 @@ describe('direct-chat-threads', () => {
     act(() => result.current.commitLocalStar('chat/hch_worker/index.ttl#hs_2', true))
     expect(result.current.threads.find((row) => row.id === 'chat/hch_worker/index.ttl#hs_2')?.starred).toBe(true)
     expect(readCachedHostSessionThreads('scope-alice', CHAT_ID)?.find((row) => row.id === 'chat/hch_worker/index.ttl#hs_2')?.starred).toBe(true)
+  })
+
+  it('keeps catalog-only unstar false without snapping back while favoriteThreadIds is stale and notifies shared subscribers', async () => {
+    const sessionKey = 'codex:dev-1:star-1'
+    mockFavoriteRows.current = [{ sourceModule: 'thread', sourceId: sessionKey }]
+    writeCachedCatalogStarredId('scope-alice', sessionKey, true)
+    mockHostCatalog.mockReturnValue({
+      entries: [{
+        sessionKey,
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        nativeSessionId: 'star-1',
+        title: 'Starred catalog session',
+        deviceId: 'dev-1',
+        status: 'idle',
+        resumable: true,
+        updatedAt: '2026-12-30T10:00:00.000Z',
+        deviceOnline: true,
+      }],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    })
+
+    const catalogChat = {
+      id: 'host-harness:codex',
+      title: 'Codex',
+      metadata: {
+        source: 'host-harness',
+        harnessId: 'codex',
+        catalogOnly: true,
+        protocols: { hostHarness: { source: 'host-harness', harnessId: 'codex', catalogOnly: true } },
+      },
+    } as any
+
+    const { result: listResult, rerender } = renderHook(() => useHostSessionThreads({
+      chatId: 'host-harness:codex',
+      activeChat: catalogChat,
+      fallbackThreads: [],
+      enabled: true,
+    }))
+    const { result: headerStarResult } = renderHook(() => useCatalogStarState('scope-alice'))
+
+    expect(listResult.current.threads[0]?.starred).toBe(true)
+    expect(headerStarResult.current.cachedIds.has(sessionKey)).toBe(true)
+
+    act(() => {
+      listResult.current.applyLocalStar(sessionKey, false)
+      listResult.current.commitLocalStar(sessionKey, false)
+    })
+
+    // Even while favoriteThreadIds still holds the stale row, UI must stay unstarred (no snap-back!).
+    expect(listResult.current.threads[0]?.starred).toBe(false)
+    expect(headerStarResult.current.cachedIds.has(sessionKey)).toBe(false)
+    expect(headerStarResult.current.overrides.get(sessionKey)).toBe(false)
+
+    // Once favoriteThreadIds catches up, the shared override releases cleanly.
+    mockFavoriteRows.current = []
+    rerender()
+    await waitFor(() => {
+      expect(headerStarResult.current.overrides.has(sessionKey)).toBe(false)
+    })
+    expect(listResult.current.threads[0]?.starred).toBe(false)
   })
 
   it('overlays GET /api/host-sessions catalog entries onto direct threads without duplicating legacy rows', async () => {

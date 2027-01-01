@@ -22,6 +22,7 @@ import {
   contactResource,
   extractChatIdFromChatRef,
   extractThreadIdFromThreadRef,
+  getProtocolMetadata,
   messageResource,
   threadRepository,
   type SolidDatabase,
@@ -56,6 +57,7 @@ const CHAT_BATCH_MAX_PAGES = 40
 const THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS = 5_000
 /** Explicit authoritative history read, guarded by the active attachment. */
 export interface ThreadItemRefreshOptions {
+  force?: boolean
   readFromPod?: boolean
   signal?: AbortSignal
   isCurrent?: () => boolean
@@ -341,11 +343,42 @@ function messageRecordMatchesItem(record: Record<string, unknown>, itemId: strin
   return storedItem?.id === itemId
 }
 
+function isJsonObjectLiteral(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed)
+  } catch {
+    return false
+  }
+}
+
 function isHiddenMatrixProtocolEvent(record: Record<string, unknown> | null | undefined): boolean {
   const metadata = parseRecordMetadata(record?.metadata)
-  return metadata.protocol === 'matrix'
-    && typeof metadata.eventType === 'string'
-    && metadata.eventType !== 'm.room.message'
+  const matrixMetadata = getProtocolMetadata(metadata, 'matrix')
+  const eventType = typeof matrixMetadata?.eventType === 'string'
+    ? matrixMetadata.eventType
+    : (typeof metadata.eventType === 'string' ? metadata.eventType : undefined)
+  const isMatrixProtocol = metadata.protocol === 'matrix' || matrixMetadata !== undefined
+  if (isMatrixProtocol && typeof eventType === 'string' && eventType !== 'm.room.message') {
+    return true
+  }
+  // drizzle-solid's hydrateInlineColumns() only expands 1 hop of `udfs:metadata`,
+  // so `metadata.protocols` arrives as a child URI (or `metadata` itself stays an
+  // unexpanded `/metadata` URI) without `protocols.matrix.eventType`.
+  // PodMatrixStore writes non-`m.room.message` state events with `role: 'system'`,
+  // no `richContent`, and `content: JSON.stringify(stateContent)`.
+  const metadataId = typeof record?.metadata === 'string'
+    ? record.metadata
+    : (typeof metadata['@id'] === 'string' ? metadata['@id'] : undefined)
+  const hasUnexpandedMetadata = (isMatrixProtocol && eventType === undefined)
+    || (typeof metadataId === 'string' && metadataId.endsWith('/metadata'))
+  return record?.role === MessageRole.SYSTEM
+    && !record?.richContent
+    && hasUnexpandedMetadata
+    && isJsonObjectLiteral(record?.content)
 }
 
 function isVisibleMessageForChatThread(
@@ -1872,13 +1905,13 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     // requests an immediate refresh after those writes; querying the whole RDF
     // graph again here adds no freshness and can exceed a minute on managed
     // Pods. Reserve the expensive reload for external/explicit refreshes.
-    if (this.locallyMutatedThreadIds.delete(threadId)) {
+    if (!options.force && this.locallyMutatedThreadIds.delete(threadId)) {
       const cached = this.getCachedThreadItems(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return
     }
     const loadedAt = this.threadItemsLoadedAt.get(threadId)
-    if (loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
+    if (!options.force && loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
       const cached = this.getCachedThreadItems(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return

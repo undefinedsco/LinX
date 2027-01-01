@@ -266,6 +266,29 @@ const scenarios = [
       ['symphony', /portable control-plane\s+semantics/],
     ],
   },
+  {
+    name: 'cross-runtime multi-worker roadmap alignment',
+    checks: [
+      ['concept', /Cross-Runtime And Multi-Worker Alignment/],
+      ['concept', /Single shared roadmap/],
+      ['concept', /Pre-flight alignment scan/],
+      ['concept', /launcher\/runtime/],
+      ['concept', /release_ready/],
+      ['concept', /Immediate state write-back/],
+      ['concept', /Single release lock/],
+      ['symphony', /Cross-Runtime Alignment/],
+      ['symphony', /Single shared roadmap/],
+      ['symphony', /private per-launcher ledgers/],
+      ['symphony', /Pre-flight alignment scan/],
+      ['symphony', /open PRs across active\s+repositories/],
+      ['symphony', /Consistent visibility fields/],
+      ['symphony', /waiting_input[\s\S]*release_ready[\s\S]*blocked[\s\S]*dirty[\s\S]*duplicate/],
+      ['symphony', /last verified timestamp/],
+      ['symphony', /Immediate state write-back/],
+      ['symphony', /Single release lock/],
+      ['symphony', /Do not bypass the shared roadmap or maintain launcher-private work ledgers/],
+    ],
+  },
 ]
 
 for (const scenario of scenarios) {

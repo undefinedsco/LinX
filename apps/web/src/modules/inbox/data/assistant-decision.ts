@@ -21,6 +21,9 @@ import { grantCollection, refreshInboxRequests, useResolveInboxApproval } from '
 
 const ASSISTANT_ID = agentResourceId('__secretary__')
 
+/** How often an open request on screen is read again: its state changes every few seconds. */
+const OPEN_REQUEST_REFRESH_MS = 2_000
+
 /** The assistant's IRI in this Pod and the name the person gave it. */
 export function useAssistantIdentity(): { iri: string | null; name: string } {
   const { db } = useSolidDatabase()
@@ -108,6 +111,15 @@ export function useAssistantDecision(approval: ApprovalRow, { attended = false }
     await grantCollection.insert(payload as unknown as GrantRow).isPersisted.promise
   }), [assistant.iri, db, giveBack, kindGrant, run, state?.kind, state?.kindLabel, webId])
 
+  const following = attended && isPendingDecision(approval)
+  useEffect(() => {
+    if (!following) return undefined
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshInboxRequests()
+    }, OPEN_REQUEST_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [following])
+
   // The person is looking at it, so the long wait for an absent person is not needed.
   const broughtForward = useRef<string | null>(null)
   const longWait = attended && state?.phase === 'counting' && state.confidence === 'medium' && busy === null
@@ -127,7 +139,7 @@ export function useAssistantDecision(approval: ApprovalRow, { attended = false }
     return () => document.removeEventListener('visibilitychange', bringForward)
   }, [approval, db, iri, longWait])
 
-  return { state, name: assistant.name, busy, error, decide, handOver, toggleKind, kindTakenBack: kindGrant !== null }
+  return { iri, state, name: assistant.name, busy, error, decide, handOver, toggleKind, kindTakenBack: kindGrant !== null }
 }
 
 /** Lets the assistant decide a kind again. */

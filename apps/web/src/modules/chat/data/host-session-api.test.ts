@@ -6,15 +6,20 @@ import {
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
   HostSessionNotFoundError,
   HostSessionOfflineError,
+  HostSessionStartError,
   clearHostSessionMessagesCacheForTests,
+  deriveHostHarnessCapabilities,
   listHostSessions,
+  listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
   mergeHostSessionMessages,
   readCachedHostSessionMessages,
   readHostSessionMessages,
+  startHostSession,
   writeCachedHostSessionMessages,
   type HostSessionCatalogEntry,
 } from './host-session-api'
+import { HostClientTransportRouter } from './host-session-transport'
 
 const GATEWAY = 'https://api.undefineds.cn'
 const POD_URL = 'https://id.undefineds.cn/alice/'
@@ -212,6 +217,7 @@ describe('host-session-api', () => {
         harnessId: 'codex',
         nativeSessionId: 'sess-2',
         title: '全新零 Pod 会话',
+        canContinueWhileActive: true,
         deviceOnline: true,
       }),
     ]
@@ -224,12 +230,121 @@ describe('host-session-api', () => {
     expect(legacy.starred).toBe(true)
     expect(legacy.metadata.protocols.hostHarness.sessionKey).toBe('codex:dev-1:sess-1')
     expect(legacy.metadata.protocols.hostHarness.deviceOnline).toBe(false)
+    expect(legacy.metadata.protocols.hostHarness.canContinueWhileActive).toBeUndefined()
     expect(legacy.updatedAt).toEqual(new Date('2026-12-30T03:00:00.000Z'))
 
     const zeroPod = merged[1] as ThreadRow & { metadata: { protocols: { hostHarness: Record<string, unknown> } } }
     expect(zeroPod.id).toBe('codex:dev-1:sess-2')
     expect(zeroPod.title).toBe('全新零 Pod 会话')
     expect(zeroPod.metadata.protocols.hostHarness.deviceOnline).toBe(true)
+    expect(zeroPod.metadata.protocols.hostHarness.canContinueWhileActive).toBe(true)
     expect(new HostSessionOfflineError().status).toBe(503)
+  })
+
+  it('parses additive harnesses capabilities and defaults omitted harnesses to supportsCreate: false', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        sessions: [makeCatalogEntry()],
+        harnesses: [
+          { harnessId: 'Codex', harnessName: 'Codex', supportsCreate: true },
+          { harnessId: 'antigravity', harnessName: 'Antigravity', supportsCreate: false },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({ sessions: [makeCatalogEntry()] }))
+
+    const withDeclared = await listHostSessionsCatalog(GATEWAY, { fetch: fetchMock }, POD_URL)
+    expect(withDeclared.harnesses).toEqual([
+      { harnessId: 'codex', harnessName: 'Codex', supportsCreate: true },
+      { harnessId: 'antigravity', harnessName: 'Antigravity', supportsCreate: false },
+    ])
+    expect(deriveHostHarnessCapabilities(withDeclared.sessions, withDeclared.harnesses)).toEqual([
+      { harnessId: 'codex', harnessName: 'Codex', supportsCreate: true },
+      { harnessId: 'antigravity', harnessName: 'Antigravity', supportsCreate: false },
+    ])
+
+    const withoutDeclared = await listHostSessionsCatalog(GATEWAY, { fetch: fetchMock }, POD_URL)
+    expect(withoutDeclared.harnesses).toBeUndefined()
+    expect(deriveHostHarnessCapabilities(withoutDeclared.sessions, withoutDeclared.harnesses)).toEqual([
+      { harnessId: 'codex', harnessName: 'Codex', supportsCreate: false },
+    ])
+  })
+
+  it('routes startHostSession op: "start" through HostClientTransportRouter and maps typed errors', async () => {
+    const transportReq = vi.fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        body: {
+          sessionKey: 'codex:dev-1:new-1',
+          nativeSessionId: 'new-1',
+          replyText: '已创建会话',
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 202,
+        ok: true,
+        body: {
+          status: 'queued',
+          jobId: 'job-start-1',
+          pollPath: '/api/host-sessions/jobs/job-start-1',
+        },
+      })
+      .mockResolvedValueOnce({ status: 404, ok: false, body: { error: 'not_found' } })
+      .mockResolvedValueOnce({ status: 503, ok: false, body: { error: { code: 'device_offline' } } })
+      .mockResolvedValueOnce({ status: 400, ok: false, body: { error: { code: 'create_unsupported' } } })
+      .mockResolvedValueOnce({ status: 400, ok: false, body: { error: { code: 'invalid_request', message: 'cwd 无效' } } })
+
+    const router = new HostClientTransportRouter([{
+      id: 'webrtc-direct',
+      priority: 10,
+      mode: 'webrtc',
+      supports: () => true,
+      request: transportReq,
+      dispose: vi.fn(),
+    }])
+
+    const baseReq = {
+      deviceId: 'dev-1',
+      harnessId: 'codex',
+      cwd: '/repo/linx',
+      prompt: '你好',
+      transportRouter: router,
+    }
+    const okResult = await startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)
+    expect(okResult).toMatchObject({
+      status: 'completed',
+      sessionKey: 'codex:dev-1:new-1',
+      nativeSessionId: 'new-1',
+      replyText: '已创建会话',
+      transportMode: 'webrtc',
+    })
+    expect(transportReq.mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      path: '/api/host-sessions/start',
+      op: 'start',
+      payload: { deviceId: 'dev-1', harnessId: 'codex', cwd: '/repo/linx', prompt: '你好' },
+    })
+
+    const queuedResult = await startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)
+    expect(queuedResult).toMatchObject({
+      status: 'queued',
+      jobId: 'job-start-1',
+      pollPath: '/api/host-sessions/jobs/job-start-1',
+    })
+
+    await expect(startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)).rejects.toMatchObject({
+      name: 'HostSessionStartError',
+      code: 'endpoint_unsupported',
+      status: 404,
+      message: '宿主机或服务端尚未升级支持新建会话',
+    })
+    await expect(startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)).rejects.toBeInstanceOf(HostSessionStartError)
+    await expect(startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)).rejects.toMatchObject({
+      code: 'create_unsupported',
+    })
+    await expect(startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)).rejects.toMatchObject({
+      code: 'invalid_request',
+      message: 'cwd 无效',
+    })
   })
 })

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   listRoomInvites: vi.fn(),
   createRoomInvite: vi.fn(),
   revokeRoomInvite: vi.fn(),
+  sessionFetch: vi.fn(),
   toast: vi.fn(),
   matrixAccess: {
     get: vi.fn(() => ({
@@ -25,7 +26,7 @@ vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: mocks.to
 vi.mock('@/lib/matrix/usePodInterfaceAccess', () => ({ usePodInterfaceAccess: () => mocks.matrixAccess }))
 vi.mock('@/providers/solid-database-provider', () => ({ useSolidDatabase: () => ({ db: null }) }))
 vi.mock('@/providers/solid-session-context', () => ({
-  useSession: () => ({ session: { fetch: vi.fn(), info: { webId: 'https://alice.example/profile/card#me' } } }),
+  useSession: () => ({ session: { fetch: mocks.sessionFetch, info: { webId: 'https://alice.example/profile/card#me' } } }),
 }))
 vi.mock('@/lib/data/current-pod-base', () => ({ resolveCurrentPodBaseUrl: () => 'https://pod.example/alice/' }))
 
@@ -46,6 +47,13 @@ describe('GroupInviteLinkSection', () => {
     vi.clearAllMocks()
     clearInviteTokenCacheForTests()
     mocks.listRoomInvites.mockResolvedValue([])
+    mocks.sessionFetch.mockReset()
+    mocks.sessionFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({ credential: { status: 'active' } }), { status: 201 })
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    })
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     })
@@ -283,5 +291,91 @@ describe('GroupInviteLinkSection', () => {
     expect(await screen.findByRole('heading', { name: '群聊邀请链接' })).toBeInTheDocument()
     await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalledTimes(1))
     expect(onOpenRequestConsumed).toHaveBeenCalledTimes(1)
+  })
+
+  it('registers an owner task-credential grant once for auto_grant when none is active, without logging apiKey', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    mocks.createRoomInvite.mockResolvedValue({
+      inviteId: 'inv-grant-1',
+      roomId: '!room:example',
+      token: 'tok_grant_1',
+      joinMode: 'auto_grant',
+      allowSuperAgentJoin: true,
+      expiresAt: null,
+      maxUses: 20,
+      usedCount: 0,
+      status: 'active',
+      createdAt: null,
+      storageBinding: null,
+      roomContainer: null,
+      chatIri: null,
+      threadIri: null,
+    })
+
+    try {
+      render(<GroupInviteLinkSection roomId="!room:example" roomName="免审批群" defaultOpen />)
+      await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalled())
+      expect(screen.getByText('免审批直入将授权当前服务器代为向新成员开通本群目录权限')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
+      await waitFor(() => expect(mocks.createRoomInvite).toHaveBeenCalledTimes(1))
+
+      const calls = mocks.sessionFetch.mock.calls as Array<[string, RequestInit?]>
+      expect(calls).toHaveLength(2)
+      expect(calls[0][0]).toBe('https://id.undefineds.co/api/ai/task-credentials')
+      expect(calls[0][1]?.method).toBe('GET')
+      expect(calls[1][0]).toBe('https://id.undefineds.co/api/ai/task-credentials')
+      expect(calls[1][1]?.method).toBe('POST')
+      expect(JSON.parse(String(calls[1][1]?.body))).toEqual({ apiKey: 'sk-test' })
+
+      for (const spy of [warnSpy, infoSpy, logSpy]) {
+        for (const args of spy.mock.calls) {
+          expect(JSON.stringify(args)).not.toContain('sk-test')
+        }
+      }
+    } finally {
+      warnSpy.mockRestore()
+      infoSpy.mockRestore()
+      logSpy.mockRestore()
+    }
+  })
+
+  it('skips POST /api/ai/task-credentials when an active grant exists or when joinMode is owner_approval', async () => {
+    mocks.sessionFetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ status: 'active' }] }), { status: 200 }))
+    mocks.createRoomInvite.mockResolvedValue({
+      inviteId: 'inv-grant-2',
+      roomId: '!room:example',
+      token: 'tok_grant_2',
+      joinMode: 'auto_grant',
+      allowSuperAgentJoin: true,
+      expiresAt: null,
+      maxUses: 20,
+      usedCount: 0,
+      status: 'active',
+      createdAt: null,
+      storageBinding: null,
+      roomContainer: null,
+      chatIri: null,
+      threadIri: null,
+    })
+
+    const { rerender } = render(<GroupInviteLinkSection roomId="!room:example" roomName="已有授权群" defaultOpen />)
+    await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
+    await waitFor(() => expect(mocks.createRoomInvite).toHaveBeenCalledTimes(1))
+    expect(mocks.sessionFetch).toHaveBeenCalledTimes(1)
+    expect((mocks.sessionFetch.mock.calls[0] as [string, RequestInit?])[1]?.method).toBe('GET')
+
+    // Toggle to owner_approval: neither GET nor POST task-credentials should be called.
+    mocks.sessionFetch.mockClear()
+    rerender(<GroupInviteLinkSection roomId="!room:example" roomName="已有授权群" defaultOpen />)
+    fireEvent.click(screen.getByRole('button', { name: '自定义设置' }))
+    fireEvent.click(screen.getByRole('switch', { name: '持链接直接进群（免审批）' }))
+    expect(screen.queryByText('免审批直入将授权当前服务器代为向新成员开通本群目录权限')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
+    await waitFor(() => expect(mocks.createRoomInvite).toHaveBeenCalledTimes(2))
+    expect(mocks.sessionFetch).not.toHaveBeenCalled()
   })
 })

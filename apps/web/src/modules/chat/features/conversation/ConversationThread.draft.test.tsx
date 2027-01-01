@@ -93,7 +93,7 @@ describe('ConversationThread local draft', () => {
     await waitFor(() => expect(composer().value).toBe('其他账号草稿'))
     otherAccount.unmount()
 
-    const otherChat = render(<Harness chatId="chat-2" />)
+    render(<Harness chatId="chat-2" />)
     await waitFor(() => expect(composer().value).toBe(''))
   })
 

@@ -469,6 +469,39 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     expect(screen.getByRole('button', { name: '保持只读' })).toBeInTheDocument()
   })
 
+  it('allows direct send without readonly interception on active host sessions with canContinueWhileActive', async () => {
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.hostSessionReadOnly = false
+    localRuntimeMock.hostSessionCapabilities = {
+      isReadOnly: false,
+      resumable: true,
+      canContinueWhileActive: true,
+      canTakeover: true,
+      canFork: true,
+      sessionStatus: 'active',
+    }
+
+    render(
+      <ConversationSurface
+        session={fakeSession}
+        selectedThreadId="hs_active_nc"
+        selectedChatId="hch_worker"
+        mergeChatThreads={false}
+        pendingComposerDraft={null}
+        onComposerDraftApplied={() => undefined}
+        sendDisabled={false}
+      />,
+    )
+
+    expect(screen.queryByTestId('host-session-readonly-banner')).not.toBeInTheDocument()
+    const input = screen.getByLabelText('消息')
+    expect(input).not.toBeDisabled()
+    fireEvent.change(input, { target: { value: '排队追加这条指令' } })
+    fireEvent.click(screen.getByLabelText('发送'))
+    expect(localRuntimeMock.requestReadOnlyHostSessionFork).not.toHaveBeenCalled()
+    await waitFor(() => expect(runRequests.length).toBeGreaterThan(0))
+  })
+
   it('renders non-blocking offline cache notice when hostSessionOfflineNotice is set', () => {
     localRuntimeMock.isHostHarness = true
     localRuntimeMock.hostSessionOfflineNotice = '宿主机当前离线，显示上次缓存记录'
