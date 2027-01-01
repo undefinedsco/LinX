@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalRow } from '@undefineds.co/models'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Input } from '@/components/ui/input'
 import { withAssistantName } from '@/lib/assistant-name'
 import { cn } from '@/lib/utils'
 import {
@@ -16,6 +18,7 @@ import {
   type AssistantDecisionState,
   type DecisionVerdict,
 } from '../domain/assistant-decision'
+import { isDisagreement, type DecisionMaterial, type DecisionReview, type DecisionReviewOutcome } from '../domain/decision-material'
 
 /** What the person can do about one request; the feature layer connects it to the Pod. */
 export interface AssistantDecisionControls {
@@ -28,6 +31,17 @@ export interface AssistantDecisionControls {
   handOver: () => Promise<void>
   toggleKind: () => Promise<void>
   kindTakenBack: boolean
+}
+
+/** What the request was decided on, and the person's word about it afterwards. */
+export interface DecisionEvidenceControls {
+  material: DecisionMaterial | null
+  review: DecisionReview | null
+  reason: string | null
+  saving: boolean
+  failed: boolean
+  saveReview: (outcome: DecisionReviewOutcome, why?: string) => Promise<void>
+  saveReason: (reason: string) => Promise<void>
 }
 
 /** A second is only worth a redraw while something counts down. */
@@ -127,10 +141,85 @@ function Lean({ approval, name, now }: { approval: ApprovalRow; name: string; no
   )
 }
 
+/** Always optional: leaving it empty is an answer too. */
+function Why({ label, saved, evidence, onSave }: {
+  label: string
+  saved: string | null
+  evidence: DecisionEvidenceControls
+  onSave: (why: string) => Promise<void>
+}) {
+  const [value, setValue] = useState('')
+  if (saved) return <p className="text-sm text-muted-foreground">你的理由：{saved}</p>
+  const why = value.trim()
+  return (
+    <form className="space-y-1.5" onSubmit={(event) => { event.preventDefault(); if (why) void onSave(why) }}>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="flex gap-2">
+        <Input className="max-md:min-h-11" aria-label="理由" placeholder="可以不写" maxLength={500} value={value} onChange={(event) => setValue(event.target.value)} />
+        <Button type="submit" className="max-md:min-h-11" variant="outline" disabled={!why || evidence.saving}>记下</Button>
+      </div>
+      {evidence.failed ? <p role="alert" className="text-xs text-destructive">没记下来，请再试一次。</p> : null}
+    </form>
+  )
+}
+
+function DisagreementReason({ name, evidence }: { name: string; evidence: DecisionEvidenceControls }) {
+  return <Why label={withAssistantName('你和{名}想的不一样，为什么？', name)} saved={evidence.reason} evidence={evidence} onSave={evidence.saveReason} />
+}
+
+/** Silence is no approval, so the assistant's own decision only counts once the person said so. */
+function Review({ name, evidence }: { name: string; evidence: DecisionEvidenceControls }) {
+  const { review, saving, failed, saveReview } = evidence
+  return (
+    <section className="space-y-2">
+      <h3 className="text-xs font-medium text-muted-foreground">{withAssistantName('{名}定得对吗？', name)}</h3>
+      {review ? (
+        <>
+          <p className="text-foreground">{review.outcome === 'upheld' ? '你说没问题。' : '你说不该这么定。已经做了的不会撤回。'}</p>
+          {review.outcome === 'overturned' ? (
+            <Why label="为什么？" saved={review.why} evidence={evidence} onSave={(why) => saveReview('overturned', why)} />
+          ) : null}
+        </>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button className="max-md:min-h-11" variant="outline" disabled={saving} onClick={() => void saveReview('upheld')}>没问题</Button>
+          <Button className="max-md:min-h-11" variant="outline" disabled={saving} onClick={() => void saveReview('overturned')}>不该这么定</Button>
+        </div>
+      )}
+      {failed && !review ? <p role="alert" className="text-xs text-destructive">没记下来，请再试一次。</p> : null}
+    </section>
+  )
+}
+
+const CODE = 'max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-xs text-foreground'
+
+function Material({ material }: { material: DecisionMaterial }) {
+  const { command, files, changes, claim, redacted, truncated } = material
+  return (
+    <Collapsible className="space-y-2">
+      <CollapsibleTrigger className="text-sm text-primary hover:underline max-md:min-h-11">看原始的命令和改动</CollapsibleTrigger>
+      <CollapsibleContent className="space-y-3">
+        {command ? <pre className={CODE}>{command}</pre> : null}
+        {files.length > 0 && changes.length === 0 ? <pre className={CODE}>{files.join('\n')}</pre> : null}
+        {changes.map((change, index) => (
+          <div key={index} className="space-y-1">
+            {change.path ? <p className="break-all text-xs text-muted-foreground">{change.path}</p> : null}
+            <pre className={CODE}>{change.text}</pre>
+          </div>
+        ))}
+        {claim ? <p className="text-foreground"><span className="text-muted-foreground">电脑上的 AI 自己说：</span>{claim}</p> : null}
+        {redacted ? <p className="text-xs text-muted-foreground">里面像密钥的内容已经去掉。</p> : null}
+        {truncated ? <p className="text-xs text-muted-foreground">内容太长，只留了一部分。</p> : null}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 /** The request as a card in the conversation. */
-export function AssistantDecisionCard({ approval, decision, title, onOpenDetail }: {
+export function AssistantDecisionCard({ approval, decision, evidence, title, onOpenDetail }: {
   approval: ApprovalRow
   decision: AssistantDecisionControls
+  evidence: DecisionEvidenceControls
   title: string
   onOpenDetail?: () => void
 }) {
@@ -151,6 +240,7 @@ export function AssistantDecisionCard({ approval, decision, title, onOpenDetail 
           <p className="min-w-0 flex-1 font-medium text-foreground">{question}</p>
           {verdict ? <DecisionStamp verdict={verdict} assistantName={decidedByAssistant(approval) ? name : null} fresh={fresh} /> : null}
         </div>
+        {fresh && isDisagreement(approval) ? <DisagreementReason name={name} evidence={evidence} /> : null}
         {verdict ? null : <p className="text-xs">{describeAssistantState(approval, name, now)}</p>}
         {detail}
       </DecisionFrame>
@@ -181,9 +271,10 @@ function DecisionFrame({ label, quiet = false, children }: { label: string; quie
 }
 
 /** The whole story of one request: what, why, who decided and how it went. */
-export function AssistantDecisionDetail({ approval, decision, title, onOpenConversation, meta }: {
+export function AssistantDecisionDetail({ approval, decision, evidence, title, onOpenConversation, meta }: {
   approval: ApprovalRow
   decision: AssistantDecisionControls
+  evidence: DecisionEvidenceControls
   title: string
   onOpenConversation?: () => void
   meta?: string | null
@@ -210,6 +301,7 @@ export function AssistantDecisionDetail({ approval, decision, title, onOpenConve
           <DecisionButtons approval={approval} decision={decision} now={now} />
         </div>
       ) : null}
+      {isDisagreement(approval) ? <DisagreementReason name={name} evidence={evidence} /> : null}
       {!open && !verdict ? <p className="text-muted-foreground">{describeAssistantState(approval, name, now)}</p> : null}
       {state?.action ? (
         <section className="space-y-1">
@@ -217,6 +309,8 @@ export function AssistantDecisionDetail({ approval, decision, title, onOpenConve
           <p className="text-foreground">{state.action}</p>
         </section>
       ) : null}
+      {evidence.material ? <Material material={evidence.material} /> : null}
+      {verdict && byAssistant ? <Review name={name} evidence={evidence} /> : null}
       {steps.length > 0 ? (
         <section className="space-y-1">
           <h3 className="text-xs font-medium text-muted-foreground">经过</h3>
