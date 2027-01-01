@@ -149,9 +149,9 @@ capture 不管写在哪，wiki 不管值不值得记。中间不另存一份笔�
 | [RHELM](https://arxiv.org/abs/2605.31086) | 对话、邮件、日记、报告；合成数据 | 邮件和文件里的事；问题本身说错时能不能指出 |
 | [PerMem-Bench](https://arxiv.org/abs/2605.25535) | 只有对话；合成数据 | 唯一直接考**该记什么**的，对应 capture |
 
-[ATM-Bench](https://github.com/JingbiaoMei/ATM-Bench) 是一个人约四年的真实邮件、照片和视频，没有对话，等要处理照片时再用。[LongMemEval](https://github.com/xiaowu0162/LongMemEval) 只有对话，作补充。不用 LoCoMo 作主要依据：有第三方审计称它约 6.4% 的标准答案有错（审计方自己也卖记忆产品，数字未经我们核实）。
+这几个考的是“记不记得”。superagent 干活会不会越做越好，用 [CL-Bench](https://arxiv.org/abs/2606.05661)（持续学习）看。它的论文发现积累的状态常常帮倒忙，所以基线必须一起跑。
 
-数据许可还没逐个核实，使用前先确认。
+其余候选、规模和许可都登记在[基准调研](secretary/taste/benchmark-survey.md)，许可没核实的先确认再用。
 
 ## 8. 待定
 
