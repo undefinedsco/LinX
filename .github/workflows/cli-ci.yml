@@ -16,7 +16,6 @@ on:
   push:
     branches:
       - main
-      - 'feat/**'
     paths:
       - 'apps/cli/**'
       - 'packages/stores/**'
@@ -25,6 +24,11 @@ on:
       - 'yarn.lock'
       - '.github/workflows/cli-ci.yml'
       - '.github/workflows/cli-release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cli-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   cli:
@@ -34,8 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [22]
+        # GitHub Actions does not allow `matrix` in job-level `if`; filter PRs here so macOS only runs on main/manual.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        node: [24]
 
     env:
       # Self-hosted Mac downloads from cli.inngest.com stall without a timeout. No step here starts
