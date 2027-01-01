@@ -7,8 +7,6 @@ const mocks = vi.hoisted(() => ({
   listProjectWikiDocs: vi.fn(),
   readPodTextFile: vi.fn(),
   writePodMarkdownFile: vi.fn(),
-  readProjectContext: vi.fn(),
-  writeProjectContext: vi.fn(),
 }))
 
 vi.mock('@/providers/solid-session-context', () => ({
@@ -40,12 +38,6 @@ vi.mock('../data/overview-collections', () => ({
   writePodMarkdownFile: (...args: unknown[]) => mocks.writePodMarkdownFile(...args),
 }))
 
-vi.mock('@/modules/chat/services/project-context', () => ({
-  emptyProjectContext: (workspaceUri: string) => ({ workspaceUri, instructions: '', memoryEnabled: true, memories: [] }),
-  readProjectContext: (...args: unknown[]) => mocks.readProjectContext(...args),
-  writeProjectContext: (...args: unknown[]) => mocks.writeProjectContext(...args),
-}))
-
 import { legacyWhiteboardCanvasResourceUri } from '@/modules/files/domain/structured/structured-whiteboard-canvas'
 import { ProjectWikiTab } from './ProjectWikiTab'
 
@@ -59,12 +51,6 @@ describe('ProjectWikiTab whiteboard integration', () => {
     vi.clearAllMocks()
     mocks.listProjectWikiDocs.mockResolvedValue([])
     mocks.readPodTextFile.mockResolvedValue('')
-    mocks.readProjectContext.mockResolvedValue({
-      workspaceUri: PROJECT_URI,
-      instructions: '',
-      memoryEnabled: true,
-      memories: [],
-    })
     mocks.writeWhiteboardCanvasResource.mockResolvedValue({ etag: '"1"' })
   })
 

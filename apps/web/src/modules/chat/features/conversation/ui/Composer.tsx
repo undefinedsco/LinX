@@ -5,7 +5,6 @@ import { AudioLines, Camera, ChevronDown, FileText, Globe, ImagePlus, Mic, Paper
 import { Command, CommandEmpty, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 import { isNativeVoiceBridgeAvailable } from '@/lib/pwa/native-voice-bridge'
-import { useThreadList } from '../../../collections'
 import { useChatStore } from '../../../store'
 import { useOptionalConversationIdentity } from '../ConversationContext'
 import { useWorkbenchDialogs } from '../workbench-dialogs'
@@ -40,10 +39,6 @@ function useSlashMenu(allowRelay: boolean) {
   const { setWebSearch, setImageGeneration } = useComposerTools()
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const identity = useOptionalConversationIdentity()
-  const { data: threads = [] } = useThreadList(identity?.chatId ?? '', { enabled: Boolean(identity?.chatId) })
-  const hasWorkspace = (threads as Array<{ id?: string | null; workspace?: string | null }>).some(
-    (thread) => thread.id === identity?.threadId && Boolean(thread.workspace),
-  )
   const [selected, setSelected] = useState<SlashCommand['id']>('generate-image')
   const isOpen = /^\/\S*$/u.test(text)
   const query = isOpen ? text.slice(1).trim().toLowerCase() : ''
@@ -52,7 +47,6 @@ function useSlashMenu(allowRelay: boolean) {
     && Boolean(identity?.hasConnectedRemoteHost)
   const commands = isOpen
     ? SLASH_COMMANDS.filter(({ id }) => {
-        if (id === 'project-context') return hasWorkspace
         if (id === 'relay-dialogue' || id === 'relay-read' || id === 'relay-progress') return Boolean(showRelay)
         return true
       }).filter((command) => !query || `${command.label} ${command.keywords}`.toLowerCase().includes(query))

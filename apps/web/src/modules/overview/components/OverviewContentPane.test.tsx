@@ -14,8 +14,6 @@ const mockResolveApproval = vi.fn()
 const mockListProjectWikiDocs = vi.fn()
 const mockReadPodTextFile = vi.fn()
 const mockWritePodMarkdownFile = vi.fn()
-const mockReadProjectContext = vi.fn()
-const mockWriteProjectContext = vi.fn()
 const mockUseProjectTracks = vi.fn()
 const mockUsePodProjectFolders = vi.fn()
 const mockUseOverviewAutonomy = vi.fn()
@@ -34,12 +32,6 @@ vi.mock('@/modules/chat', () => ({
 
 vi.mock('@/modules/chat/components/Markdown', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-preview">{content}</div>,
-}))
-
-vi.mock('@/modules/chat/services/project-context', () => ({
-  emptyProjectContext: (workspace: string) => ({ workspace, instructions: '', memoryEnabled: true, memories: [] }),
-  readProjectContext: (...args: unknown[]) => mockReadProjectContext(...args),
-  writeProjectContext: (...args: unknown[]) => mockWriteProjectContext(...args),
 }))
 
 vi.mock('../data/overview-collections', () => ({
@@ -157,13 +149,6 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
       return null
     })
     mockWritePodMarkdownFile.mockResolvedValue(undefined)
-    mockReadProjectContext.mockResolvedValue({
-      workspace: PROJECT_URI,
-      instructions: '优先考虑环保材料。',
-      memoryEnabled: true,
-      memories: [{ id: 'm1', text: '总预算 20 万以内', createdAt: '2026-12-28T00:00:00Z' }],
-    })
-    mockWriteProjectContext.mockImplementation(async ({ context }: { context: unknown }) => context)
   })
 
   it('renders 路线图 (with ROADMAP.md preview), LinX 定的, and 知识百科 sub-tabs with non-technical copy', async () => {
@@ -192,9 +177,6 @@ describe('OverviewContentPane & OverviewAutonomyPanel', () => {
     fireEvent.click(screen.getByRole('tab', { name: '知识百科' }))
     expect(await screen.findByRole('button', { name: 'wiki/decisions.md' })).toBeInTheDocument()
     expect(await screen.findByText(/选定哑光砖/)).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('优先考虑环保材料。')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(mockWriteProjectContext).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getAllByRole('button', { name: '在「文件」中打开' })[0])
     expect(onOpenInFiles).toHaveBeenCalledWith(PROJECT_URI)
