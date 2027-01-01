@@ -153,6 +153,7 @@ export interface StartHostSessionResult {
   status: 'completed' | 'queued' | 'running'
   sessionKey?: string
   nativeSessionId?: string
+  cwd?: string
   replyText?: string
   jobId?: string
   pollPath?: string
@@ -609,6 +610,11 @@ export async function startHostSession(
     : typeof payload?.nativeSessionId === 'string' && payload.nativeSessionId.trim()
       ? payload.nativeSessionId.trim()
       : undefined
+  const returnedCwd = typeof resultRecord?.cwd === 'string' && resultRecord.cwd.trim()
+    ? resultRecord.cwd.trim()
+    : typeof payload?.cwd === 'string' && payload.cwd.trim()
+      ? payload.cwd.trim()
+      : undefined
   const replyText = typeof resultRecord?.replyText === 'string'
     ? resultRecord.replyText
     : typeof payload?.replyText === 'string'
@@ -619,6 +625,7 @@ export async function startHostSession(
     status: 'completed',
     ...(sessionKey ? { sessionKey } : {}),
     ...(nativeSessionId ? { nativeSessionId } : {}),
+    ...(returnedCwd ? { cwd: returnedCwd } : {}),
     ...(replyText !== undefined ? { replyText } : {}),
     transportMode: mode,
     transportId,

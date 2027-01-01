@@ -1026,7 +1026,9 @@ export function ChatHeader() {
                   )}
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  由所选设备上的本机订阅 CLI 执行，并自动注入 LinX 助手提示词与内置 Skills（symphony / xpod-cli）。
+                  {isSecretaryChat
+                    ? '由所选设备上的本机订阅 CLI 执行，并自动注入 LinX 助手提示词与内置 Skills（symphony / xpod-cli）。'
+                    : '由所选设备上的本机订阅 CLI 执行，并自动注入当前助手提示词。'}
                 </p>
               </>
             ) : (

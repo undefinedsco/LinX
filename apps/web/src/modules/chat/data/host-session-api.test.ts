@@ -279,6 +279,7 @@ describe('host-session-api', () => {
         body: {
           sessionKey: 'codex:dev-1:new-1',
           nativeSessionId: 'new-1',
+          cwd: '/host/default-cwd',
           replyText: '已创建会话',
         },
       })
@@ -317,6 +318,7 @@ describe('host-session-api', () => {
       status: 'completed',
       sessionKey: 'codex:dev-1:new-1',
       nativeSessionId: 'new-1',
+      cwd: '/host/default-cwd',
       replyText: '已创建会话',
       transportMode: 'webrtc',
     })

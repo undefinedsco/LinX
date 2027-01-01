@@ -98,9 +98,40 @@ const PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS = 4_000
 const CHAT_HISTORY_LOAD_CONCURRENCY = 4
 const ASSISTANT_HARNESS_POLL_INTERVAL_MS = 1_500
 const ASSISTANT_HARNESS_POLL_TIMEOUT_MS = 10 * 60 * 1_000
+const ASSISTANT_HARNESS_PROMPT_MAX_CHARS = 4_000
 const ASSISTANT_HARNESS_HISTORY_MAX_ITEMS = 20
-const ASSISTANT_HARNESS_HISTORY_MAX_CHARS = 6_000
 const ASSISTANT_HARNESS_ITEM_MAX_CHARS = 1_000
+
+function readTrimmedStringField(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+function extractHostSessionMetadataFields(payload: Record<string, unknown> | null): {
+  sessionKey: string
+  nativeSessionId: string
+  cwd: string
+  queuedMessageId: string
+} {
+  const result = payload?.result && typeof payload.result === 'object' && !Array.isArray(payload.result)
+    ? payload.result as Record<string, unknown>
+    : null
+  return {
+    sessionKey: readTrimmedStringField(result?.sessionKey, payload?.sessionKey),
+    nativeSessionId: readTrimmedStringField(result?.nativeSessionId, payload?.nativeSessionId),
+    cwd: readTrimmedStringField(result?.cwd, payload?.cwd),
+    queuedMessageId: readTrimmedStringField(
+      result?.messageId,
+      payload?.messageId,
+      result?.queueId,
+      payload?.queueId,
+      result?.jobId,
+      payload?.jobId,
+    ),
+  }
+}
 
 function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
@@ -1958,7 +1989,32 @@ export class LocalChatKitService {
         const displayName = assistantHarness.harnessName || assistantHarness.harnessId
 
         let finalReplyText = ''
-        let queuedDelivery = false
+        const persistHarnessMetadataUpdate = async (patch: {
+          sessionKey?: string
+          nativeSessionId?: string
+          cwd?: string
+        }) => {
+          const nextSessionKey = patch.sessionKey?.trim() || ''
+          const nextNativeSessionId = patch.nativeSessionId?.trim() || ''
+          const nextCwd = patch.cwd?.trim() || ''
+          if (
+            (!nextSessionKey || nextSessionKey === (assistantHarness.sessionKey ?? ''))
+            && (!nextNativeSessionId || nextNativeSessionId === (assistantHarness.nativeSessionId ?? ''))
+            && (!nextCwd || nextCwd === (assistantHarness.cwd ?? ''))
+          ) {
+            return
+          }
+          const nextHarness: ThreadAssistantHarness = {
+            ...assistantHarness,
+            ...(nextSessionKey ? { sessionKey: nextSessionKey } : {}),
+            ...(nextNativeSessionId ? { nativeSessionId: nextNativeSessionId } : {}),
+            ...(nextCwd ? { cwd: nextCwd } : {}),
+            updatedAt: new Date().toISOString(),
+          }
+          thread.metadata = writeThreadAssistantHarnessMetadata(thread.metadata, nextHarness)
+          thread.updated_at = nowTimestamp()
+          await enqueueSaveThread(thread, 'assistantHarness')
+        }
 
         if (!assistantHarness.sessionKey) {
           yield {
@@ -1986,6 +2042,7 @@ export class LocalChatKitService {
           })
           let finalSessionKey = started.sessionKey ?? ''
           let finalNativeSessionId = started.nativeSessionId ?? ''
+          let finalCwd = started.cwd ?? ''
           finalReplyText = started.replyText ?? ''
           if (started.status === 'queued' || started.status === 'running') {
             yield {
@@ -2001,19 +2058,14 @@ export class LocalChatKitService {
             })
             finalSessionKey = polled.sessionKey || finalSessionKey
             finalNativeSessionId = polled.nativeSessionId || finalNativeSessionId
+            finalCwd = polled.cwd || finalCwd
             finalReplyText = polled.replyText || finalReplyText
           }
-          if (finalSessionKey) {
-            const nextHarness: ThreadAssistantHarness = {
-              ...assistantHarness,
-              sessionKey: finalSessionKey,
-              ...(finalNativeSessionId ? { nativeSessionId: finalNativeSessionId } : {}),
-              updatedAt: new Date().toISOString(),
-            }
-            thread.metadata = writeThreadAssistantHarnessMetadata(thread.metadata, nextHarness)
-            thread.updated_at = nowTimestamp()
-            await enqueueSaveThread(thread, 'assistantHarness')
-          }
+          await persistHarnessMetadataUpdate({
+            sessionKey: finalSessionKey,
+            nativeSessionId: finalNativeSessionId,
+            cwd: finalCwd,
+          })
         } else {
           const continued = await continueHostSession(gatewayOrigin, sessionLike, podUrl, {
             sessionKey: assistantHarness.sessionKey,
@@ -2030,8 +2082,16 @@ export class LocalChatKitService {
             throw new DOMException('Generation stopped by user', 'AbortError')
           }
           if (continued.status === 200) {
+            const meta = extractHostSessionMetadataFields(continued.payload)
+            await persistHarnessMetadataUpdate({
+              sessionKey: meta.sessionKey,
+              nativeSessionId: meta.nativeSessionId,
+              cwd: meta.cwd,
+            })
             if (continued.payload?.queued === true || continued.payload?.delivery === 'queued') {
-              queuedDelivery = true
+              finalReplyText = meta.queuedMessageId
+                ? `消息已排入 ${displayName} 宿主机队列（队列 ID：${meta.queuedMessageId}），将在当前会话处理完成后执行。`
+                : `消息已排入 ${displayName} 宿主机队列，将在当前会话处理完成后执行。`
             } else {
               finalReplyText = extractHostSessionReplyText(continued.payload)
             }
@@ -2054,6 +2114,11 @@ export class LocalChatKitService {
               signal,
               errorPrefix: '宿主机续聊',
             })
+            await persistHarnessMetadataUpdate({
+              sessionKey: polled.sessionKey,
+              nativeSessionId: polled.nativeSessionId,
+              cwd: polled.cwd,
+            })
             finalReplyText = polled.replyText
           } else {
             throw new Error(
@@ -2065,10 +2130,6 @@ export class LocalChatKitService {
           }
         }
 
-        if (queuedDelivery) {
-          yield { type: 'progress_update', text: '已排入宿主机队列，回复将自动同步…' } as ThreadStreamEvent
-          return
-        }
         if (!finalReplyText.trim()) {
           throw new Error('宿主机未返回文本回复，请检查设备与 CLI 登录状态。')
         }
@@ -2530,55 +2591,79 @@ export class LocalChatKitService {
     context: StoreContext
     preloadedItems?: ThreadItem[]
   }): Promise<string> {
-    const sections: string[] = []
+    const userSection = `## 当前用户消息\n${params.currentUserText}`
+    if (userSection.length >= ASSISTANT_HARNESS_PROMPT_MAX_CHARS) {
+      return userSection.slice(0, ASSISTANT_HARNESS_PROMPT_MAX_CHARS)
+    }
+
+    let remainingBudget = ASSISTANT_HARNESS_PROMPT_MAX_CHARS - userSection.length
+    const prefixSections: string[] = []
+
     const basePrompt = params.instructions?.trim() || this.systemPrompt
-    if (basePrompt) {
-      sections.push(basePrompt)
-    }
-    if (isDefaultSecretaryChatId(params.chatId)) {
-      sections.push(formatSecretarySkillsPromptSection({ podBaseUrl: params.podUrl }))
-    }
-
-    const rawItems = params.preloadedItems
-      ? params.preloadedItems
-      : await this.loadAllThreadItems(params.thread.id, params.context)
-    const activeItems = projectActiveBranchItems(
-      { data: rawItems },
-      params.thread.metadata?.active_branch_by_parent,
-    ).data
-    const priorLines: string[] = []
-    let charBudget = ASSISTANT_HARNESS_HISTORY_MAX_CHARS
-    for (let index = activeItems.length - 1; index >= 0 && priorLines.length < ASSISTANT_HARNESS_HISTORY_MAX_ITEMS; index -= 1) {
-      const item = activeItems[index]!
-      if (item.id === params.userMessageId) continue
-      let line = ''
-      if (item.type === 'user_message') {
-        const text = extractUserMessageText(item.content).trim()
-        if (!text) continue
-        line = `用户：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
-      } else if (item.type === 'assistant_message') {
-        if (item.status === 'failed' || item.status === 'in_progress') continue
-        const text = Array.isArray(item.content)
-          ? item.content
-              .filter((part): part is Extract<typeof part, { type: 'output_text' }> => part?.type === 'output_text' && typeof part.text === 'string')
-              .map((part) => part.text)
-              .join('\n')
-              .trim()
-          : ''
-        if (!text) continue
-        line = `助手：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
+    if (basePrompt && remainingBudget > 2) {
+      const allowed = remainingBudget - 2
+      const kept = basePrompt.length <= allowed ? basePrompt : basePrompt.slice(0, allowed)
+      if (kept) {
+        prefixSections.push(kept)
+        remainingBudget -= kept.length + 2
       }
-      if (!line) continue
-      if (line.length > charBudget && priorLines.length > 0) break
-      charBudget -= line.length
-      priorLines.unshift(line)
-    }
-    if (priorLines.length > 0) {
-      sections.push(`## 此前对话摘要\n${priorLines.join('\n\n')}`)
     }
 
-    sections.push(`## 当前用户消息\n${params.currentUserText}`)
-    return sections.join('\n\n')
+    const skillsSection = isDefaultSecretaryChatId(params.chatId)
+      ? formatSecretarySkillsPromptSection({ podBaseUrl: params.podUrl })
+      : ''
+    if (skillsSection && remainingBudget > 2) {
+      const allowed = remainingBudget - 2
+      const kept = skillsSection.length <= allowed ? skillsSection : skillsSection.slice(0, allowed)
+      if (kept) {
+        prefixSections.push(kept)
+        remainingBudget -= kept.length + 2
+      }
+    }
+
+    const historyHeader = '## 此前对话摘要\n'
+    if (remainingBudget > historyHeader.length + 2) {
+      const rawItems = params.preloadedItems
+        ? params.preloadedItems
+        : await this.loadAllThreadItems(params.thread.id, params.context)
+      const activeItems = projectActiveBranchItems(
+        { data: rawItems },
+        params.thread.metadata?.active_branch_by_parent,
+      ).data
+      const priorLines: string[] = []
+      let historyBudget = remainingBudget - historyHeader.length - 2
+      for (let index = activeItems.length - 1; index >= 0 && priorLines.length < ASSISTANT_HARNESS_HISTORY_MAX_ITEMS; index -= 1) {
+        const item = activeItems[index]!
+        if (item.id === params.userMessageId) continue
+        let line = ''
+        if (item.type === 'user_message') {
+          const text = extractUserMessageText(item.content).trim()
+          if (!text) continue
+          line = `用户：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
+        } else if (item.type === 'assistant_message') {
+          if (item.status === 'failed' || item.status === 'in_progress') continue
+          const text = Array.isArray(item.content)
+            ? item.content
+                .filter((part): part is Extract<typeof part, { type: 'output_text' }> => part?.type === 'output_text' && typeof part.text === 'string')
+                .map((part) => part.text)
+                .join('\n')
+                .trim()
+            : ''
+          if (!text) continue
+          line = `助手：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
+        }
+        if (!line) continue
+        const sepCost = priorLines.length > 0 ? 2 : 0
+        if (sepCost + line.length > historyBudget) break
+        historyBudget -= sepCost + line.length
+        priorLines.unshift(line)
+      }
+      if (priorLines.length > 0) {
+        prefixSections.push(`${historyHeader}${priorLines.join('\n\n')}`)
+      }
+    }
+
+    return [...prefixSections, userSection].join('\n\n')
   }
 
   private async pollAssistantHarnessJob(params: {
@@ -2587,7 +2672,7 @@ export class LocalChatKitService {
     payload: Record<string, unknown> | null
     signal?: AbortSignal
     errorPrefix: string
-  }): Promise<{ sessionKey: string; nativeSessionId: string; replyText: string }> {
+  }): Promise<{ sessionKey: string; nativeSessionId: string; cwd: string; replyText: string }> {
     const pollUrl = resolveHostSessionPollUrl(params.gatewayOrigin, params.payload)
     const deadline = Date.now() + ASSISTANT_HARNESS_POLL_TIMEOUT_MS
     while (true) {
@@ -2632,18 +2717,11 @@ export class LocalChatKitService {
       }
       const jobStatus = typeof job.status === 'string' ? job.status : ''
       if (jobStatus === 'completed') {
-        const result = job.result && typeof job.result === 'object' && !Array.isArray(job.result)
-          ? job.result as Record<string, unknown>
-          : null
-        const sessionKey = (typeof result?.sessionKey === 'string' && result.sessionKey.trim())
-          || (typeof job.sessionKey === 'string' && job.sessionKey.trim())
-          || ''
-        const nativeSessionId = (typeof result?.nativeSessionId === 'string' && result.nativeSessionId.trim())
-          || (typeof job.nativeSessionId === 'string' && job.nativeSessionId.trim())
-          || ''
+        const meta = extractHostSessionMetadataFields(job)
         return {
-          sessionKey,
-          nativeSessionId,
+          sessionKey: meta.sessionKey,
+          nativeSessionId: meta.nativeSessionId,
+          cwd: meta.cwd,
           replyText: extractHostSessionReplyText(job),
         }
       }

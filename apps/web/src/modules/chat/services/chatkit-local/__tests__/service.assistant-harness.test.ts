@@ -98,10 +98,11 @@ function makeHostSessionFetch(
 }
 
 describe('LocalChatKitService assistant_harness routing', () => {
-  it('starts a host session on first turn with Secretary prompt, skills, prior summary, and model (omitting cwd)', async () => {
+  it('starts a host session on first turn with Secretary prompt, skills, prior summary, and model (omitting cwd) and persists returned cwd', async () => {
     const { authFetch, hostSessionCalls } = makeHostSessionFetch(() => jsonResponse({
       sessionKey: 'runner-x:dev-1:sess-new',
       nativeSessionId: 'sess-new',
+      cwd: '/Users/dev/default-workspace',
       replyText: '你好，我已通过本机 CLI 接管回复。',
     }))
 
@@ -168,6 +169,7 @@ describe('LocalChatKitService assistant_harness routing', () => {
       harnessId: 'runner-x',
       deviceId: 'dev-1',
       model: 'model-orch-1',
+      cwd: '/Users/dev/default-workspace',
       sessionKey: 'runner-x:dev-1:sess-new',
       nativeSessionId: 'sess-new',
     })
@@ -180,17 +182,74 @@ describe('LocalChatKitService assistant_harness routing', () => {
     expect(events.some((e) => e.type === 'thread.item.done')).toBe(true)
   })
 
-  it('continues an existing session with model and handles queued: true non-competitively', async () => {
+  it('caps bootPrompt at 4,000 chars while preserving currentUserText intact when prior history exceeds budget', async () => {
+    const { authFetch, hostSessionCalls } = makeHostSessionFetch(() => jsonResponse({
+      sessionKey: 'runner-x:dev-1:sess-long',
+      nativeSessionId: 'sess-long',
+      cwd: '/Users/dev/long-ws',
+      replyText: '收到长上下文消息。',
+    }))
+
+    const priorItems: ThreadItem[] = Array.from({ length: 12 }, (_, idx) => ({
+      id: `hist-${idx}`,
+      thread_id: 't-1',
+      type: idx % 2 === 0 ? 'user_message' : 'assistant_message',
+      content: idx % 2 === 0
+        ? [{ type: 'input_text', text: `OLD_MARKER_${idx} ${'x'.repeat(900)}` }]
+        : [{ type: 'output_text', text: `OLD_MARKER_${idx} ${'y'.repeat(900)}` }],
+      status: 'completed',
+      created_at: idx + 1,
+    })) as ThreadItem[]
+
+    const latestUserQuestion = 'LATEST_CRITICAL_USER_QUESTION: 请完整保留这段问题！'
+    const currentMsg = makeUserMessage('u-long', latestUserQuestion)
+    const { service, store } = makeHarness({
+      threadMetadata: {
+        chat_id: '__secretary__/index.ttl#this',
+        assistant_harness: {
+          harnessId: 'runner-x',
+          deviceId: 'dev-1',
+          updatedAt: '2027-01-01T00:00:00.000Z',
+        },
+      },
+      priorItems,
+      authFetch,
+    })
+
+    const thread = await store.loadThread('t-1')
+    await collectEvents(
+      (service as any).generateResponse(thread, currentMsg, {}, undefined, {
+        preloadedItems: [...priorItems, currentMsg],
+      }),
+    )
+    await service.flushThreadPersistence('t-1')
+
+    const body = JSON.parse(String(hostSessionCalls[0]?.init?.body)) as Record<string, unknown>
+    const prompt = String(body.prompt)
+    expect(prompt.length).toBeLessThanOrEqual(4_000)
+    expect(prompt.endsWith(`## 当前用户消息\n${latestUserQuestion}`)).toBe(true)
+    expect(prompt).toContain('## 内置技能（按需渐进加载）')
+    // Newest prior message kept, oldest dropped.
+    expect(prompt).toContain('OLD_MARKER_11')
+    expect(prompt).not.toContain('OLD_MARKER_0 ')
+  })
+
+  it('continues an existing session with model and finalizes queued: true as a completed assistant message', async () => {
     let callIndex = 0
     const { authFetch, hostSessionCalls } = makeHostSessionFetch(() => {
       callIndex += 1
       if (callIndex === 1) {
         return jsonResponse({ replyText: '第二轮回复。' })
       }
-      return jsonResponse({ queued: true, delivery: 'queued' })
+      return jsonResponse({
+        queued: true,
+        delivery: 'queued',
+        messageId: 'q-msg-42',
+        cwd: '/Users/dev/updated-ws',
+      })
     })
 
-    const { service, store, addedItems } = makeHarness({
+    const { service, store, addedItems, getSavedThread } = makeHarness({
       threadMetadata: {
         chat_id: 'custom-chat/index.ttl#this',
         assistant_harness: {
@@ -228,13 +287,21 @@ describe('LocalChatKitService assistant_harness routing', () => {
     )
     await service.flushThreadPersistence('t-1')
 
-    expect(turn3Events).toContainEqual({
-      type: 'progress_update',
-      text: '已排入宿主机队列，回复将自动同步…',
-    })
     expect(turn3Events.some((e) => e.type === 'error')).toBe(false)
-    // No bogus empty assistant message persisted for queued delivery.
-    expect(addedItems).toHaveLength(1)
+    expect(turn3Events.some((e) => e.type === 'thread.item.done')).toBe(true)
+    expect(addedItems).toHaveLength(2)
+    expect(addedItems[1]).toMatchObject({
+      type: 'assistant_message',
+      status: 'completed',
+    })
+    const queuedText = (addedItems[1] as { content: Array<{ text: string }> }).content[0]?.text ?? ''
+    expect(queuedText).toContain('q-msg-42')
+    expect(queuedText).toContain('队列')
+    expect(queuedText).not.toContain('自动同步')
+    expect(getSavedThread()?.metadata?.assistant_harness).toMatchObject({
+      sessionKey: 'runner-x:dev-1:sess-new',
+      cwd: '/Users/dev/updated-ws',
+    })
   })
 
   it('polls HTTP 202 host session jobs until completed and persists reply', async () => {
@@ -253,12 +320,12 @@ describe('LocalChatKitService assistant_harness routing', () => {
         return jsonResponse({
           job: {
             status: 'completed',
-            result: { replyText: '异步任务已完成。' },
+            result: { replyText: '异步任务已完成。', cwd: '/Users/dev/async-ws' },
           },
         }, 200)
       })
 
-      const { service, store, addedItems } = makeHarness({
+      const { service, store, addedItems, getSavedThread } = makeHarness({
         threadMetadata: {
           chat_id: '__secretary__/index.ttl#this',
           assistant_harness: {
@@ -286,6 +353,10 @@ describe('LocalChatKitService assistant_harness routing', () => {
         type: 'assistant_message',
         status: 'completed',
         content: [{ type: 'output_text', text: '异步任务已完成。' }],
+      })
+      expect(getSavedThread()?.metadata?.assistant_harness).toMatchObject({
+        sessionKey: 'runner-x:dev-1:sess-99',
+        cwd: '/Users/dev/async-ws',
       })
     } finally {
       vi.useRealTimers()
