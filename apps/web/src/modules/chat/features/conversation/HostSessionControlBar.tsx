@@ -232,30 +232,34 @@ export function HostSessionSendChoiceCard({
 
 export interface HostSessionSuperAgentControlProps {
   resumable: boolean
+  canFork?: boolean
   superagent?: HostSessionSuperAgentState | null
   pendingAction?: 'promote' | 'demote' | null
   onPromote: () => void
+  onPromoteFork?: () => void
   onDemote: () => void
   className?: string
 }
 
 const ALIGNMENT_LABEL: Record<HostSessionSuperAgentState['alignmentStatus'], string> = {
   aligned: '已对齐',
-  queued: '对齐排队中',
-  pending: '待对齐',
+  queued: '已排队',
+  pending: '等待本机对齐',
   failed: '对齐失败',
 }
 
 /**
  * Declarative promote / re-align / demote control rendered strictly on host
  * harness sessions (never on built-in `__secretary__` or custom user assistants).
- * Purely capability-driven by `resumable` — zero harness branching.
+ * Purely capability-driven by `resumable` and `canFork` — zero harness branching.
  */
 export function HostSessionSuperAgentControl({
   resumable,
+  canFork = false,
   superagent,
   pendingAction = null,
   onPromote,
+  onPromoteFork,
   onDemote,
   className,
 }: HostSessionSuperAgentControlProps) {
@@ -263,10 +267,12 @@ export function HostSessionSuperAgentControl({
   const busy = pendingAction !== null
 
   if (isPromoted && superagent) {
-    const statusLabel = ALIGNMENT_LABEL[superagent.alignmentStatus] ?? '已对齐'
+    const statusLabel = ALIGNMENT_LABEL[superagent.alignmentStatus] ?? '等待本机对齐'
     const tooltip = [
       `SuperAgent · ${statusLabel}`,
       superagent.authorityRoot ? `Pod: ${superagent.authorityRoot}` : '',
+      superagent.roadmapUrl ? `Roadmap: ${superagent.roadmapUrl}` : '',
+      superagent.lastAlignedAt ? `上次对齐: ${superagent.lastAlignedAt}` : '',
       superagent.alignmentError ? `错误: ${superagent.alignmentError}` : '',
     ].filter(Boolean).join('\n')
 
@@ -283,7 +289,9 @@ export function HostSessionSuperAgentControl({
             'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none',
             superagent.alignmentStatus === 'failed'
               ? 'border-destructive/40 bg-destructive/10 text-destructive'
-              : 'border-primary/30 bg-primary/10 text-primary',
+              : superagent.alignmentStatus === 'pending' || superagent.alignmentStatus === 'queued'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                : 'border-primary/30 bg-primary/10 text-primary',
           )}
         >
           <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -295,7 +303,7 @@ export function HostSessionSuperAgentControl({
           data-testid="host-session-realign-button"
           disabled={busy || !resumable}
           onClick={onPromote}
-          title="重新向此会话注入 Pod 权威对齐上下文"
+          title={resumable ? '重新写入 Pod 对齐状态，等待本机 xpod worker 对齐' : '当前会话仅支持只读，无法原地重对齐'}
           className="hidden rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50 sm:inline-flex"
         >
           {pendingAction === 'promote' ? '对齐中…' : '重对齐'}
@@ -309,6 +317,36 @@ export function HostSessionSuperAgentControl({
           className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
         >
           {pendingAction === 'demote' ? '取消中…' : '降级'}
+        </button>
+      </div>
+    )
+  }
+
+  if (!resumable && canFork && onPromoteFork) {
+    return (
+      <div className={cn('inline-flex shrink-0 items-center gap-1', className)}>
+        <button
+          type="button"
+          data-testid="host-session-promote-button"
+          disabled={true}
+          title="仅支持只读，无法原地晋升为 SuperAgent"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/80 bg-background px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground opacity-50 disabled:cursor-not-allowed"
+        >
+          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">晋升</span>
+          <span className="sm:hidden">晋升</span>
+        </button>
+        <button
+          type="button"
+          data-testid="host-session-fork-promote-button"
+          disabled={busy}
+          onClick={onPromoteFork}
+          title="基于当前会话 Fork 出新分支，并将新分支晋升为 SuperAgent（不会修改原会话）"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/80 bg-background px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <GitFork className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">{pendingAction === 'promote' ? 'Fork 中…' : 'Fork 晋升'}</span>
+          <span className="sm:hidden">{pendingAction === 'promote' ? '…' : 'Fork'}</span>
         </button>
       </div>
     )

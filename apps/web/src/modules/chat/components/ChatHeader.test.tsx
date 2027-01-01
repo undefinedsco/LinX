@@ -72,12 +72,22 @@ vi.mock('@/providers/solid-session-context', () => ({
   }),
 }))
 
+const mockDbSelectExecute = vi.fn(async () => [] as any[])
+const mockDbFindById = vi.fn(async () => null as any)
+const mockDbInsertExecute = vi.fn(async () => [] as any[])
+const mockDbInsertValues = vi.fn((_payload?: unknown) => ({ execute: mockDbInsertExecute }))
+const mockDbUpdateById = vi.fn(async () => ({}))
+
 vi.mock('@/providers/solid-database-provider', () => ({
   useSolidDatabase: () => ({
     db: {
       getDialect: () => ({
         getPodUrl: () => 'https://user.example/',
       }),
+      select: () => ({ from: () => ({ execute: mockDbSelectExecute }) }),
+      findById: mockDbFindById,
+      insert: () => ({ values: mockDbInsertValues }),
+      updateById: mockDbUpdateById,
     },
   }),
 }))
@@ -257,19 +267,23 @@ vi.mock('../data/matrix-service', () => ({
   },
 }))
 
-vi.mock('@undefineds.co/models', () => ({
-  extractAIConfigProviderId: (value: string) => value || null,
-  extractAIConfigResourceId: (value: string) => value || null,
-  normalizeAIConfigProviderId: (value: string) => value || 'openai',
-  normalizeAIConfigResourceId: (value: string) => value || null,
-  resolveRowId: (row: Record<string, unknown> | null | undefined) => row?.id ?? null,
-  contactResource: { name: 'contact' },
-  agentResource: { name: 'agent' },
-  isAgentContact: (contact: { contactType?: string; rdfType?: string } | null | undefined) =>
-    contact?.contactType === 'agent' || contact?.rdfType === 'https://vocab.undefineds.co/AgentContact',
-  isGroupContact: (contact: { rdfType?: string } | null | undefined) =>
-    contact?.rdfType === 'https://undefineds.co/ns#GroupContact',
-}))
+vi.mock('@undefineds.co/models', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@undefineds.co/models')>()
+  return {
+    ...actual,
+    extractAIConfigProviderId: (value: string) => value || null,
+    extractAIConfigResourceId: (value: string) => value || null,
+    normalizeAIConfigProviderId: (value: string) => value || 'openai',
+    normalizeAIConfigResourceId: (value: string) => value || null,
+    resolveRowId: (row: Record<string, unknown> | null | undefined) => row?.id ?? null,
+    contactResource: { name: 'contact' },
+    agentResource: { name: 'agent' },
+    isAgentContact: (contact: { contactType?: string; rdfType?: string } | null | undefined) =>
+      contact?.contactType === 'agent' || contact?.rdfType === 'https://vocab.undefineds.co/AgentContact',
+    isGroupContact: (contact: { rdfType?: string } | null | undefined) =>
+      contact?.rdfType === 'https://undefineds.co/ns#GroupContact',
+  }
+})
 
 import { ChatHeader, buildChatModelOptions } from './ChatHeader'
 
@@ -1173,5 +1187,87 @@ describe('ChatHeader', () => {
     }))
     rerender(<ChatHeader />)
     expect(screen.getByTestId('host-session-promote-button')).toBeDisabled()
+  })
+
+  it('discovers Pod ROADMAP.md and promotes directly via drizzle-solid without calling /superagents, /promote, or /demote', async () => {
+    mockDbSelectExecute.mockResolvedValue([])
+    mockDbFindById.mockResolvedValue(null)
+    mockDbInsertValues.mockClear()
+    mockDbInsertExecute.mockClear()
+    mockSessionFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url === 'https://user.example/projects/' && method === 'GET') {
+        return new Response(
+          '@prefix ldp: <http://www.w3.org/ns/ldp#>.\n<> ldp:contains <demo/>.',
+          { status: 200, headers: { 'Content-Type': 'text/turtle' } },
+        )
+      }
+      if (url === 'https://user.example/projects/demo/ROADMAP.md' && method === 'HEAD') {
+        return new Response(null, { status: 200 })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-worker',
+        title: 'Codex',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker', harnessId: 'codex' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_codex_1',
+        title: 'SuperAgent 运维',
+        metadata: {
+          protocols: {
+            hostHarness: {
+              source: 'host-harness',
+              sessionKey: 'hs_codex_1',
+              harnessId: 'codex',
+              deviceId: 'dev-1',
+              nativeSessionId: 's1',
+              resumable: true,
+            },
+          },
+        },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: 'hs_codex_1',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    render(<ChatHeader />)
+    fireEvent.click(screen.getByTestId('host-session-promote-button'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('superagent-discovered-roadmaps')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'projects/demo/ROADMAP.md' }))
+    fireEvent.click(screen.getByTestId('superagent-confirm-promote'))
+
+    await waitFor(() => {
+      expect(mockDbInsertValues).toHaveBeenCalledTimes(1)
+    })
+    expect(mockDbInsertValues).toHaveBeenCalledWith(expect.objectContaining({
+      sessionKey: 'hs_codex_1',
+      status: 'promoted',
+      alignmentStatus: 'pending',
+      roadmapUrl: 'https://user.example/projects/demo/ROADMAP.md',
+    }))
+    for (const call of mockSessionFetch.mock.calls) {
+      const url = String(call[0])
+      expect(url).not.toContain('/superagents')
+      expect(url).not.toContain('/promote')
+      expect(url).not.toContain('/demote')
+    }
   })
 })
