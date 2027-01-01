@@ -304,7 +304,15 @@ export function ChatHeader() {
       : null),
     [activeHostSessionKey, hostCatalog.entries],
   )
-  const [superAgentPendingAction, setSuperAgentPendingAction] = useState<'promote' | 'demote' | null>(null)
+  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
+  const podSessionIdentity = `${scopeKey ?? ''}::${podBaseUrl ?? ''}`
+  const [superAgentPending, setSuperAgentPending] = useState<{
+    sessionKey: string
+    action: 'promote' | 'demote'
+  } | null>(null)
+  const superAgentPendingAction = superAgentPending && activeHostSessionKey && superAgentPending.sessionKey === activeHostSessionKey
+    ? superAgentPending.action
+    : null
   const [superAgentOverrides, setSuperAgentOverrides] = useState<Map<string, HostSessionSuperAgentState>>(() => new Map())
   const [podSuperAgentBindings, setPodSuperAgentBindings] = useState<Map<string, HostSessionSuperAgentState>>(() => new Map())
   const [isPromoteDialogOpen, setIsPromoteDialogOpen] = useState(false)
@@ -313,11 +321,54 @@ export function ChatHeader() {
   const [roadmapsLoading, setRoadmapsLoading] = useState(false)
   const [roadmapInput, setRoadmapInput] = useState('')
   const [roadmapValidationError, setRoadmapValidationError] = useState<string | null>(null)
+  const bindingsRequestSeqRef = useRef(0)
+  const roadmapDiscoverySeqRef = useRef(0)
+  const roadmapAbortRef = useRef<AbortController | null>(null)
+  const activeDbRef = useRef(db)
+  activeDbRef.current = db
+  const activePodIdentityRef = useRef(podSessionIdentity)
+  activePodIdentityRef.current = podSessionIdentity
+  const activeHostSessionKeyRef = useRef(activeHostSessionKey)
+  activeHostSessionKeyRef.current = activeHostSessionKey
+  const prevPodIdentityRef = useRef(podSessionIdentity)
+
+  useEffect(() => {
+    if (prevPodIdentityRef.current === podSessionIdentity) return
+    prevPodIdentityRef.current = podSessionIdentity
+    bindingsRequestSeqRef.current += 1
+    setPodSuperAgentBindings((prev) => (prev.size === 0 ? prev : new Map()))
+    setSuperAgentOverrides((prev) => (prev.size === 0 ? prev : new Map()))
+  }, [podSessionIdentity])
+
+  useEffect(() => {
+    roadmapDiscoverySeqRef.current += 1
+    roadmapAbortRef.current?.abort()
+    roadmapAbortRef.current = null
+    setIsPromoteDialogOpen((prev) => (prev ? false : prev))
+    setPromoteDialogMode((prev) => (prev === 'in-place' ? prev : 'in-place'))
+    setDiscoveredRoadmaps((prev) => (prev.length === 0 ? prev : []))
+    setRoadmapsLoading((prev) => (prev ? false : prev))
+    setRoadmapInput((prev) => (prev === '' ? prev : ''))
+    setRoadmapValidationError((prev) => (prev === null ? prev : null))
+  }, [activeHostSessionKey, podSessionIdentity])
+
+  useEffect(() => {
+    return () => {
+      roadmapDiscoverySeqRef.current += 1
+      roadmapAbortRef.current?.abort()
+      roadmapAbortRef.current = null
+    }
+  }, [])
 
   const refreshSuperAgentBindings = useCallback(async () => {
-    if (!db || !isMultiSessionWorker || isSecretaryChat) return
+    const requestDb = activeDbRef.current
+    if (!requestDb || !isMultiSessionWorker || isSecretaryChat) return
+    const requestSeq = bindingsRequestSeqRef.current + 1
+    bindingsRequestSeqRef.current = requestSeq
+    const requestIdentity = podSessionIdentity
     try {
-      const next = await listSuperAgentBindings(db)
+      const next = await listSuperAgentBindings(requestDb)
+      if (bindingsRequestSeqRef.current !== requestSeq || activePodIdentityRef.current !== requestIdentity) return
       setPodSuperAgentBindings(next)
       setSuperAgentOverrides((prev) => {
         if (prev.size === 0) return prev
@@ -326,9 +377,9 @@ export function ChatHeader() {
         for (const [key, podState] of next.entries()) {
           const override = copy.get(key)
           if (!override) continue
-          const podTime = podState.updatedAt ? Date.parse(podState.updatedAt) : 0
-          const overrideTime = override.updatedAt ? Date.parse(override.updatedAt) : 0
-          if (podTime >= overrideTime) {
+          const podTime = podState.updatedAt ? Date.parse(podState.updatedAt) : Number.NaN
+          const overrideTime = override.updatedAt ? Date.parse(override.updatedAt) : Number.NaN
+          if (!Number.isFinite(podTime) || !Number.isFinite(overrideTime) || podTime >= overrideTime) {
             copy.delete(key)
             changed = true
           }
@@ -338,12 +389,13 @@ export function ChatHeader() {
     } catch {
       // Best-effort Pod read; retain last known state.
     }
-  }, [db, isMultiSessionWorker, isSecretaryChat])
+  }, [isMultiSessionWorker, isSecretaryChat, podSessionIdentity])
 
+  const hasDatabase = Boolean(db)
   useEffect(() => {
-    if (!db || !isMultiSessionWorker || isSecretaryChat) return
+    if (!hasDatabase || !isMultiSessionWorker || isSecretaryChat) return
     void refreshSuperAgentBindings()
-  }, [db, isMultiSessionWorker, isSecretaryChat, activeHostSessionKey, refreshSuperAgentBindings])
+  }, [hasDatabase, isMultiSessionWorker, isSecretaryChat, activeHostSessionKey, refreshSuperAgentBindings])
 
   const activeSuperAgentState = useMemo(() => {
     if (!activeHostSessionKey) return null
@@ -356,7 +408,7 @@ export function ChatHeader() {
   }, [activeCatalogEntry?.superagent, activeHostSessionKey, podSuperAgentBindings, superAgentOverrides])
 
   useEffect(() => {
-    if (!db || !isMultiSessionWorker || isSecretaryChat) return
+    if (!hasDatabase || !isMultiSessionWorker || isSecretaryChat) return
     if (activeSuperAgentState?.alignmentStatus !== 'pending' && activeSuperAgentState?.alignmentStatus !== 'queued') {
       return
     }
@@ -364,10 +416,14 @@ export function ChatHeader() {
       void refreshSuperAgentBindings()
     }, SUPERAGENT_BINDING_POLL_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [activeSuperAgentState?.alignmentStatus, db, isMultiSessionWorker, isSecretaryChat, refreshSuperAgentBindings])
+  }, [activeSuperAgentState?.alignmentStatus, hasDatabase, isMultiSessionWorker, isSecretaryChat, refreshSuperAgentBindings])
 
   const openPromoteDialog = useCallback((initialMode: 'in-place' | 'fork') => {
-    const podBase = db ? resolveCurrentPodBaseUrl(db) : null
+    const podBase = activeDbRef.current ? resolveCurrentPodBaseUrl(activeDbRef.current) : null
+    const discoverySeq = roadmapDiscoverySeqRef.current + 1
+    roadmapDiscoverySeqRef.current = discoverySeq
+    roadmapAbortRef.current?.abort()
+    roadmapAbortRef.current = null
     setPromoteDialogMode(initialMode)
     setRoadmapValidationError(null)
     setRoadmapInput(
@@ -375,29 +431,47 @@ export function ChatHeader() {
         ? formatPodRelativeRoadmapPath(activeSuperAgentState.roadmapUrl, podBase)
         : '',
     )
+    setDiscoveredRoadmaps([])
     setIsPromoteDialogOpen(true)
     if (!podBase || typeof session.fetch !== 'function') {
-      setDiscoveredRoadmaps([])
+      setRoadmapsLoading(false)
       return
     }
+    const controller = new AbortController()
+    roadmapAbortRef.current = controller
+    const requestSessionKey = activeHostSessionKey
+    const requestIdentity = podSessionIdentity
     setRoadmapsLoading(true)
     const authFetch = session.fetch.bind(session) as typeof fetch
-    void discoverPodRoadmapUrls(podBase, authFetch)
+    void discoverPodRoadmapUrls(podBase, authFetch, { signal: controller.signal })
       .then((found) => {
+        if (
+          roadmapDiscoverySeqRef.current !== discoverySeq
+          || controller.signal.aborted
+          || activeHostSessionKeyRef.current !== requestSessionKey
+          || activePodIdentityRef.current !== requestIdentity
+        ) {
+          return
+        }
         setDiscoveredRoadmaps(found)
       })
       .finally(() => {
-        setRoadmapsLoading(false)
+        if (roadmapDiscoverySeqRef.current === discoverySeq) {
+          setRoadmapsLoading(false)
+          if (roadmapAbortRef.current === controller) roadmapAbortRef.current = null
+        }
       })
-  }, [activeSuperAgentState?.roadmapUrl, db, session])
+  }, [activeHostSessionKey, activeSuperAgentState?.roadmapUrl, podSessionIdentity, session])
 
   const handleConfirmPromoteHostSession = useCallback(async (mode: 'in-place' | 'fork') => {
     const sessionKey = activeHostSessionKey
     if (!sessionKey) return
     if (mode !== 'fork' && !activeHostSessionCapabilities?.resumable) return
-    const podBase = db ? resolveCurrentPodBaseUrl(db) : null
+    const requestDb = activeDbRef.current
+    const requestIdentity = podSessionIdentity
+    const podBase = requestDb ? resolveCurrentPodBaseUrl(requestDb) : null
     const ownerWebId = session.info?.webId?.trim() || ''
-    if (!db || !podBase || !ownerWebId) {
+    if (!requestDb || !podBase || !ownerWebId) {
       toast({ title: '无法晋升', description: '未能解析 Pod 地址或登录身份。', variant: 'destructive' })
       return
     }
@@ -427,10 +501,10 @@ export function ChatHeader() {
     const cwd = activeHostSessionMeta?.cwd || activeCatalogEntry?.cwd || undefined
 
     setRoadmapValidationError(null)
-    setSuperAgentPendingAction('promote')
+    setSuperAgentPending({ sessionKey, action: 'promote' })
     try {
       const result = await promoteSuperAgentBinding({
-        db,
+        db: requestDb,
         ownerWebId,
         podBaseUrl: podBase,
         sessionKey,
@@ -454,18 +528,22 @@ export function ChatHeader() {
         })
         return
       }
-      setSuperAgentOverrides((prev) => {
-        const copy = new Map(prev)
-        copy.set(result.targetSessionKey, result.binding)
-        return copy
-      })
-      setPodSuperAgentBindings((prev) => {
-        const copy = new Map(prev)
-        copy.set(result.targetSessionKey, result.binding)
-        return copy
-      })
-      setIsPromoteDialogOpen(false)
-      void refreshSuperAgentBindings()
+      if (activePodIdentityRef.current === requestIdentity) {
+        setSuperAgentOverrides((prev) => {
+          const copy = new Map(prev)
+          copy.set(result.targetSessionKey, result.binding)
+          return copy
+        })
+        setPodSuperAgentBindings((prev) => {
+          const copy = new Map(prev)
+          copy.set(result.targetSessionKey, result.binding)
+          return copy
+        })
+        void refreshSuperAgentBindings()
+      }
+      if (activeHostSessionKeyRef.current === sessionKey && activePodIdentityRef.current === requestIdentity) {
+        setIsPromoteDialogOpen(false)
+      }
       if (mode === 'fork') {
         hostCatalog.refetch()
         toast({
@@ -485,7 +563,7 @@ export function ChatHeader() {
         variant: 'destructive',
       })
     } finally {
-      setSuperAgentPendingAction(null)
+      setSuperAgentPending((prev) => (prev?.sessionKey === sessionKey ? null : prev))
     }
   }, [
     activeCatalogEntry?.cwd,
@@ -499,8 +577,8 @@ export function ChatHeader() {
     activeHostSessionMeta?.title,
     activeHostSessionThread?.metadata,
     chat,
-    db,
     hostCatalog,
+    podSessionIdentity,
     refreshSuperAgentBindings,
     roadmapInput,
     session,
@@ -509,21 +587,25 @@ export function ChatHeader() {
 
   const handleDemoteHostSession = useCallback(async () => {
     const sessionKey = activeHostSessionKey
-    if (!sessionKey || !db) return
-    setSuperAgentPendingAction('demote')
+    const requestDb = activeDbRef.current
+    const requestIdentity = podSessionIdentity
+    if (!sessionKey || !requestDb) return
+    setSuperAgentPending({ sessionKey, action: 'demote' })
     try {
-      const next = await demoteSuperAgentBinding({ db, sessionKey })
-      setSuperAgentOverrides((prev) => {
-        const copy = new Map(prev)
-        copy.set(sessionKey, next)
-        return copy
-      })
-      setPodSuperAgentBindings((prev) => {
-        const copy = new Map(prev)
-        copy.set(sessionKey, next)
-        return copy
-      })
-      void refreshSuperAgentBindings()
+      const next = await demoteSuperAgentBinding({ db: requestDb, sessionKey })
+      if (activePodIdentityRef.current === requestIdentity) {
+        setSuperAgentOverrides((prev) => {
+          const copy = new Map(prev)
+          copy.set(sessionKey, next)
+          return copy
+        })
+        setPodSuperAgentBindings((prev) => {
+          const copy = new Map(prev)
+          copy.set(sessionKey, next)
+          return copy
+        })
+        void refreshSuperAgentBindings()
+      }
       toast({ title: '已取消 SuperAgent 晋升', description: '已直接更新 Pod 绑定，等待本机同步。' })
     } catch (error) {
       toast({
@@ -532,9 +614,9 @@ export function ChatHeader() {
         variant: 'destructive',
       })
     } finally {
-      setSuperAgentPendingAction(null)
+      setSuperAgentPending((prev) => (prev?.sessionKey === sessionKey ? null : prev))
     }
-  }, [activeHostSessionKey, db, refreshSuperAgentBindings, toast])
+  }, [activeHostSessionKey, podSessionIdentity, refreshSuperAgentBindings, toast])
   const isActiveDraftHostSession = Boolean(
     activeHostSessionThread?.id && (draftSession || isDraftHostSessionId(activeHostSessionThread.id)),
   )
@@ -631,7 +713,6 @@ export function ChatHeader() {
     () => readThreadExecutionDevice(activeThread?.metadata),
     [activeThread?.metadata],
   )
-  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const agentId = typeof resolvedAgent?.id === 'string' && resolvedAgent.id.length > 0
     ? resolvedAgent.id
     : null
@@ -1161,7 +1242,19 @@ export function ChatHeader() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isPromoteDialogOpen} onOpenChange={setIsPromoteDialogOpen}>
+      <Dialog
+        open={isPromoteDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && superAgentPendingAction === 'promote') return
+          if (!open) {
+            roadmapDiscoverySeqRef.current += 1
+            roadmapAbortRef.current?.abort()
+            roadmapAbortRef.current = null
+            setRoadmapsLoading(false)
+          }
+          setIsPromoteDialogOpen(open)
+        }}
+      >
         <DialogContent className="sm:max-w-md" data-testid="superagent-promote-dialog">
           <DialogHeader>
             <DialogTitle>

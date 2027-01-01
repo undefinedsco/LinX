@@ -106,6 +106,7 @@ export function validatePodRoadmapUrl(input: string | null | undefined, podBaseU
   if (CONTROL_CHAR_RE.test(input) || input.includes('\\')) return null
   const raw = input.trim()
   if (!raw) return null
+  if (raw.includes('?') || raw.includes('#')) return null
 
   let decoded: string
   try {
@@ -137,6 +138,7 @@ export function validatePodRoadmapUrl(input: string | null | undefined, podBaseU
     return null
   }
 
+  if (resolved.username || resolved.password) return null
   if (resolved.origin !== rootUrl.origin) return null
   if (resolved.search || resolved.hash) return null
   if (!resolved.pathname.startsWith(rootUrl.pathname)) return null
@@ -176,7 +178,9 @@ async function checkPodResourceExists(
       headers: { Accept: 'text/markdown, text/plain' },
       ...(signal ? { signal } : {}),
     })
-    return getResponse.ok
+    const exists = getResponse.ok
+    await getResponse.body?.cancel?.().catch(() => undefined)
+    return exists
   } catch {
     return false
   }
@@ -222,7 +226,7 @@ export async function discoverPodRoadmapUrls(
 
   for (const childUri of children) {
     const validatedChild = validatePodRoadmapUrl(childUri, normalizedRoot)
-    if (!validatedChild || !validatedChild.startsWith(projectsUrl)) continue
+    if (!validatedChild || !validatedChild.startsWith(projectsUrl) || validatedChild === projectsUrl) continue
     if (validatedChild.endsWith('/')) {
       containerCandidates.push(validatedChild)
       continue
@@ -342,6 +346,8 @@ interface ForkContinueOutcome {
   ok: true
   sessionKey: string
   nativeSessionId: string
+  harnessId?: string
+  deviceId?: string
 }
 
 interface ForkContinuePending {
@@ -417,6 +423,10 @@ async function forkHostSessionForPromotion(params: {
   const newNativeSessionId = readNonEmptyString(result, ['nativeSessionId', 'forkedNativeSessionId'])
     ?? readNonEmptyString(payload, ['nativeSessionId', 'forkedNativeSessionId'])
     ?? newSessionKey
+  const forkedHarnessId = readNonEmptyString(result, ['harnessId'])
+    ?? readNonEmptyString(payload, ['harnessId'])
+  const forkedDeviceId = readNonEmptyString(result, ['deviceId'])
+    ?? readNonEmptyString(payload, ['deviceId'])
 
   if (!newSessionKey || newSessionKey === params.sessionKey.trim()) {
     return {
@@ -430,6 +440,8 @@ async function forkHostSessionForPromotion(params: {
     ok: true,
     sessionKey: newSessionKey,
     nativeSessionId: newNativeSessionId!,
+    ...(forkedHarnessId ? { harnessId: forkedHarnessId } : {}),
+    ...(forkedDeviceId ? { deviceId: forkedDeviceId } : {}),
   }
 }
 
@@ -508,6 +520,8 @@ export async function promoteSuperAgentBinding(
 
   let targetSessionKey = originalSessionKey
   let targetNativeSessionId = params.nativeSessionId.trim() || originalSessionKey
+  let targetHarnessId = params.harnessId.trim() || 'unknown'
+  let targetDeviceId = params.deviceId.trim() || 'unknown'
 
   if (mode === 'fork') {
     if (!params.fork?.gatewayOrigin || !params.fork?.session) {
@@ -526,14 +540,14 @@ export async function promoteSuperAgentBinding(
     }
     targetSessionKey = forkResult.sessionKey
     targetNativeSessionId = forkResult.nativeSessionId
+    if (forkResult.harnessId) targetHarnessId = forkResult.harnessId
+    if (forkResult.deviceId) targetDeviceId = forkResult.deviceId
   }
 
   const now = params.now ?? new Date()
   const resourceId = superAgentBindingResourceId(targetSessionKey)
   const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined
   const cwd = typeof params.cwd === 'string' && params.cwd.trim() ? params.cwd.trim() : undefined
-  const harnessId = params.harnessId.trim() || 'unknown'
-  const deviceId = params.deviceId.trim() || 'unknown'
 
   const existing = await (params.db as any).findById(
     superAgentBindingResource,
@@ -541,27 +555,35 @@ export async function promoteSuperAgentBinding(
   ) as SuperAgentBindingRow | null
 
   if (existing) {
-    const updatePayload = omitNullish({
-      owner: params.ownerWebId,
-      sessionKey: targetSessionKey,
-      harnessId,
-      deviceId,
-      nativeSessionId: targetNativeSessionId,
-      title,
-      cwd,
-      role: SuperAgentBindingRole.SUPERAGENT,
-      status: SuperAgentBindingStatus.PROMOTED,
-      authorityRoot: normalizedPodRoot,
-      roadmapUrl: validatedRoadmapUrl,
-      alignmentStatus: SuperAgentAlignmentStatus.PENDING,
-      updatedAt: now,
-    })
+    const shouldClearRoadmap = !validatedRoadmapUrl && existing.roadmapUrl !== undefined && existing.roadmapUrl !== null
+    const shouldClearAlignmentError = existing.alignmentError !== undefined && existing.alignmentError !== null
+    const updatePayload: Record<string, unknown> = {
+      ...omitNullish({
+        owner: params.ownerWebId,
+        sessionKey: targetSessionKey,
+        harnessId: targetHarnessId,
+        deviceId: targetDeviceId,
+        nativeSessionId: targetNativeSessionId,
+        title,
+        cwd,
+        role: SuperAgentBindingRole.SUPERAGENT,
+        status: SuperAgentBindingStatus.PROMOTED,
+        authorityRoot: normalizedPodRoot,
+        roadmapUrl: validatedRoadmapUrl,
+        alignmentStatus: SuperAgentAlignmentStatus.PENDING,
+        updatedAt: now,
+      }),
+      ...(shouldClearRoadmap ? { roadmapUrl: null } : {}),
+      ...(shouldClearAlignmentError ? { alignmentError: null } : {}),
+    }
     await (params.db as any).updateById(superAgentBindingResource, resourceId, updatePayload)
     const nextRow: Partial<SuperAgentBindingRow> = {
       ...existing,
       ...updatePayload,
       id: existing.id || resourceId,
     }
+    if (shouldClearRoadmap) delete nextRow.roadmapUrl
+    if (shouldClearAlignmentError) delete nextRow.alignmentError
     const binding = superAgentBindingRowToState(nextRow)!
     return {
       ok: true,
@@ -576,8 +598,8 @@ export async function promoteSuperAgentBinding(
     id: resourceId,
     owner: params.ownerWebId,
     sessionKey: targetSessionKey,
-    harnessId,
-    deviceId,
+    harnessId: targetHarnessId,
+    deviceId: targetDeviceId,
     nativeSessionId: targetNativeSessionId,
     title,
     cwd,
@@ -628,17 +650,21 @@ export async function demoteSuperAgentBinding(params: {
   }
 
   const now = params.now ?? new Date()
-  const updatePayload = {
+  const shouldClearAlignmentError = existing.alignmentError !== undefined && existing.alignmentError !== null
+  const updatePayload: Record<string, unknown> = {
     status: SuperAgentBindingStatus.DEMOTED,
     alignmentStatus: SuperAgentAlignmentStatus.PENDING,
     demotedAt: now,
     updatedAt: now,
+    ...(shouldClearAlignmentError ? { alignmentError: null } : {}),
   }
   await (params.db as any).updateById(superAgentBindingResource, resourceId, updatePayload)
 
-  return superAgentBindingRowToState({
+  const nextRow: Partial<SuperAgentBindingRow> = {
     ...existing,
     ...updatePayload,
     id: existing.id || resourceId,
-  })!
+  }
+  if (shouldClearAlignmentError) delete nextRow.alignmentError
+  return superAgentBindingRowToState(nextRow)!
 }

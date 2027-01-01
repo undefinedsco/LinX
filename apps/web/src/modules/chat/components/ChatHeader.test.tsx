@@ -1270,4 +1270,105 @@ describe('ChatHeader', () => {
       expect(url).not.toContain('/demote')
     }
   })
+
+  it('resets promote dialog state and ignores late roadmap discovery or pending action from a previous session', async () => {
+    mockDbSelectExecute.mockResolvedValue([])
+    mockDbFindById.mockResolvedValue(null)
+    mockDbInsertValues.mockClear()
+    mockDbInsertExecute.mockClear()
+
+    let resolveDiscoveryA!: (res: Response) => void
+    let resolveInsertA!: (rows: any[]) => void
+    mockSessionFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === 'https://user.example/projects/') {
+        return new Promise<Response>((resolve) => {
+          resolveDiscoveryA = resolve
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+    mockDbInsertExecute.mockImplementationOnce(
+      () => new Promise<any[]>((resolve) => {
+        resolveInsertA = resolve
+      }),
+    )
+
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-worker',
+        title: 'Codex',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker', harnessId: 'codex' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        {
+          id: 'hs_a',
+          title: 'Session A',
+          metadata: {
+            protocols: {
+              hostHarness: { source: 'host-harness', sessionKey: 'hs_a', harnessId: 'codex', deviceId: 'dev-1', nativeSessionId: 'a', resumable: true },
+            },
+          },
+        },
+        {
+          id: 'hs_b',
+          title: 'Session B',
+          metadata: {
+            protocols: {
+              hostHarness: { source: 'host-harness', sessionKey: 'hs_b', harnessId: 'codex', deviceId: 'dev-1', nativeSessionId: 'b', resumable: true },
+            },
+          },
+        },
+      ],
+    })
+
+    let currentThreadId = 'hs_a'
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: currentThreadId,
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+
+    const { rerender } = render(<ChatHeader />)
+    fireEvent.click(screen.getByTestId('host-session-promote-button'))
+    expect(screen.getByTestId('superagent-roadmap-input')).toBeInTheDocument()
+
+    // Start in-flight promote on session A.
+    fireEvent.click(screen.getByTestId('superagent-confirm-promote'))
+    await waitFor(() => {
+      expect(mockDbInsertValues).toHaveBeenCalledTimes(1)
+    })
+
+    // Switch to session B while A's discovery & insert are still pending.
+    currentThreadId = 'hs_b'
+    rerender(<ChatHeader />)
+    expect(screen.queryByTestId('superagent-roadmap-input')).not.toBeInTheDocument()
+    // Session B's promote button must NOT be disabled by A's in-flight action.
+    expect(screen.getByTestId('host-session-promote-button')).not.toBeDisabled()
+
+    // Resolve late discovery for A; it must not reopen or leak into B.
+    resolveDiscoveryA(
+      new Response('@prefix ldp: <http://www.w3.org/ns/ldp#>.\n<> ldp:contains <stale/>.', {
+        status: 200,
+        headers: { 'Content-Type': 'text/turtle' },
+      }),
+    )
+    // Open promote dialog on B and ensure A's insert resolving does NOT close B's dialog.
+    mockSessionFetch.mockImplementation(async () => new Response(null, { status: 404 }))
+    fireEvent.click(screen.getByTestId('host-session-promote-button'))
+    expect(screen.getByTestId('superagent-roadmap-input')).toBeInTheDocument()
+
+    resolveInsertA([])
+    await waitFor(() => {
+      expect(screen.getByTestId('superagent-roadmap-input')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('projects/stale/ROADMAP.md')).not.toBeInTheDocument()
+  })
 })

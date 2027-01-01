@@ -81,7 +81,10 @@ describe('superagent-binding-store', () => {
       expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md\n', POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md\u0000', POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md?x=1', POD_URL)).toBeNull()
+      expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md?', POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md#top', POD_URL)).toBeNull()
+      expect(validatePodRoadmapUrl('projects/alpha/ROADMAP.md#', POD_URL)).toBeNull()
+      expect(validatePodRoadmapUrl('https://user:pass@id.undefineds.cn/alice/projects/alpha/ROADMAP.md', POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl('javascript:alert(1)', POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl(POD_URL, POD_URL)).toBeNull()
       expect(validatePodRoadmapUrl('projects/%E0%A4%A/ROADMAP.md', POD_URL)).toBeNull()
@@ -90,6 +93,7 @@ describe('superagent-binding-store', () => {
 
   describe('discoverPodRoadmapUrls', () => {
     it('discovers real projects/*/ROADMAP.md via LDP listing without hardcoding any project name', async () => {
+      const cancelSpy = vi.fn(async () => undefined)
       const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
@@ -98,7 +102,7 @@ describe('superagent-binding-store', () => {
             [
               '@prefix ldp: <http://www.w3.org/ns/ldp#>.',
               '<> a ldp:BasicContainer;',
-              '  ldp:contains <alpha/>, <beta/>, <notes/>, <https://evil.example/x/>.',
+              '  ldp:contains <https://id.undefineds.cn/alice/projects/>, <alpha/>, <beta/>, <notes/>, <https://evil.example/x/>.',
             ].join('\n'),
             { status: 200, headers: { 'Content-Type': 'text/turtle' } },
           )
@@ -110,7 +114,9 @@ describe('superagent-binding-store', () => {
           return new Response(null, { status: 405 })
         }
         if (url === `${POD_URL}projects/beta/ROADMAP.md` && method === 'GET') {
-          return new Response('# Beta Roadmap', { status: 200 })
+          const res = new Response('# Beta Roadmap', { status: 200 })
+          Object.defineProperty(res, 'body', { value: { cancel: cancelSpy } })
+          return res
         }
         return new Response(null, { status: 404 })
       })
@@ -121,6 +127,8 @@ describe('superagent-binding-store', () => {
         `${POD_URL}projects/beta/ROADMAP.md`,
       ])
       expect(found.some((u) => u.includes('linx-pod'))).toBe(false)
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === `${POD_URL}projects/ROADMAP.md`)).toBe(false)
     })
 
     it('returns [] cleanly when projects/ container does not exist', async () => {
@@ -237,7 +245,7 @@ describe('superagent-binding-store', () => {
       expect('demotedAt' in inserted).toBe(false)
     })
 
-    it('uses updateById when re-aligning an existing binding', async () => {
+    it('uses updateById when re-aligning an existing binding and clears stale alignmentError and blank roadmapUrl', async () => {
       const id = superAgentBindingResourceId('codex:dev-1:s1')
       const { db, insert, updateById } = createMockDb([
         {
@@ -250,6 +258,7 @@ describe('superagent-binding-store', () => {
           role: 'superagent',
           status: 'promoted',
           authorityRoot: POD_URL,
+          roadmapUrl: `${POD_URL}projects/old/ROADMAP.md`,
           alignmentStatus: 'failed',
           alignmentError: 'worker offline',
           promotedAt: new Date('2027-01-01T10:00:00.000Z'),
@@ -267,6 +276,7 @@ describe('superagent-binding-store', () => {
         deviceId: 'dev-1',
         nativeSessionId: 's1',
         resumable: true,
+        roadmapUrl: '   ',
         now: new Date('2027-01-01T12:00:00.000Z'),
       })
 
@@ -280,8 +290,47 @@ describe('superagent-binding-store', () => {
         expect.objectContaining({
           status: 'promoted',
           alignmentStatus: 'pending',
+          alignmentError: null,
+          roadmapUrl: null,
         }),
       )
+      expect(result.binding.alignmentError).toBeUndefined()
+      expect(result.binding.roadmapUrl).toBeUndefined()
+
+      // When existing row has neither alignmentError nor roadmapUrl, do not include null deletes
+      // (drizzle-solid UpdateBuilder puts delete triples in a flat conjunctive WHERE BGP).
+      const id2 = superAgentBindingResourceId('codex:dev-1:s2')
+      const cleanMock = createMockDb([
+        {
+          id: id2,
+          owner: OWNER_WEBID,
+          sessionKey: 'codex:dev-1:s2',
+          harnessId: 'codex',
+          deviceId: 'dev-1',
+          nativeSessionId: 's2',
+          role: 'superagent',
+          status: 'promoted',
+          authorityRoot: POD_URL,
+          alignmentStatus: 'aligned',
+          promotedAt: new Date('2027-01-01T10:00:00.000Z'),
+          createdAt: new Date('2027-01-01T10:00:00.000Z'),
+          updatedAt: new Date('2027-01-01T10:05:00.000Z'),
+        } as SuperAgentBindingRow,
+      ])
+      await promoteSuperAgentBinding({
+        db: cleanMock.db,
+        ownerWebId: OWNER_WEBID,
+        podBaseUrl: POD_URL,
+        sessionKey: 'codex:dev-1:s2',
+        harnessId: 'codex',
+        deviceId: 'dev-1',
+        nativeSessionId: 's2',
+        resumable: true,
+        now: new Date('2027-01-01T12:00:00.000Z'),
+      })
+      const cleanPatch = cleanMock.updateById.mock.calls[0][2] as Record<string, unknown>
+      expect('alignmentError' in cleanPatch).toBe(false)
+      expect('roadmapUrl' in cleanPatch).toBe(false)
     })
 
     it('rejects in-place promote for non-resumable sessions and rejects invalid roadmapUrl', async () => {
@@ -317,12 +366,14 @@ describe('superagent-binding-store', () => {
       expect(updateById).not.toHaveBeenCalled()
     })
 
-    it('mode: fork calls /continue with mode: fork and writes binding ONLY for the new forked session', async () => {
+    it('mode: fork calls /continue with mode: fork and writes binding ONLY for the new forked session using forked harnessId/deviceId', async () => {
       const { db, store, insertPayloads } = createMockDb()
       const fetchMock = vi.fn(async () => new Response(JSON.stringify({
         result: {
-          sessionKey: 'codex:dev-1:forked-2',
+          sessionKey: 'codex:dev-2:forked-2',
           nativeSessionId: 'forked-2',
+          harnessId: 'codex',
+          deviceId: 'dev-2',
           replyText: '已就绪',
         },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -353,14 +404,16 @@ describe('superagent-binding-store', () => {
 
       expect(result.ok).toBe(true)
       if (!result.ok) return
-      expect(result.targetSessionKey).toBe('codex:dev-1:forked-2')
+      expect(result.targetSessionKey).toBe('codex:dev-2:forked-2')
       expect(result.forkedFromSessionKey).toBe('agy:dev-1:orig-1')
       expect(insertPayloads).toHaveLength(1)
-      expect(insertPayloads[0].sessionKey).toBe('codex:dev-1:forked-2')
+      expect(insertPayloads[0].sessionKey).toBe('codex:dev-2:forked-2')
       expect(insertPayloads[0].nativeSessionId).toBe('forked-2')
+      expect(insertPayloads[0].harnessId).toBe('codex')
+      expect(insertPayloads[0].deviceId).toBe('dev-2')
 
       const origId = superAgentBindingResourceId('agy:dev-1:orig-1')
-      const forkId = superAgentBindingResourceId('codex:dev-1:forked-2')
+      const forkId = superAgentBindingResourceId('codex:dev-2:forked-2')
       expect(store.has(origId)).toBe(false)
       expect(store.has(forkId)).toBe(true)
     })
@@ -408,7 +461,7 @@ describe('superagent-binding-store', () => {
       expect(store.size).toBe(0)
     })
 
-    it('demotes an existing binding directly via updateById without HTTP API calls', async () => {
+    it('demotes an existing binding directly via updateById without HTTP API calls and clears stale alignmentError', async () => {
       const id = superAgentBindingResourceId('codex:dev-1:s1')
       const { db, updateById } = createMockDb([
         {
@@ -421,7 +474,8 @@ describe('superagent-binding-store', () => {
           role: 'superagent',
           status: 'promoted',
           authorityRoot: POD_URL,
-          alignmentStatus: 'aligned',
+          alignmentStatus: 'failed',
+          alignmentError: 'previous sync failure',
           promotedAt: new Date('2027-01-01T10:00:00.000Z'),
           createdAt: new Date('2027-01-01T10:00:00.000Z'),
           updatedAt: new Date('2027-01-01T10:05:00.000Z'),
@@ -435,9 +489,11 @@ describe('superagent-binding-store', () => {
         alignmentStatus: 'pending',
         demotedAt: now,
         updatedAt: now,
+        alignmentError: null,
       })
       expect(next.status).toBe('demoted')
       expect(next.alignmentStatus).toBe('pending')
+      expect(next.alignmentError).toBeUndefined()
       expect(next.demotedAt).toBe('2027-01-01T13:00:00.000Z')
 
       await expect(demoteSuperAgentBinding({ db, sessionKey: 'missing:key' })).rejects.toThrow('未找到')
