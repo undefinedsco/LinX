@@ -29,6 +29,12 @@ When a write is refused because the page changed, read it again, merge, and
 write again. Never overwrite without the ETag. A host with its own Pod file tools
 uses those instead.
 
+**Change only pages that end with `## 变更` and the index.** Those are yours. Any
+other page was written by the user or tells others what to do: rules,
+specifications, plans, control records. Read and link it, and never add to it or
+correct it, even when it looks outdated or the subject fits. Write on a page of
+your own instead, and tell the user when the two disagree.
+
 ## Look Up First
 
 Before you ask the user for background, read `wiki/index.md` and the index of
@@ -41,7 +47,7 @@ group chat.
 
 For each thing that capture hands over:
 
-1. Find the page of its subject: a person, a matter, a project, a preference.
+1. Find your page of its subject: a person, a matter, a project, a preference.
    Use the name the user would say. Create a page only when there is none.
 2. When a task, contact, or other record fits, make that record, and only link
    to it from the page.
@@ -65,11 +71,6 @@ Never collect everything of a project or a day on one page.
 A page must be shorter than what it came from. When two statements contradict
 each other and it is not clear which holds, keep both with their source. Do not
 change text that the user wrote; put your remark next to it.
-
-Some pages tell others what to do: rules, specifications, plans, control
-records. Capturing never changes them, even when they look outdated. Write what
-the user said on the page of its subject, link the rule, and tell the user when
-the two disagree.
 
 A conversation can be older than what is already written. What is newer holds:
 do not reopen what has been settled or done since. Before you call something
