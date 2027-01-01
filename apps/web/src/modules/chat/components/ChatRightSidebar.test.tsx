@@ -185,7 +185,7 @@ describe('ChatRightSidebar (聊天信息)', () => {
   it('opens the chat dialogs from the 这段聊天 rows', () => {
     render(<ChatRightSidebar />)
     const rows: Array<[string, string]> = [
-      ['项目记忆', 'project-context'], ['附件', 'attachments'], ['产物', 'artifacts'], ['素材', 'assets'], ['分享这段聊天', 'share'],
+      ['附件', 'attachments'], ['产物', 'artifacts'], ['素材', 'assets'], ['分享这段聊天', 'share'],
     ]
     for (const [label, dialog] of rows) {
       useWorkbenchDialogs.getState().close()

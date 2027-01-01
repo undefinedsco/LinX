@@ -2,7 +2,6 @@ import { create } from 'zustand'
 
 /** Chat-scoped dialogs opened from 聊天信息 or the composer, hosted by the conversation. */
 export type WorkbenchDialog =
-  | 'project-context'
   | 'attachments'
   | 'artifacts'
   | 'assets'
