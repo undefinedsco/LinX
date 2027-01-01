@@ -7,7 +7,6 @@ const mocked = vi.hoisted(() => ({
   agentResource: { name: 'agent' },
   credentialResource: { name: 'credential', buildId: ({ id }: { id: string }) => `credentials.ttl#${id}` },
   aiProviderResource: { name: 'ai_provider', buildId: ({ id }: { id: string }) => `${id}.ttl` },
-  readChatProjectContext: vi.fn(),
 }))
 
 vi.mock('@undefineds.co/models/client', () => ({
@@ -65,8 +64,6 @@ vi.mock('@undefineds.co/models', () => ({
     }
     return ['chat_completions']
   },
-  emptyChatProjectContext: (workspace: string) => ({ workspace, instructions: '', memoryEnabled: true, memories: [], updatedAt: new Date(0).toISOString() }),
-  readChatProjectContext: mocked.readChatProjectContext,
   normalizeAIConfigResourceId: (value?: string | null) => {
     if (!value) return ''
     if (value.startsWith('undefineds/')) return value
@@ -434,13 +431,6 @@ async function sendMessage(service: LocalChatKitService, inferenceOptions?: Reco
 describe('LocalChatKitService platform runtime routing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocked.readChatProjectContext.mockResolvedValue({
-      workspace: '',
-      instructions: '',
-      memoryEnabled: true,
-      memories: [],
-      updatedAt: new Date(0).toISOString(),
-    })
     ;(window as Window & { __LINX_SERVICE__?: boolean }).__LINX_SERVICE__ = false
   })
 
@@ -1722,7 +1712,7 @@ describe('LocalChatKitService platform runtime routing', () => {
     expect(body.model).toBe('linx')
   })
 
-  it('injects transparent workspace instructions and enabled memories into the system context', async () => {
+  it('tells the model which project folder to read instead of asking the user', async () => {
     const store = createMockStore()
     store.loadThread.mockResolvedValue({
       id: 'thread-1',
@@ -1730,13 +1720,6 @@ describe('LocalChatKitService platform runtime routing', () => {
       metadata: { chat_id: 'chat-1', workspace: 'https://pod.example/workspaces/project/' },
     })
     const db = createMockDbWithPodUrl({ provider: 'undefineds', model: 'linx-lite' }, 'https://pod.example/')
-    mocked.readChatProjectContext.mockResolvedValue({
-      workspace: 'https://pod.example/workspaces/project/',
-      instructions: 'Always cite project decisions.',
-      memoryEnabled: true,
-      memories: [{ id: 'm1.ttl', text: 'Release is Friday.', createdAt: '2026-08-11T00:00:00Z' }],
-      updatedAt: '2026-08-11T00:00:00Z',
-    })
     const authFetch = vi.fn(async () => createSseResponse([
         'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
         'data: [DONE]\n\n',
@@ -1752,8 +1735,7 @@ describe('LocalChatKitService platform runtime routing', () => {
 
     const runtimeCall = authFetch.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
     const body = JSON.parse((runtimeCall?.[1] as RequestInit).body as string)
-    expect(body.messages[0].content).toContain('Always cite project decisions.')
-    expect(body.messages[0].content).toContain('Release is Friday.')
+    expect(body.messages[0].content).toContain('这段聊天属于项目 https://pod.example/workspaces/project/')
   })
 
   it('routes the image-generation composer tool through the explicit capability and stores the result as a Pod attachment', async () => {

@@ -21,7 +21,7 @@ export function useComposerTools(): ComposerTools {
 
 /** The commands the `/` menu offers (the ChatKit set that still makes sense in a plain chat). */
 export interface SlashCommand {
-  id: 'relay-dialogue' | 'relay-read' | 'relay-progress' | 'generate-image' | 'web-search' | 'capture' | 'voice' | 'attachments' | 'artifacts' | 'assets' | 'share' | 'project-context'
+  id: 'relay-dialogue' | 'relay-read' | 'relay-progress' | 'generate-image' | 'web-search' | 'capture' | 'voice' | 'attachments' | 'artifacts' | 'assets' | 'share'
   label: string
   keywords: string
 }
@@ -37,6 +37,5 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: 'attachments', label: '查看附件', keywords: '附件 文件 attachments' },
   { id: 'artifacts', label: '查看产物', keywords: '产物 成果 artifacts' },
   { id: 'assets', label: '从素材里选', keywords: '素材 文件 空间 assets' },
-  { id: 'project-context', label: '项目记忆', keywords: '项目 记忆 上下文 memory' },
   { id: 'share', label: '分享这段聊天', keywords: '分享 导出 share' },
 ]

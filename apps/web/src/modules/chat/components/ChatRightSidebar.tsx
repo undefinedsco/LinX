@@ -88,7 +88,6 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
   const canBindRuntime = isRuntimeSessionMode() && Boolean(selectedThreadId) && !threadRuntime.isLoading && !threadRuntime.runtimeSession
   const codingSession = runtime.runtimeSession && isCodingTool(runtime.runtimeSession.tool) ? runtime.runtimeSession : null
 
-  const hasWorkspace = (threads as Array<{ id?: string | null; workspace?: string | null }>).some((thread) => thread.id === selectedThreadId && Boolean(thread.workspace))
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -231,7 +230,6 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
           )}
 
           <InfoGroup title="这段聊天">
-            {hasWorkspace ? <InfoRow label="项目记忆" onClick={() => openDialog('project-context')} /> : null}
             <InfoRow label="附件" onClick={() => openDialog('attachments')} />
             <InfoRow label="产物" onClick={() => openDialog('artifacts')} />
             <InfoRow label="素材" onClick={() => openDialog('assets')} />

@@ -1,5 +1,5 @@
 /**
- * Lazy-loaded host for chat dialogs (项目记忆 / 附件 / 产物 / 素材 / 分享 / 截图记录 / 语音对话).
+ * Lazy-loaded host for chat dialogs (附件 / 产物 / 素材 / 分享 / 截图记录 / 语音对话).
  * Loaded on demand only when a dialog is actually opened so initial ChatContentPane
  * avoids pulling heavy artifact/markdown/capture/voice code and avoids per-token
  * streaming re-renders while no dialog is active.
@@ -12,13 +12,12 @@ import { projectChatArtifactVersions } from '@/modules/files/domain/list/chat-fi
 import { ChatAssetLibraryDialog } from '../../components/ChatAssetLibraryDialog'
 import { ConversationShareDialog } from '../../components/ConversationShareDialog'
 import { MultimodalCaptureDialog } from '../../components/MultimodalCaptureDialog'
-import { ProjectContextDialog } from '../../components/ProjectContextDialog'
 import { VoiceConversationDialog } from '../../components/VoiceConversationDialog'
 
 const LazyArtifactWorkspace = lazy(() =>
   import('../../components/ArtifactWorkspace').then((mod) => ({ default: mod.ArtifactWorkspace })),
 )
-import { useMessageIndex, useMessageList, useThreadList } from '../../collections'
+import { useMessageIndex, useMessageList } from '../../collections'
 import { projectChatAssets } from '../../domain/chat-asset-library'
 import { AttachmentWorkspaceDialogs } from '../../ui/AttachmentWorkspaceDialogs'
 import { useAttachmentActions } from '../attachments/useAttachmentActions'
@@ -46,12 +45,6 @@ export function ConversationDialogsHost(props: ConversationDialogsProps) {
     if (next) open(dialog)
     else close()
   }, [close, open])
-
-  const { data: threads = [] } = useThreadList(chatId, { enabled: Boolean(chatId) && active === 'project-context' })
-  const workspaceUri = useMemo(() => {
-    const row = (threads as Array<{ id?: string | null; workspace?: string | null }>).find((thread) => thread.id === threadId)
-    return row?.workspace ?? null
-  }, [threads, threadId])
 
   const attachmentActions = useAttachmentActions({
     localFetch,
@@ -159,14 +152,6 @@ export function ConversationDialogsHost(props: ConversationDialogsProps) {
               close()
             }}
           />
-          {workspaceUri ? (
-            <ProjectContextDialog
-              open={active === 'project-context'}
-              onOpenChange={setOpen('project-context')}
-              workspaceUri={workspaceUri}
-              db={db}
-            />
-          ) : null}
         </>
       ) : null}
       <MultimodalCaptureDialog
