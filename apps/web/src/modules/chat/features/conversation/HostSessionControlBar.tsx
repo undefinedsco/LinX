@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, GitFork, Lock, Zap } from 'lucide-react'
+import { AlertCircle, GitFork, Lock, ShieldCheck, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import type { HostSessionSuperAgentState } from '../../data/host-session-api'
 import {
   HOST_HARNESS_READONLY_SEND_MESSAGE,
   type HostHarnessContinuationError,
@@ -226,5 +227,108 @@ export function HostSessionSendChoiceCard({
         </div>
       </div>
     </div>
+  )
+}
+
+export interface HostSessionSuperAgentControlProps {
+  resumable: boolean
+  superagent?: HostSessionSuperAgentState | null
+  pendingAction?: 'promote' | 'demote' | null
+  onPromote: () => void
+  onDemote: () => void
+  className?: string
+}
+
+const ALIGNMENT_LABEL: Record<HostSessionSuperAgentState['alignmentStatus'], string> = {
+  aligned: '已对齐',
+  queued: '对齐排队中',
+  pending: '待对齐',
+  failed: '对齐失败',
+}
+
+/**
+ * Declarative promote / re-align / demote control rendered strictly on host
+ * harness sessions (never on built-in `__secretary__` or custom user assistants).
+ * Purely capability-driven by `resumable` — zero harness branching.
+ */
+export function HostSessionSuperAgentControl({
+  resumable,
+  superagent,
+  pendingAction = null,
+  onPromote,
+  onDemote,
+  className,
+}: HostSessionSuperAgentControlProps) {
+  const isPromoted = superagent?.status === 'promoted'
+  const busy = pendingAction !== null
+
+  if (isPromoted && superagent) {
+    const statusLabel = ALIGNMENT_LABEL[superagent.alignmentStatus] ?? '已对齐'
+    const tooltip = [
+      `SuperAgent · ${statusLabel}`,
+      superagent.authorityRoot ? `Pod: ${superagent.authorityRoot}` : '',
+      superagent.alignmentError ? `错误: ${superagent.alignmentError}` : '',
+    ].filter(Boolean).join('\n')
+
+    return (
+      <div
+        data-testid="host-session-superagent-control"
+        data-state="promoted"
+        data-alignment={superagent.alignmentStatus}
+        className={cn('inline-flex shrink-0 items-center gap-1', className)}
+      >
+        <span
+          title={tooltip}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none',
+            superagent.alignmentStatus === 'failed'
+              ? 'border-destructive/40 bg-destructive/10 text-destructive'
+              : 'border-primary/30 bg-primary/10 text-primary',
+          )}
+        >
+          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">SuperAgent · {statusLabel}</span>
+          <span className="sm:hidden">SA</span>
+        </span>
+        <button
+          type="button"
+          data-testid="host-session-realign-button"
+          disabled={busy || !resumable}
+          onClick={onPromote}
+          title="重新向此会话注入 Pod 权威对齐上下文"
+          className="hidden rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50 sm:inline-flex"
+        >
+          {pendingAction === 'promote' ? '对齐中…' : '重对齐'}
+        </button>
+        <button
+          type="button"
+          data-testid="host-session-demote-button"
+          disabled={busy}
+          onClick={onDemote}
+          title="取消 SuperAgent 晋升"
+          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
+        >
+          {pendingAction === 'demote' ? '取消中…' : '降级'}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      data-testid="host-session-promote-button"
+      disabled={busy || !resumable}
+      onClick={onPromote}
+      title={resumable ? '晋升为 Pod 权威对齐的 SuperAgent' : '仅支持只读，无法晋升为 SuperAgent'}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 rounded-full border border-border/80 bg-background px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50',
+        className,
+      )}
+    >
+      <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span className="hidden sm:inline">{pendingAction === 'promote' ? '晋升中…' : '晋升'}</span>
+      <span className="sm:hidden">{pendingAction === 'promote' ? '…' : '晋升'}</span>
+    </button>
   )
 }

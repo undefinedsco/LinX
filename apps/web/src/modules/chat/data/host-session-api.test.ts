@@ -8,11 +8,13 @@ import {
   HostSessionOfflineError,
   HostSessionStartError,
   clearHostSessionMessagesCacheForTests,
+  demoteHostSession,
   deriveHostHarnessCapabilities,
   listHostSessions,
   listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
   mergeHostSessionMessages,
+  promoteHostSession,
   readCachedHostSessionMessages,
   readHostSessionMessages,
   startHostSession,
@@ -346,5 +348,65 @@ describe('host-session-api', () => {
       code: 'invalid_request',
       message: 'cwd 无效',
     })
+  })
+
+  it('calls promoteHostSession and demoteHostSession with Pod header and parses superagent state', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        ok: true,
+        superagent: {
+          resourceId: 'sa_1234.ttl',
+          sessionKey: 'hs_codex_1',
+          role: 'superagent',
+          status: 'promoted',
+          alignmentStatus: 'aligned',
+          authorityRoot: POD_URL,
+          promotedAt: '2027-01-01T10:00:00.000Z',
+        },
+        alignment: { status: 'aligned', replyText: 'OK' },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        ok: true,
+        superagent: {
+          resourceId: 'sa_1234.ttl',
+          sessionKey: 'hs_codex_1',
+          role: 'superagent',
+          status: 'demoted',
+          alignmentStatus: 'aligned',
+          authorityRoot: POD_URL,
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        error: 'session_not_promotable',
+        message: 'readonly session',
+      }, 400))
+
+    const promoted = await promoteHostSession(GATEWAY, { fetch: fetchMock }, POD_URL, 'hs_codex_1', { model: 'gpt-6-luna' })
+    expect(promoted.ok).toBe(true)
+    expect(promoted.superagent?.status).toBe('promoted')
+    expect(promoted.superagent?.alignmentStatus).toBe('aligned')
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      `${GATEWAY}/api/host-sessions/hs_codex_1/promote`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Xpod-Pod-Url': POD_URL }),
+        body: JSON.stringify({ model: 'gpt-6-luna' }),
+      }),
+    )
+
+    const demoted = await demoteHostSession(GATEWAY, { fetch: fetchMock }, POD_URL, 'hs_codex_1')
+    expect(demoted.ok).toBe(true)
+    expect(demoted.superagent?.status).toBe('demoted')
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${GATEWAY}/api/host-sessions/hs_codex_1/demote`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Xpod-Pod-Url': POD_URL }),
+      }),
+    )
+
+    await expect(promoteHostSession(GATEWAY, { fetch: fetchMock }, POD_URL, 'hs_ro')).rejects.toThrow('readonly session')
   })
 })

@@ -182,4 +182,11 @@ describe('secretary-skills', () => {
     expect(section).not.toContain('solid-modeling')
     expect(section).not.toContain('xpod-componentsjs')
   })
+
+  it('uses xpod CLI instructions when runtimeSurface is host-cli', () => {
+    const section = formatSecretarySkillsPromptSection({ podBaseUrl: POD, runtimeSurface: 'host-cli' })
+    expect(section).toContain('xpod get <url>')
+    expect(section).toContain('xpod put <url> --from <file> --if-match <etag>')
+    expect(section).not.toContain('pod_read_file')
+  })
 })
