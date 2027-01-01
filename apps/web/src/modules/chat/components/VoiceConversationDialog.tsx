@@ -15,10 +15,15 @@ import {
   formatVoiceModeLabel,
   formatVoiceRouteLabel,
   getNativeVoiceBridge,
+  notifyNativeVoiceDialogOpened,
   subscribeNativeVoiceEvents,
   type NativeVoiceStatusSnapshot,
   type VoiceCaptureMode,
 } from '@/lib/pwa/native-voice-bridge'
+import {
+  useNativeVoiceGatewayConfigSync,
+  type NativeVoiceGatewayConfigSyncOptions,
+} from '@/modules/voice/app/use-native-voice-gateway-autoconfig'
 import { markdownToSpeechText, speakText } from '../domain/speech-output'
 
 const MAX_NATIVE_TTS_CHARS = 500
@@ -72,6 +77,7 @@ export interface VoiceConversationDialogProps {
   onSend: (text: string) => Promise<void>
   assistantText: string
   isGenerating: boolean
+  nativeGatewayAuth?: Omit<NativeVoiceGatewayConfigSyncOptions, 'active'>
 }
 
 export function VoiceConversationDialog(props: VoiceConversationDialogProps) {
@@ -94,6 +100,15 @@ export function VoiceConversationDialog(props: VoiceConversationDialogProps) {
 
   const nativeBridge = useMemo(() => (props.open || typeof window !== 'undefined' ? getNativeVoiceBridge() : null), [props.open])
   const hasNativeBridge = nativeBridge !== null
+
+  useNativeVoiceGatewayConfigSync({
+    isLoggedIn: props.nativeGatewayAuth?.isLoggedIn ?? false,
+    sessionFetch: props.nativeGatewayAuth?.sessionFetch,
+    gatewayBaseUrl: props.nativeGatewayAuth?.gatewayBaseUrl ?? null,
+    byokModels: props.nativeGatewayAuth?.byokModels,
+    active: props.open,
+    refreshLeadMs: props.nativeGatewayAuth?.refreshLeadMs,
+  })
 
   const [listening, setListening] = useState(false)
   const [sending, setSending] = useState(false)
@@ -158,6 +173,7 @@ export function VoiceConversationDialog(props: VoiceConversationDialogProps) {
   // Native bridge lifecycle & event subscription.
   useEffect(() => {
     if (!nativeBridge || !props.open) return undefined
+    notifyNativeVoiceDialogOpened()
     const unsubscribe = subscribeNativeVoiceEvents((event) => {
       setNativeStatus(event.status)
       setSpeaking(event.status.playing)

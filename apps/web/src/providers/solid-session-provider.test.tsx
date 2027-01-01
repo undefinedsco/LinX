@@ -90,6 +90,7 @@ describe('resolveIncomingRedirectHandling', () => {
 describe('SolidSessionProvider session expiry events', () => {
   afterEach(() => {
     mockSessionEvents.removeAllListeners()
+    delete (window as unknown as Record<string, unknown>).LinxVoice
   })
 
   it('classifies terminal auth expiry errors without false positives on transient errors', () => {
@@ -168,5 +169,39 @@ describe('SolidSessionProvider session expiry events', () => {
     } finally {
       window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
     }
+  })
+
+  it('clears native voice gateway auth on EVENTS.LOGOUT and EVENTS.SESSION_EXPIRED', async () => {
+    const clearGatewayAuth = vi.fn(() => JSON.stringify({ mode: 'idle', hasAuthToken: false }))
+    const noop = () => JSON.stringify({ mode: 'idle' })
+    ;(window as unknown as Record<string, unknown>).LinxVoice = {
+      getStatus: noop,
+      setMode: noop,
+      startDefault: noop,
+      stop: noop,
+      beginPushToTalk: noop,
+      endPushToTalk: noop,
+      configureGateway: noop,
+      clearGatewayAuth,
+      speak: noop,
+      stopSpeaking: noop,
+    }
+
+    render(
+      <SolidSessionProvider restorePreviousSession={false}>
+        <div>child</div>
+      </SolidSessionProvider>,
+    )
+
+    await waitFor(() => {
+      expect(mockSessionEvents.listenerCount('logout')).toBeGreaterThan(0)
+    })
+
+    act(() => {
+      mockSessionEvents.emit('logout')
+      mockSessionEvents.emit('sessionExpired')
+    })
+
+    expect(clearGatewayAuth).toHaveBeenCalledTimes(2)
   })
 })
