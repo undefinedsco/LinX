@@ -429,7 +429,7 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
       const firstRow = inviteDialog.locator('[data-testid^="invite-row-"]').first()
       await expect(firstRow).toBeVisible({ timeout: 10_000 })
       await expect(firstRow.getByLabel('免审批直入')).toBeVisible()
-      await expect(firstRow.getByLabel('允许携带 AI 助手')).toBeVisible()
+      await expect(firstRow.getByLabel('允许携带 AI 助手')).toHaveCount(0)
       await expect(firstRow).toContainText(/(7天|永久有效)/)
 
       // ── Stage 4: Owner self-visit guard (memberCount must NOT inflate) ──────
@@ -508,11 +508,6 @@ test.describe('Track L: Group chat & Option B invite-link acceptance (real local
         if (observedRedeemStatus !== null) return 'redeemed'
         const joinBtn = bob.getByRole('button', { name: '立即加入群聊' })
         if (await joinBtn.isVisible().catch(() => false)) {
-          // Ensure AI assistant checkbox stays unchecked (bringSuperAgent: false).
-          const checkbox = bob.getByRole('checkbox')
-          if (await checkbox.isVisible().catch(() => false) && await checkbox.isChecked().catch(() => false)) {
-            await checkbox.uncheck()
-          }
           if (await joinBtn.isEnabled().catch(() => false)) {
             await joinBtn.click()
           }

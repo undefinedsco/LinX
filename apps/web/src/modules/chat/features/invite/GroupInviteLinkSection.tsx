@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -214,7 +213,6 @@ export function GroupInviteLinkSection({
   const [joinMode, setJoinMode] = useState<InviteJoinMode>('auto_grant')
   const [expiresInSeconds, setExpiresInSeconds] = useState<number>(INVITE_EXPIRY_OPTIONS[2].seconds)
   const [maxUses, setMaxUses] = useState<number>(INVITE_MAX_USES_OPTIONS[2])
-  const [allowSuperAgentJoin, setAllowSuperAgentJoin] = useState(true)
   const [showOptions, setShowOptions] = useState(false)
 
   const [invites, setInvites] = useState<RoomInviteRecord[]>([])
@@ -304,7 +302,8 @@ export function GroupInviteLinkSection({
         input: {
           roomName,
           joinMode,
-          allowSuperAgentJoin,
+          // An assistant in a group is not woken yet, so nobody is offered to bring one.
+          allowSuperAgentJoin: false,
           expiresInSeconds,
           maxUses,
           storageBinding: storageBinding ?? podBaseUrl,
@@ -403,11 +402,9 @@ export function GroupInviteLinkSection({
     selectedExpiryLabel,
     `${maxUses}人`,
     joinMode === 'auto_grant' ? '免审批' : '需审批',
-    allowSuperAgentJoin ? '可携助手' : '仅真人',
   ].join(' · ')
   const isDefaultOptions = (
     joinMode === 'auto_grant'
-    && allowSuperAgentJoin
     && expiresInSeconds === INVITE_EXPIRY_OPTIONS[2].seconds
     && maxUses === INVITE_MAX_USES_OPTIONS[2]
   )
@@ -539,18 +536,6 @@ export function GroupInviteLinkSection({
                       ))}
                     </div>
                   </div>
-
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <div>
-                      <p className="text-sm font-medium text-foreground">允许携带 AI 助手</p>
-                      <p className="text-[11px] text-muted-foreground">允许受邀者将自己的 AI 助手一并拉入群聊。</p>
-                    </div>
-                    <Switch
-                      aria-label="允许携带 AI 助手"
-                      checked={allowSuperAgentJoin}
-                      onCheckedChange={setAllowSuperAgentJoin}
-                    />
-                  </div>
                 </div>
               ) : null}
             </div>
@@ -676,16 +661,6 @@ export function GroupInviteLinkSection({
                             )}
                             <span className="sr-only">{joinLabel}</span>
                           </span>
-                          {invite.allowSuperAgentJoin ? (
-                            <span
-                              title="允许携带 AI 助手"
-                              aria-label="允许携带 AI 助手"
-                              className="inline-flex items-center"
-                            >
-                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="sr-only">允许携带 AI 助手</span>
-                            </span>
-                          ) : null}
                           <span
                             title={formatExpiry(invite.expiresAt)}
                             aria-label={formatExpiry(invite.expiresAt)}

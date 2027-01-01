@@ -21,13 +21,10 @@ import { usePwaEnvironment } from '@/lib/pwa/pwa-runtime'
 import { PwaGuideDialog } from '@/modules/layout/PwaGuideDialog'
 import { useOidcConnect } from '@/modules/login/hooks/use-oidc-connect'
 import { setPendingPostLoginPath } from '@/modules/login/login-utils'
-import { agentResource } from '@undefineds.co/models'
-import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { useSession } from '@/providers/solid-session-context'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
-import { LINX_DEFAULT_SECRETARY, chatCollection } from '../../collections'
-import { agentCollection } from '../../contacts-port'
+import { chatCollection } from '../../collections'
 import { useChatStore } from '../../store'
 import { readMatrixRoomId } from '../../data/matrix-service'
 import { rememberSharedRoom, setPendingSharedRoomJoin, sharedRoomIndexFromChat } from '../../data/shared-room-index'
@@ -133,48 +130,18 @@ function buildAbsoluteInviteUrl(token: string, rawIssuer?: string): string {
   return `https://linx.undefineds.co${path}`
 }
 
-function resolveUserSuperAgent(podBaseUrl: string | null): {
-  kind: 'superagent'
-  agentUri: string
-  displayName?: string
-} | null {
-  try {
-    const secretary = agentCollection.get(LINX_DEFAULT_SECRETARY.agentId) as { id?: string; name?: string } | undefined
-    const candidate = secretary ?? (Array.from(agentCollection.state?.values?.() ?? [])[0] as { id?: string; name?: string } | undefined)
-    const rawId = candidate?.id?.trim()
-    const displayName = typeof candidate?.name === 'string' && candidate.name.trim() ? candidate.name.trim() : undefined
-
-    if (rawId && /^https?:\/\//i.test(rawId)) {
-      return { kind: 'superagent', agentUri: rawId, ...(displayName ? { displayName } : {}) }
-    }
-    if (podBaseUrl) {
-      const relativeId = rawId || agentResource.buildId({ id: LINX_DEFAULT_SECRETARY.agentId })
-      const base = podBaseUrl.endsWith('/') ? podBaseUrl : `${podBaseUrl}/`
-      const resolved = new URL(relativeId.replace(/^\/+/, ''), base).toString()
-      return { kind: 'superagent', agentUri: resolved, ...(displayName ? { displayName } : {}) }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 function AuthenticatedJoinControls({
   normalizedToken,
   issuerOrigin,
   preview,
   joinState,
   setJoinState,
-  bringSuperAgent,
-  setBringSuperAgent,
 }: {
   normalizedToken: string | null
   issuerOrigin: string
   preview: PublicInvitePreview
   joinState: JoinState
   setJoinState: (state: JoinState) => void
-  bringSuperAgent: boolean
-  setBringSuperAgent: (checked: boolean) => void
 }) {
   const navigate = useNavigate()
   const { session } = useSession()
@@ -183,9 +150,6 @@ function AuthenticatedJoinControls({
   const selectChat = useChatStore((state) => state.selectChat)
   const chatQuery = useLiveQuery(chatCollection)
   const chatRows = (chatQuery.data ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>
-  const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
-  const superAgent = useMemo(() => resolveUserSuperAgent(podBaseUrl), [podBaseUrl])
-  const superAgentAvailable = Boolean(superAgent)
   const [accessWaitExpired, setAccessWaitExpired] = useState(false)
   const waitingForMatrixAccess = !matrixAccess
     && !accessWaitExpired
@@ -213,10 +177,6 @@ function AuthenticatedJoinControls({
   matrixAccessRef.current = matrixAccess
   const chatRowsRef = useRef(chatRows)
   chatRowsRef.current = chatRows
-  const bringSuperAgentRef = useRef(bringSuperAgent)
-  bringSuperAgentRef.current = bringSuperAgent
-  const superAgentRef = useRef(superAgent)
-  superAgentRef.current = superAgent
   const dbReadyRef = useRef(Boolean(db && dbStatus === 'ready'))
   dbReadyRef.current = Boolean(db && dbStatus === 'ready')
 
@@ -249,13 +209,9 @@ function AuthenticatedJoinControls({
 
       if (!mountedRef.current) return
 
-      const selectedSuperAgent = preview.allowSuperAgentJoin && bringSuperAgentRef.current
-        ? superAgentRef.current
-        : null
       const result = await redeemRoomInvite({
         issuerOrigin,
         token: normalizedToken,
-        input: selectedSuperAgent ? { bringSuperAgent: selectedSuperAgent } : undefined,
         access,
         sessionFetch: sessionFetchRef.current,
       })
@@ -385,28 +341,6 @@ function AuthenticatedJoinControls({
 
   return (
     <div className="space-y-3">
-      {preview.allowSuperAgentJoin ? (
-        <label
-          className={`flex min-h-11 items-center gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-xs ${
-            superAgentAvailable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-          }`}
-        >
-          <input
-            type="checkbox"
-            checked={superAgentAvailable && bringSuperAgent}
-            disabled={!superAgentAvailable}
-            onChange={(event) => setBringSuperAgent(event.target.checked)}
-            className="h-4 w-4 rounded border-border accent-primary disabled:cursor-not-allowed"
-          />
-          <span className="text-foreground">
-            同时携带我的 AI 助手加入群聊
-            {!superAgentAvailable ? (
-              <span className="ml-1 text-[11px] text-muted-foreground">（尚未就绪）</span>
-            ) : null}
-          </span>
-        </label>
-      ) : null}
-
       {joinState.kind === 'error' ? (
         <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {joinState.message}
@@ -452,7 +386,6 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
 
   const [previewState, setPreviewState] = useState<PreviewState>({ kind: 'loading' })
   const [joinState, setJoinState] = useState<JoinState>({ kind: 'idle' })
-  const [bringSuperAgent, setBringSuperAgent] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [customSpaceUrl, setCustomSpaceUrl] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
@@ -648,8 +581,6 @@ export function InviteLandingPage({ token, issuer }: InviteLandingPageProps) {
                   preview={preview}
                   joinState={joinState}
                   setJoinState={setJoinState}
-                  bringSuperAgent={bringSuperAgent}
-                  setBringSuperAgent={setBringSuperAgent}
                 />
               ) : (
                 <div className="space-y-3">

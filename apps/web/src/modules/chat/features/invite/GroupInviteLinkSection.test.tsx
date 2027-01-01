@@ -91,7 +91,7 @@ describe('GroupInviteLinkSection', () => {
     await waitFor(() => expect(mocks.listRoomInvites).toHaveBeenCalledTimes(1))
 
     // Options start collapsed with compact default summary
-    expect(screen.getByText('默认：7天 · 20人 · 免审批 · 可携助手')).toBeInTheDocument()
+    expect(screen.getByText('默认：7天 · 20人 · 免审批')).toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: '持链接直接进群（免审批）' })).not.toBeInTheDocument()
 
     // Expand options
@@ -111,7 +111,7 @@ describe('GroupInviteLinkSection', () => {
           joinMode: 'auto_grant',
           expiresInSeconds: 86400,
           maxUses: 20,
-          allowSuperAgentJoin: true,
+          allowSuperAgentJoin: false,
           storageBinding: 'https://pod.example/alice/',
         }),
       }),
@@ -160,7 +160,7 @@ describe('GroupInviteLinkSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '自定义设置' }))
     fireEvent.click(screen.getByRole('switch', { name: '持链接直接进群（免审批）' }))
-    fireEvent.click(screen.getByRole('switch', { name: '允许携带 AI 助手' }))
+    expect(screen.queryByText(/AI 助手/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '1 次' }))
     fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
 
@@ -197,8 +197,7 @@ describe('GroupInviteLinkSection', () => {
 
     try {
       render(<GroupInviteLinkSection roomId="!room:example" roomName="分享群" defaultOpen />)
-      expect(await screen.findByLabelText('允许携带 AI 助手')).toBeInTheDocument()
-      expect(screen.getByLabelText('永久有效')).toBeInTheDocument()
+      expect(await screen.findByLabelText('永久有效')).toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: '分享' }))
       await waitFor(() => expect(shareMock).toHaveBeenCalledWith(expect.objectContaining({

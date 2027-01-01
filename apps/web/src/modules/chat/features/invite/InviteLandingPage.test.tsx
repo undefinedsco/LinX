@@ -14,9 +14,7 @@ const mocks = vi.hoisted(() => ({
   sessionFetch: vi.fn(),
   db: {} as unknown,
   dbStatus: 'ready' as 'ready' | 'initializing' | 'idle' | 'error',
-  podBaseUrl: 'https://pod.example/bob/' as string | null,
   chatRows: [] as Array<{ id: string; metadata?: Record<string, unknown> | null }>,
-  secretaryAgent: { id: 'https://pod.example/bob/.data/agents/__secretary__#this', name: 'LinX 助手' } as { id: string; name?: string } | undefined,
   matrixAccess: null as null | {
     get: () => unknown
     authorize: ReturnType<typeof vi.fn>
@@ -38,10 +36,6 @@ vi.mock('@tanstack/react-db', async (importOriginal) => {
 
 vi.mock('@/providers/solid-database-provider', () => ({
   useSolidDatabase: () => ({ db: mocks.db, status: mocks.dbStatus }),
-}))
-
-vi.mock('@/lib/data/current-pod-base', () => ({
-  resolveCurrentPodBaseUrl: () => mocks.podBaseUrl,
 }))
 
 vi.mock('@/providers/solid-session-context', () => ({
@@ -90,13 +84,6 @@ vi.mock('@/modules/layout/PwaGuideDialog', () => ({
 vi.mock('../../collections', () => ({
   LINX_DEFAULT_SECRETARY: { agentId: '__secretary__' },
   chatCollection: {},
-}))
-
-vi.mock('../../contacts-port', () => ({
-  agentCollection: {
-    get: () => mocks.secretaryAgent,
-    state: { values: () => (mocks.secretaryAgent ? [mocks.secretaryAgent] : []) },
-  },
 }))
 
 vi.mock('../../store', () => ({
@@ -156,9 +143,7 @@ describe('InviteLandingPage', () => {
     mocks.isMobile = false
     mocks.db = {}
     mocks.dbStatus = 'ready'
-    mocks.podBaseUrl = 'https://pod.example/bob/'
     mocks.chatRows = []
-    mocks.secretaryAgent = { id: 'https://pod.example/bob/.data/agents/__secretary__#this', name: 'LinX 助手' }
     mocks.matrixAccess = null
     mocks.fetchPublicInvitePreview.mockResolvedValue(basePreview)
     mocks.connect.mockResolvedValue(undefined)
@@ -250,20 +235,14 @@ describe('InviteLandingPage', () => {
     render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
     await screen.findByText('设计评审群')
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '同时携带我的 AI 助手加入群聊' }))
+    // Nobody is offered to bring an assistant until the group can wake it.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
 
     await waitFor(() => {
       expect(mocks.redeemRoomInvite).toHaveBeenCalledWith(expect.objectContaining({
         issuerOrigin: 'https://id.undefineds.co',
         token: 'tok_hello',
-        input: {
-          bringSuperAgent: {
-            kind: 'superagent',
-            agentUri: 'https://pod.example/bob/.data/agents/__secretary__#this',
-            displayName: 'LinX 助手',
-          },
-        },
       }))
       expect(mocks.rememberSharedRoom).toHaveBeenCalledTimes(1)
       expect(mocks.selectChat).toHaveBeenCalledWith('local-shared-chat-1')
@@ -272,10 +251,8 @@ describe('InviteLandingPage', () => {
     })
   })
 
-  it('disables SuperAgent checkbox when unavailable and deduplicates existing owner rooms', async () => {
+  it('opens the existing chat when the person already has the room', async () => {
     mocks.isLoggedIn = true
-    mocks.secretaryAgent = undefined
-    mocks.podBaseUrl = null
     mocks.chatRows = [{
       id: 'existing-owner-chat',
       metadata: { protocols: { matrix: { roomId: '!room:example' } } },
@@ -294,14 +271,10 @@ describe('InviteLandingPage', () => {
     render(<InviteLandingPage token="tok_hello" issuer="https://id.undefineds.co" />)
     await screen.findByText('设计评审群')
 
-    const checkbox = screen.getByRole('checkbox', { name: /同时携带我的 AI 助手加入群聊/ })
-    expect(checkbox).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: '立即加入群聊' }))
 
     await waitFor(() => {
-      expect(mocks.redeemRoomInvite).toHaveBeenCalledWith(expect.objectContaining({
-        input: undefined,
-      }))
+      expect(mocks.redeemRoomInvite).toHaveBeenCalledTimes(1)
       expect(mocks.rememberSharedRoom).not.toHaveBeenCalled()
       expect(mocks.selectChat).toHaveBeenCalledWith('existing-owner-chat')
       expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$microAppId', params: { microAppId: 'chat' } })
