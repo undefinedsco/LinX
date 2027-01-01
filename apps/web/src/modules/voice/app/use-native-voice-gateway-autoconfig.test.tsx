@@ -314,4 +314,120 @@ describe('useNativeVoiceGatewayConfigSync', () => {
     await flushMicrotasks()
     expect(sessionFetch).not.toHaveBeenCalled()
   })
+
+  it('clears cached token immediately and never leaks Account A token when gatewayBaseUrl switches (even on 404/500)', async () => {
+    const { proxy, configs } = makeNativeProxy()
+    ;(window as unknown as Record<string, unknown>).LinxVoice = proxy
+
+    const tokenA = 'xpod_inv_v1.account-a-token'
+    const sessionFetch = vi.fn<typeof fetch>()
+      // Account A returns baseUrl: null so fallback uses gatewayBaseUrl.
+      .mockResolvedValueOnce(tokenResponse(tokenA, '2027-01-01T00:10:00.000Z', { baseUrl: null }))
+      .mockResolvedValueOnce(new Response('not found', { status: 404 }))
+      .mockResolvedValueOnce(new Response('server error', { status: 500 }))
+
+    const { rerender } = renderHook(
+      (props: { gatewayBaseUrl: string; byokModels?: Array<{ id: string; capabilities: string[]; enabled: boolean }> }) => (
+        useNativeVoiceGatewayConfigSync({
+          isLoggedIn: true,
+          sessionFetch,
+          gatewayBaseUrl: props.gatewayBaseUrl,
+          byokModels: props.byokModels,
+        })
+      ),
+      { initialProps: { gatewayBaseUrl: 'https://gw-a.example' } },
+    )
+    await flushMicrotasks()
+
+    expect(configs).toEqual([expect.objectContaining({ baseUrl: 'https://gw-a.example', authToken: tokenA })])
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(0)
+
+    // Switch to gateway B (returns 404): must immediately clear A's token once (no recursion)
+    // and NEVER call configureGateway with tokenA + gw-b.example.
+    rerender({ gatewayBaseUrl: 'https://gw-b.example' })
+    await flushMicrotasks()
+
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(1)
+    expect(configs).toHaveLength(1)
+    expect(configs.some((entry) => entry.baseUrl === 'https://gw-b.example' && entry.authToken === tokenA)).toBe(false)
+
+    // Even if prefs/BYOK change while on gateway B, Account A's token must never be re-applied.
+    rerender({
+      gatewayBaseUrl: 'https://gw-b.example',
+      byokModels: [{ id: 'byok/stt-b', capabilities: ['speech_recognition'], enabled: true }],
+    })
+    act(() => {
+      useVoicePrefsStore.getState().setTtsVoice('nova')
+    })
+    await flushMicrotasks()
+
+    expect(configs).toHaveLength(1)
+
+    // Switch to gateway C (returns 500): clears again, still never leaks tokenA.
+    rerender({ gatewayBaseUrl: 'https://gw-c.example' })
+    await flushMicrotasks()
+
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(2)
+    expect(configs).toHaveLength(1)
+  })
+
+  it('clears Account A token and fetches fresh token with Account B sessionFetch without listener loops', async () => {
+    const { proxy, configs } = makeNativeProxy()
+    ;(window as unknown as Record<string, unknown>).LinxVoice = proxy
+
+    const tokenA = 'xpod_inv_v1.fetch-a-token'
+    const tokenB = 'xpod_inv_v1.fetch-b-token'
+    const fetchA = vi.fn<typeof fetch>().mockResolvedValue(
+      tokenResponse(tokenA, '2027-01-01T00:10:00.000Z', { baseUrl: null }),
+    )
+    const fetchB = vi.fn<typeof fetch>().mockResolvedValue(
+      tokenResponse(tokenB, '2027-01-01T00:10:00.000Z', { baseUrl: null }),
+    )
+
+    const { rerender } = renderHook(
+      (props: { sessionFetch: typeof fetch }) => useNativeVoiceGatewayConfigSync({
+        isLoggedIn: true,
+        sessionFetch: props.sessionFetch,
+        gatewayBaseUrl: 'https://gw.example',
+      }),
+      { initialProps: { sessionFetch: fetchA } },
+    )
+    await flushMicrotasks()
+
+    expect(fetchA).toHaveBeenCalledTimes(1)
+    expect(configs).toHaveLength(1)
+    expect(configs[0]).toMatchObject({ baseUrl: 'https://gw.example', authToken: tokenA })
+
+    // Switch sessionFetch while isLoggedIn stays true.
+    rerender({ sessionFetch: fetchB })
+    await flushMicrotasks()
+
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(1)
+    expect(fetchB).toHaveBeenCalledTimes(1)
+    expect(configs).toHaveLength(2)
+    expect(configs[1]).toMatchObject({ baseUrl: 'https://gw.example', authToken: tokenB })
+  })
+
+  it('does not schedule a tight retry loop when server returns an already-expired expiresAt', async () => {
+    const { proxy } = makeNativeProxy()
+    ;(window as unknown as Record<string, unknown>).LinxVoice = proxy
+
+    const sessionFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      tokenResponse('xpod_inv_v1.expired-clock-skew', '2026-12-31T23:59:00.000Z'),
+    )
+
+    renderHook(() => useNativeVoiceGatewayConfigSync({
+      isLoggedIn: true,
+      sessionFetch,
+      gatewayBaseUrl: 'https://gw.example',
+    }))
+    await flushMicrotasks()
+
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+  })
 })

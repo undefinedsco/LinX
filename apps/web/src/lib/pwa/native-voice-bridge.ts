@@ -397,6 +397,9 @@ export function computeNativeVoiceRefreshDelayMs(
 ): number | null {
   const expiresMs = Date.parse(expiresAt)
   if (!Number.isFinite(expiresMs)) return null
+  // Avoid unbounded 5s retry loops when server clock skew returns an already-expired token;
+  // wait for the next explicit dialog open or auth change instead.
+  if (expiresMs <= nowMs) return null
   return Math.max(NATIVE_VOICE_MIN_REFRESH_DELAY_MS, expiresMs - nowMs - leadMs)
 }
 

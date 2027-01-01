@@ -63,6 +63,21 @@ function isCachedTokenFresh(
   return expiresMs - nowMs > leadMs
 }
 
+interface ScopedCachedAudioToken {
+  data: NativeVoiceAudioTokenResponse
+  sessionFetch: typeof fetch
+  gatewayBaseUrl: string
+}
+
+function isTokenScopeMatching(
+  cached: ScopedCachedAudioToken | null,
+  sessionFetch: typeof fetch | null | undefined,
+  normalizedGatewayBaseUrl: string | null,
+): cached is ScopedCachedAudioToken {
+  if (!cached || !sessionFetch || !normalizedGatewayBaseUrl) return false
+  return cached.sessionFetch === sessionFetch && cached.gatewayBaseUrl === normalizedGatewayBaseUrl
+}
+
 /**
  * Synchronizes short-lived `/api/ai/audio-token` credentials and resolved
  * STT/TTS model selection into `window.LinxVoice.configureGateway(...)`.
@@ -86,7 +101,13 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
   const ttsVoice = useVoicePrefsStore((state) => state.ttsVoice)
   const ttsFormat = useVoicePrefsStore((state) => state.ttsFormat)
 
-  const cachedTokenRef = useRef<NativeVoiceAudioTokenResponse | null>(null)
+  const normalizedGatewayBaseUrl = useMemo(
+    () => normalizeNativeVoiceGatewayBaseUrl(gatewayBaseUrl),
+    [gatewayBaseUrl],
+  )
+
+  const cachedTokenRef = useRef<ScopedCachedAudioToken | null>(null)
+  const activeScopeRef = useRef<{ sessionFetch: typeof fetch; gatewayBaseUrl: string } | null>(null)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -97,7 +118,7 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
   const latestRef = useRef({
     isLoggedIn,
     sessionFetch,
-    gatewayBaseUrl,
+    gatewayBaseUrl: normalizedGatewayBaseUrl,
     byokModels,
     sttModelId,
     ttsModelId,
@@ -108,7 +129,7 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
   latestRef.current = {
     isLoggedIn,
     sessionFetch,
-    gatewayBaseUrl,
+    gatewayBaseUrl: normalizedGatewayBaseUrl,
     byokModels,
     sttModelId,
     ttsModelId,
@@ -130,25 +151,33 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
     }
   }, [])
 
-  const applyGatewayConfig = useCallback((tokenData: NativeVoiceAudioTokenResponse) => {
+  const clearLocalAuthState = useCallback(() => {
+    generationRef.current += 1
+    cachedTokenRef.current = null
+    cancelPending()
+  }, [cancelPending])
+
+  const applyGatewayConfig = useCallback((scoped: ScopedCachedAudioToken) => {
     const bridge = getNativeVoiceBridge()
     if (!bridge) return
     const current = latestRef.current
-    const fallbackBase = normalizeNativeVoiceGatewayBaseUrl(current.gatewayBaseUrl)
-    const baseUrl = normalizeNativeVoiceGatewayBaseUrl(tokenData.baseUrl) ?? fallbackBase
+    if (!current.isLoggedIn || !isTokenScopeMatching(scoped, current.sessionFetch, current.gatewayBaseUrl)) {
+      return
+    }
+    const baseUrl = normalizeNativeVoiceGatewayBaseUrl(scoped.data.baseUrl) ?? scoped.gatewayBaseUrl
     if (!baseUrl) return
 
     const { sttModel, ttsModel } = resolveNativeVoiceModels({
       preferredSttModelId: current.sttModelId,
       preferredTtsModelId: current.ttsModelId,
       byokModels: current.byokModels,
-      defaultSttModel: tokenData.defaultSttModel,
-      defaultTtsModel: tokenData.defaultTtsModel,
+      defaultSttModel: scoped.data.defaultSttModel,
+      defaultTtsModel: scoped.data.defaultTtsModel,
     })
 
     bridge.configureGateway({
       baseUrl,
-      authToken: tokenData.token,
+      authToken: scoped.data.token,
       sttModel,
       ttsModel,
       ttsVoice: current.ttsVoice,
@@ -161,7 +190,9 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
   const fetchAndConfigure = useCallback(async () => {
     const bridge = getNativeVoiceBridge()
     const current = latestRef.current
-    if (!bridge || !current.isLoggedIn || !current.sessionFetch || !current.gatewayBaseUrl) {
+    const requestSessionFetch = current.sessionFetch
+    const requestGatewayBaseUrl = current.gatewayBaseUrl
+    if (!bridge || !current.isLoggedIn || !requestSessionFetch || !requestGatewayBaseUrl) {
       return
     }
 
@@ -172,18 +203,25 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
     abortControllerRef.current = controller
 
     const result = await requestNativeVoiceAudioToken({
-      gatewayBaseUrl: current.gatewayBaseUrl,
-      authFetch: current.sessionFetch,
+      gatewayBaseUrl: requestGatewayBaseUrl,
+      authFetch: requestSessionFetch,
       signal: controller.signal,
     })
 
-    if (!mountedRef.current || controller.signal.aborted || generationRef.current !== requestGeneration) {
+    const latest = latestRef.current
+    if (
+      !mountedRef.current
+      || controller.signal.aborted
+      || generationRef.current !== requestGeneration
+      || !latest.isLoggedIn
+      || latest.sessionFetch !== requestSessionFetch
+      || latest.gatewayBaseUrl !== requestGatewayBaseUrl
+    ) {
       return
     }
     abortControllerRef.current = null
 
     if (result.status === 'unauthorized') {
-      cachedTokenRef.current = null
       clearNativeVoiceGatewayAuth()
       return
     }
@@ -193,8 +231,13 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
       return
     }
 
-    cachedTokenRef.current = result.data
-    applyGatewayConfig(result.data)
+    const scoped: ScopedCachedAudioToken = {
+      data: result.data,
+      sessionFetch: requestSessionFetch,
+      gatewayBaseUrl: requestGatewayBaseUrl,
+    }
+    cachedTokenRef.current = scoped
+    applyGatewayConfig(scoped)
     scheduleRefreshRef.current(result.data.expiresAt)
   }, [applyGatewayConfig, cancelPending])
 
@@ -217,11 +260,9 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
 
   useEffect(() => {
     mountedRef.current = true
-    const unregisterClear = registerNativeVoiceAuthClearListener(() => {
-      generationRef.current += 1
-      cachedTokenRef.current = null
-      cancelPending()
-    })
+    // Listener only clears local state (never re-invokes clearNativeVoiceGatewayAuth)
+    // so external and internal clears cannot recurse.
+    const unregisterClear = registerNativeVoiceAuthClearListener(clearLocalAuthState)
     const unregisterOpen = listenToDialogOpenEvent
       ? registerNativeVoiceDialogOpenListener(() => {
         if (latestRef.current.isLoggedIn && latestRef.current.sessionFetch && latestRef.current.gatewayBaseUrl) {
@@ -231,59 +272,69 @@ export function useNativeVoiceGatewayConfigSync(options: NativeVoiceGatewayConfi
       : () => undefined
     return () => {
       mountedRef.current = false
-      generationRef.current += 1
       unregisterClear()
       unregisterOpen()
-      cancelPending()
-      cachedTokenRef.current = null
+      clearLocalAuthState()
     }
-  }, [cancelPending, fetchAndConfigure, listenToDialogOpenEvent])
+  }, [clearLocalAuthState, fetchAndConfigure, listenToDialogOpenEvent])
 
-  // Mint token on login / gateway URL change; clear native auth on logout transition.
+  // Mint token on login / scope switch; clear native auth immediately on logout or scope change.
   useEffect(() => {
     if (!isNativeVoiceBridgeAvailable()) return
 
-    const canAuthenticate = Boolean(isLoggedIn && sessionFetch && gatewayBaseUrl)
-    if (!canAuthenticate) {
-      if (wasAuthenticatedRef.current) {
+    const canAuthenticate = Boolean(isLoggedIn && sessionFetch && normalizedGatewayBaseUrl)
+    if (!canAuthenticate || !sessionFetch || !normalizedGatewayBaseUrl) {
+      if (wasAuthenticatedRef.current || activeScopeRef.current) {
         wasAuthenticatedRef.current = false
+        activeScopeRef.current = null
         clearNativeVoiceGatewayAuth()
       } else {
-        generationRef.current += 1
-        cachedTokenRef.current = null
-        cancelPending()
+        clearLocalAuthState()
       }
       return
     }
 
+    const previousScope = activeScopeRef.current
+    const scopeChanged = previousScope !== null && (
+      previousScope.sessionFetch !== sessionFetch
+      || previousScope.gatewayBaseUrl !== normalizedGatewayBaseUrl
+    )
+    activeScopeRef.current = { sessionFetch, gatewayBaseUrl: normalizedGatewayBaseUrl }
     wasAuthenticatedRef.current = true
+
+    if (scopeChanged) {
+      // Never retain or re-apply Account A's token against Account B's gateway/session.
+      clearNativeVoiceGatewayAuth()
+    }
     void fetchAndConfigure()
-  }, [cancelPending, fetchAndConfigure, gatewayBaseUrl, isLoggedIn, sessionFetch])
+  }, [clearLocalAuthState, fetchAndConfigure, isLoggedIn, normalizedGatewayBaseUrl, sessionFetch])
 
   // Refresh token whenever voice dialog opens.
   useEffect(() => {
     if (!isNativeVoiceBridgeAvailable()) return
     const becameActive = active && !wasActiveRef.current
     wasActiveRef.current = active
-    if (becameActive && isLoggedIn && sessionFetch && gatewayBaseUrl) {
+    if (becameActive && isLoggedIn && sessionFetch && normalizedGatewayBaseUrl) {
       void fetchAndConfigure()
     }
-  }, [active, fetchAndConfigure, gatewayBaseUrl, isLoggedIn, sessionFetch])
+  }, [active, fetchAndConfigure, isLoggedIn, normalizedGatewayBaseUrl, sessionFetch])
 
-  // Push updated model/voice/format immediately when prefs or BYOK models change.
+  // Push updated model/voice/format immediately when prefs or BYOK models change for the active scope.
   useEffect(() => {
-    if (!isNativeVoiceBridgeAvailable() || !isLoggedIn || !sessionFetch || !gatewayBaseUrl) return
+    if (!isNativeVoiceBridgeAvailable()) return
+    const current = latestRef.current
+    if (!current.isLoggedIn || !current.sessionFetch || !current.gatewayBaseUrl) return
     const cached = cachedTokenRef.current
-    if (isCachedTokenFresh(cached, refreshLeadMs)) {
+    if (
+      isTokenScopeMatching(cached, current.sessionFetch, current.gatewayBaseUrl)
+      && isCachedTokenFresh(cached.data, refreshLeadMs)
+    ) {
       applyGatewayConfig(cached)
     }
   }, [
     applyGatewayConfig,
     byokSignature,
-    gatewayBaseUrl,
-    isLoggedIn,
     refreshLeadMs,
-    sessionFetch,
     sttModelId,
     ttsFormat,
     ttsModelId,

@@ -259,10 +259,12 @@ describe('native-voice-bridge', () => {
     })
   })
 
-  it('computes token refresh delays with a safe floor and parses valid responses', () => {
+  it('computes token refresh delays with a safe floor, skips expired tokens, and parses valid responses', () => {
     const now = Date.parse('2027-01-01T00:00:00.000Z')
     expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:10:00.000Z', now, 60_000)).toBe(540_000)
     expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:00:30.000Z', now, 60_000)).toBe(5_000)
+    expect(computeNativeVoiceRefreshDelayMs('2027-01-01T00:00:00.000Z', now, 60_000)).toBeNull()
+    expect(computeNativeVoiceRefreshDelayMs('2026-12-31T23:59:00.000Z', now, 60_000)).toBeNull()
     expect(computeNativeVoiceRefreshDelayMs('not-a-date', now)).toBeNull()
 
     expect(parseNativeVoiceAudioTokenResponse({
