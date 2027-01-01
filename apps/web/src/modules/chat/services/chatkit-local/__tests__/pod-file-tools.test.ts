@@ -4,6 +4,7 @@ import {
   DRAFT_PENDING_NOTICE,
   executePodFileTool,
   isPodFileTool,
+  isWikiPage,
   podFileToolTarget,
   type PodFileToolContext,
 } from '../pod-file-tools'
@@ -45,6 +46,22 @@ describe('LinX file tools', () => {
     expect(files.stageAiDraft).toHaveBeenCalledWith({}, expect.objectContaining({ delegated: true }))
     expect(out).toContain('授权')
     expect(out).not.toContain('草稿')
+  })
+
+  it('keeps a wiki page at once, without asking, and leaves everything else to the person', async () => {
+    const { ctx, files } = context()
+    const out = await executePodFileTool('files_edit', { uri: 'wiki/老王.md', content: 'new' }, ctx)
+    expect(files.stageAiDraft).toHaveBeenCalledWith({}, expect.objectContaining({ delegated: true }))
+    expect(out).toContain('wiki 已更新')
+
+    expect(isWikiPage(`${POD}projects/linx/wiki/发布.md`, POD)).toBe(true)
+    for (const path of ['docs/wiki/a.md', 'wiki/data.ttl', 'wiki/..%2Fdocs/plan.md', 'projects/a/b/wiki/c.md']) {
+      expect(isWikiPage(`${POD}${path}`, POD)).toBe(false)
+    }
+    expect(isWikiPage('https://bob.example/wiki/a.md', POD)).toBe(false)
+    expect(isWikiPage(`${POD}wiki/a.md`, null)).toBe(false)
+    await executePodFileTool('files_edit', { uri: 'wiki/../docs/plan.md', content: 'new' }, ctx)
+    expect(files.stageAiDraft).toHaveBeenLastCalledWith({}, expect.objectContaining({ targetResourceUri: FILE, delegated: false }))
   })
 
   it('ignores revoked grants and grants elsewhere', async () => {

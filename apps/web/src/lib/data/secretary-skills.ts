@@ -1,5 +1,7 @@
 import type { SolidDatabase } from '@undefineds.co/models'
 import symphonySkillMarkdown from '../../../../../skills/symphony/SKILL.md?raw'
+import captureSkillMarkdown from '../../../../../skills/capture/SKILL.md?raw'
+import wikiSkillMarkdown from '../../../../../skills/wiki/SKILL.md?raw'
 import xpodCliSkillMarkdown from '../../../../../skills/xpod-cli/SKILL.md?raw'
 import { resolveCurrentPodBaseUrl } from './current-pod-base'
 import { agentHomePathFromResourceId, agentResourceId } from './resource-identity'
@@ -107,13 +109,15 @@ export function defineBuiltinSecretarySkill(content: string): BuiltinSecretarySk
 
 /**
  * Single source of truth for user-facing built-in Secretary product skills,
- * loaded directly from repo `skills/symphony/SKILL.md` and `skills/xpod-cli/SKILL.md`.
+ * loaded directly from repo `skills/<skill>/SKILL.md`.
  * Developer implementation skills (drizzle-solid, solid-modeling, xpod-componentsjs)
  * are deliberately excluded per docs/secretary/capability-contract.md.
  */
 export const BUILTIN_SECRETARY_SKILLS: readonly BuiltinSecretarySkill[] = Object.freeze([
   defineBuiltinSecretarySkill(symphonySkillMarkdown),
   defineBuiltinSecretarySkill(xpodCliSkillMarkdown),
+  defineBuiltinSecretarySkill(captureSkillMarkdown),
+  defineBuiltinSecretarySkill(wikiSkillMarkdown),
 ])
 
 export function isDefaultSecretaryAgentId(agentId: string | null | undefined): boolean {
@@ -348,9 +352,20 @@ export function formatSecretarySkillsPromptSection(params: {
     ? '以下是你已安装的内置产品技能摘要。当用户意图匹配某项技能时（例如 `$symphony`、`/symphony`、系统演进与控制记录，或通过 `xpod` CLI 检查/操作 Pod 资源），请先用 `xpod get <url>` 读取对应 `SKILL.md` 的完整说明，写回时使用 `xpod put <url> --from <file> --if-match <etag>`；普通问答无需预先读取全文：'
     : '以下是你已安装的内置产品技能摘要。当用户意图匹配某项技能时（例如 `$symphony`、`/symphony`、系统演进与控制记录，或通过 `xpod` CLI 检查/操作 Pod 资源），请先调用 `pod_read_file` 读取对应 `SKILL.md` 的完整说明，再按说明执行；普通问答无需预先读取全文：'
 
+  // capture and wiki are about every conversation, so waiting for a matching request would never load them.
+  const memoryInstruction = [
+    '',
+    '### 记住用户的事（每次对话都适用）',
+    '- 你记得的东西都在 wiki 里：个人的在 `wiki/`，目录是 `wiki/index.md`；项目的在 `projects/<项目>/wiki/`。',
+    '- 需要用户的背景时，先查 wiki 再回答，不要先问用户，也不要凭印象说。',
+    '- 用户说了以后还用得着的事（决定、偏好、纠正、承诺、日期、重要的人、计划等，包括用反问说出来的），先读 capture 和 wiki 两项技能，在这一轮就写进 wiki，不用先问，也不要让用户自己去记。',
+    '- 写成了才能说记住了。打招呼、一次性的指令和普通问答不用记。',
+  ]
+
   return [
     '## 内置技能（按需渐进加载）',
     loaderInstruction,
     ...lines,
+    ...memoryInstruction,
   ].join('\n')
 }

@@ -48,12 +48,12 @@ function createInMemoryPod() {
 const POD = 'https://alice.example/'
 
 describe('secretary-skills', () => {
-  it('loads symphony and xpod-cli directly from repo skills/*/SKILL.md and excludes developer skills', () => {
+  it('loads the built-in skills directly from repo skills/*/SKILL.md and excludes developer skills', () => {
     const repoRoot = path.resolve(__dirname, '../../../../../')
     const symphonyDisk = readFileSync(path.join(repoRoot, 'skills/symphony/SKILL.md'), 'utf8')
     const xpodCliDisk = readFileSync(path.join(repoRoot, 'skills/xpod-cli/SKILL.md'), 'utf8')
 
-    expect(BUILTIN_SECRETARY_SKILLS.map((skill) => skill.name)).toEqual(['symphony', 'xpod-cli'])
+    expect(BUILTIN_SECRETARY_SKILLS.map((skill) => skill.name)).toEqual(['symphony', 'xpod-cli', 'capture', 'wiki'])
     expect(BUILTIN_SECRETARY_SKILLS[0].content).toBe(symphonyDisk)
     expect(BUILTIN_SECRETARY_SKILLS[1].content).toBe(xpodCliDisk)
     expect(BUILTIN_SECRETARY_SKILLS[0].description).toContain('LinX Symphony control-plane skill')
@@ -87,7 +87,7 @@ describe('secretary-skills', () => {
       now: new Date('2026-12-30T00:00:00.000Z'),
     })
     expect(first).toEqual({
-      written: ['symphony', 'xpod-cli'],
+      written: ['symphony', 'xpod-cli', 'capture', 'wiki'],
       skippedUnchanged: [],
       skippedUserModified: [],
       manifestUpdated: true,
@@ -95,7 +95,7 @@ describe('secretary-skills', () => {
 
     const manifestUrl = `${POD}agents/__secretary__/${SECRETARY_SYSTEM_SKILLS_MANIFEST_PATH}`
     const manifest = JSON.parse(pod.files.get(manifestUrl)!.body)
-    expect(Object.keys(manifest.skills).sort()).toEqual(['symphony', 'xpod-cli'])
+    expect(Object.keys(manifest.skills).sort()).toEqual(['capture', 'symphony', 'wiki', 'xpod-cli'])
     expect(pod.files.get(agentsMdUrl)?.body).toBe('# My Custom Secretary Rules\n')
     expect(pod.files.get(customSkillUrl)?.body).toContain('name: my-custom')
 
@@ -107,7 +107,7 @@ describe('secretary-skills', () => {
     })
     expect(second).toEqual({
       written: [],
-      skippedUnchanged: ['symphony', 'xpod-cli'],
+      skippedUnchanged: ['symphony', 'xpod-cli', 'capture', 'wiki'],
       skippedUserModified: [],
       manifestUpdated: false,
     })
@@ -175,12 +175,20 @@ describe('secretary-skills', () => {
     expect(section).toContain(`${POD}agents/__secretary__/skills/xpod-cli/SKILL.md`)
     expect(section).toContain('pod_read_file')
     // Must stay progressive-disclosure (no 40KB body inlined).
-    expect(section.length).toBeLessThan(1500)
+    expect(section.length).toBeLessThan(3000)
     expect(section).not.toContain('## Core Loop')
     // Developer skills stay out of the Secretary prompt.
     expect(section).not.toContain('drizzle-solid')
     expect(section).not.toContain('solid-modeling')
     expect(section).not.toContain('xpod-componentsjs')
+  })
+
+  it('tells the assistant to keep and look up what matters in every conversation', () => {
+    const section = formatSecretarySkillsPromptSection({ podBaseUrl: POD })
+    expect(section).toContain(`${POD}agents/__secretary__/skills/capture/SKILL.md`)
+    expect(section).toContain(`${POD}agents/__secretary__/skills/wiki/SKILL.md`)
+    expect(section).toContain('每次对话都适用')
+    expect(section).toContain('wiki/index.md')
   })
 
   it('uses xpod CLI instructions when runtimeSurface is host-cli', () => {
