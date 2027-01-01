@@ -241,16 +241,70 @@ describe('HostSessionSuperAgentControl', () => {
     expect(screen.getByTestId('host-session-promote-button')).toBeDisabled()
   })
 
-  it('renders promoted state badge with realign and demote controls', () => {
+  it('renders promoted state badge for pending/aligned/queued/failed with roadmapUrl tooltip, realign, and demote controls', () => {
     const onPromote = vi.fn()
     const onDemote = vi.fn()
-    render(
+    const { rerender } = render(
+      <HostSessionSuperAgentControl
+        resumable={true}
+        superagent={{
+          status: 'promoted',
+          alignmentStatus: 'pending',
+          authorityRoot: 'https://id.undefineds.cn/gbb-cloud/',
+          roadmapUrl: 'https://id.undefineds.cn/gbb-cloud/projects/demo/ROADMAP.md',
+        }}
+        onPromote={onPromote}
+        onDemote={onDemote}
+      />,
+    )
+    expect(screen.getByTestId('host-session-superagent-control')).toHaveAttribute('data-alignment', 'pending')
+    expect(screen.getByText('SuperAgent · 等待本机对齐')).toBeInTheDocument()
+    expect(screen.getByText('SuperAgent · 等待本机对齐').parentElement).toHaveAttribute(
+      'title',
+      expect.stringContaining('projects/demo/ROADMAP.md'),
+    )
+
+    rerender(
+      <HostSessionSuperAgentControl
+        resumable={true}
+        superagent={{
+          status: 'promoted',
+          alignmentStatus: 'queued',
+          authorityRoot: 'https://id.undefineds.cn/gbb-cloud/',
+        }}
+        onPromote={onPromote}
+        onDemote={onDemote}
+      />,
+    )
+    expect(screen.getByText('SuperAgent · 已排队')).toBeInTheDocument()
+
+    rerender(
+      <HostSessionSuperAgentControl
+        resumable={true}
+        superagent={{
+          status: 'promoted',
+          alignmentStatus: 'failed',
+          authorityRoot: 'https://id.undefineds.cn/gbb-cloud/',
+          alignmentError: 'worker offline',
+        }}
+        onPromote={onPromote}
+        onDemote={onDemote}
+      />,
+    )
+    expect(screen.getByText('SuperAgent · 对齐失败')).toBeInTheDocument()
+    expect(screen.getByText('SuperAgent · 对齐失败').parentElement).toHaveAttribute(
+      'title',
+      expect.stringContaining('worker offline'),
+    )
+
+    rerender(
       <HostSessionSuperAgentControl
         resumable={true}
         superagent={{
           status: 'promoted',
           alignmentStatus: 'aligned',
           authorityRoot: 'https://id.undefineds.cn/gbb-cloud/',
+          lastAlignedAt: '2027-01-01T10:00:00.000Z',
         }}
         onPromote={onPromote}
         onDemote={onDemote}
@@ -259,9 +313,30 @@ describe('HostSessionSuperAgentControl', () => {
     const container = screen.getByTestId('host-session-superagent-control')
     expect(container).toHaveAttribute('data-state', 'promoted')
     expect(container).toHaveAttribute('data-alignment', 'aligned')
+    expect(screen.getByText('SuperAgent · 已对齐')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('host-session-realign-button'))
     expect(onPromote).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByTestId('host-session-demote-button'))
     expect(onDemote).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Fork 晋升 for non-resumable sessions with canFork: true while keeping in-place promote disabled', () => {
+    const onPromote = vi.fn()
+    const onPromoteFork = vi.fn()
+    render(
+      <HostSessionSuperAgentControl
+        resumable={false}
+        canFork={true}
+        onPromote={onPromote}
+        onPromoteFork={onPromoteFork}
+        onDemote={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('host-session-promote-button')).toBeDisabled()
+    const forkBtn = screen.getByTestId('host-session-fork-promote-button')
+    expect(forkBtn).not.toBeDisabled()
+    fireEvent.click(forkBtn)
+    expect(onPromoteFork).toHaveBeenCalledTimes(1)
+    expect(onPromote).not.toHaveBeenCalled()
   })
 })

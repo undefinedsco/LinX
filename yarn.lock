@@ -10325,10 +10325,10 @@
     "@undefineds.co/shared-ui" "0.1.5"
     "@undefineds.co/solid-sdk" "0.1.5"
 
-"@undefineds.co/models@0.2.45", "@undefineds.co/models@0.2.63", "@undefineds.co/models@0.2.69":
-  version "0.2.69"
-  resolved "https://registry.yarnpkg.com/@undefineds.co/models/-/models-0.2.69.tgz#c173a379a48a39fa4f2c5b093e99938832578b27"
-  integrity sha512-3n775Ip2envRw1jsDoXPeNIdSUmVnmuFNhQb/1kMOVO04xgC7VEVF3rCmmAe308tHVO/+MD2u3Qg9IkgpoOrqQ==
+"@undefineds.co/models@0.2.45", "@undefineds.co/models@0.2.63", "@undefineds.co/models@0.2.71":
+  version "0.2.71"
+  resolved "https://registry.yarnpkg.com/@undefineds.co/models/-/models-0.2.71.tgz#0e7e9f9fbf568740bc0548e01f50c0eaadc9b85e"
+  integrity sha512-W859xu6ZyIofPa85DT5l5lkXEfLYJXsusO0xR3UZ0HGz6HQ31GKSs3347q/LGTuzUirrULUHCQpChsECRWAvPw==
   dependencies:
     "@comunica/query-sparql-solid" "^4.0.2"
     "@inrupt/vocab-common-rdf" "^1.0.5"

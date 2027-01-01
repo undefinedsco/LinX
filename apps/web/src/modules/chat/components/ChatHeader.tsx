@@ -70,11 +70,16 @@ import {
 import { parseHostSessionThreadMeta, readHostHarnessRecord } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
 import { HostSessionStatusBadge, HostSessionSuperAgentControl } from '../features/conversation/HostSessionControlBar'
+import type { HostSessionSuperAgentState } from '../data/host-session-api'
 import {
-  demoteHostSession,
-  promoteHostSession,
-  type HostSessionSuperAgentState,
-} from '../data/host-session-api'
+  SUPERAGENT_BINDING_POLL_INTERVAL_MS,
+  demoteSuperAgentBinding,
+  discoverPodRoadmapUrls,
+  formatPodRelativeRoadmapPath,
+  listSuperAgentBindings,
+  promoteSuperAgentBinding,
+  validatePodRoadmapUrl,
+} from '../data/superagent-binding-store'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { resolveHostHarnessIconUrl } from '../features/conversation/host-harness-conversation'
@@ -299,41 +304,258 @@ export function ChatHeader() {
       : null),
     [activeHostSessionKey, hostCatalog.entries],
   )
-  const [superAgentPendingAction, setSuperAgentPendingAction] = useState<'promote' | 'demote' | null>(null)
+  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
+  const podSessionIdentity = `${scopeKey ?? ''}::${podBaseUrl ?? ''}`
+  const [superAgentPending, setSuperAgentPending] = useState<{
+    sessionKey: string
+    action: 'promote' | 'demote'
+  } | null>(null)
+  const superAgentPendingAction = superAgentPending && activeHostSessionKey && superAgentPending.sessionKey === activeHostSessionKey
+    ? superAgentPending.action
+    : null
   const [superAgentOverrides, setSuperAgentOverrides] = useState<Map<string, HostSessionSuperAgentState>>(() => new Map())
+  const [podSuperAgentBindings, setPodSuperAgentBindings] = useState<Map<string, HostSessionSuperAgentState>>(() => new Map())
+  const [isPromoteDialogOpen, setIsPromoteDialogOpen] = useState(false)
+  const [promoteDialogMode, setPromoteDialogMode] = useState<'in-place' | 'fork'>('in-place')
+  const [discoveredRoadmaps, setDiscoveredRoadmaps] = useState<string[]>([])
+  const [roadmapsLoading, setRoadmapsLoading] = useState(false)
+  const [roadmapInput, setRoadmapInput] = useState('')
+  const [roadmapValidationError, setRoadmapValidationError] = useState<string | null>(null)
+  const bindingsRequestSeqRef = useRef(0)
+  const roadmapDiscoverySeqRef = useRef(0)
+  const roadmapAbortRef = useRef<AbortController | null>(null)
+  const activeDbRef = useRef(db)
+  activeDbRef.current = db
+  const activePodIdentityRef = useRef(podSessionIdentity)
+  activePodIdentityRef.current = podSessionIdentity
+  const activeHostSessionKeyRef = useRef(activeHostSessionKey)
+  activeHostSessionKeyRef.current = activeHostSessionKey
+  const prevPodIdentityRef = useRef(podSessionIdentity)
+
+  useEffect(() => {
+    if (prevPodIdentityRef.current === podSessionIdentity) return
+    prevPodIdentityRef.current = podSessionIdentity
+    bindingsRequestSeqRef.current += 1
+    setPodSuperAgentBindings((prev) => (prev.size === 0 ? prev : new Map()))
+    setSuperAgentOverrides((prev) => (prev.size === 0 ? prev : new Map()))
+  }, [podSessionIdentity])
+
+  useEffect(() => {
+    roadmapDiscoverySeqRef.current += 1
+    roadmapAbortRef.current?.abort()
+    roadmapAbortRef.current = null
+    setIsPromoteDialogOpen((prev) => (prev ? false : prev))
+    setPromoteDialogMode((prev) => (prev === 'in-place' ? prev : 'in-place'))
+    setDiscoveredRoadmaps((prev) => (prev.length === 0 ? prev : []))
+    setRoadmapsLoading((prev) => (prev ? false : prev))
+    setRoadmapInput((prev) => (prev === '' ? prev : ''))
+    setRoadmapValidationError((prev) => (prev === null ? prev : null))
+  }, [activeHostSessionKey, podSessionIdentity])
+
+  useEffect(() => {
+    return () => {
+      roadmapDiscoverySeqRef.current += 1
+      roadmapAbortRef.current?.abort()
+      roadmapAbortRef.current = null
+    }
+  }, [])
+
+  const refreshSuperAgentBindings = useCallback(async () => {
+    const requestDb = activeDbRef.current
+    if (!requestDb || !isMultiSessionWorker || isSecretaryChat) return
+    const requestSeq = bindingsRequestSeqRef.current + 1
+    bindingsRequestSeqRef.current = requestSeq
+    const requestIdentity = podSessionIdentity
+    try {
+      const next = await listSuperAgentBindings(requestDb)
+      if (bindingsRequestSeqRef.current !== requestSeq || activePodIdentityRef.current !== requestIdentity) return
+      setPodSuperAgentBindings(next)
+      setSuperAgentOverrides((prev) => {
+        if (prev.size === 0) return prev
+        const copy = new Map(prev)
+        let changed = false
+        for (const [key, podState] of next.entries()) {
+          const override = copy.get(key)
+          if (!override) continue
+          const podTime = podState.updatedAt ? Date.parse(podState.updatedAt) : Number.NaN
+          const overrideTime = override.updatedAt ? Date.parse(override.updatedAt) : Number.NaN
+          if (!Number.isFinite(podTime) || !Number.isFinite(overrideTime) || podTime >= overrideTime) {
+            copy.delete(key)
+            changed = true
+          }
+        }
+        return changed ? copy : prev
+      })
+    } catch {
+      // Best-effort Pod read; retain last known state.
+    }
+  }, [isMultiSessionWorker, isSecretaryChat, podSessionIdentity])
+
+  const hasDatabase = Boolean(db)
+  useEffect(() => {
+    if (!hasDatabase || !isMultiSessionWorker || isSecretaryChat) return
+    void refreshSuperAgentBindings()
+  }, [hasDatabase, isMultiSessionWorker, isSecretaryChat, activeHostSessionKey, refreshSuperAgentBindings])
+
   const activeSuperAgentState = useMemo(() => {
     if (!activeHostSessionKey) return null
-    return superAgentOverrides.get(activeHostSessionKey) ?? activeCatalogEntry?.superagent ?? null
-  }, [activeCatalogEntry?.superagent, activeHostSessionKey, superAgentOverrides])
-  const handlePromoteHostSession = useCallback(async () => {
-    const sessionKey = activeHostSessionKey
-    if (!sessionKey || !activeHostSessionCapabilities?.resumable) return
-    const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
-    const gatewayOrigin = podBaseUrl ? resolveXpodApiOrigin(podBaseUrl, session.info?.webId) : null
-    if (!podBaseUrl || !gatewayOrigin) {
-      toast({ title: '无法晋升', description: '未能解析 Pod 或网关地址。', variant: 'destructive' })
+    return (
+      superAgentOverrides.get(activeHostSessionKey)
+      ?? podSuperAgentBindings.get(activeHostSessionKey)
+      ?? activeCatalogEntry?.superagent
+      ?? null
+    )
+  }, [activeCatalogEntry?.superagent, activeHostSessionKey, podSuperAgentBindings, superAgentOverrides])
+
+  useEffect(() => {
+    if (!hasDatabase || !isMultiSessionWorker || isSecretaryChat) return
+    if (activeSuperAgentState?.alignmentStatus !== 'pending' && activeSuperAgentState?.alignmentStatus !== 'queued') {
       return
     }
-    setSuperAgentPendingAction('promote')
+    const timer = window.setInterval(() => {
+      void refreshSuperAgentBindings()
+    }, SUPERAGENT_BINDING_POLL_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [activeSuperAgentState?.alignmentStatus, hasDatabase, isMultiSessionWorker, isSecretaryChat, refreshSuperAgentBindings])
+
+  const openPromoteDialog = useCallback((initialMode: 'in-place' | 'fork') => {
+    const podBase = activeDbRef.current ? resolveCurrentPodBaseUrl(activeDbRef.current) : null
+    const discoverySeq = roadmapDiscoverySeqRef.current + 1
+    roadmapDiscoverySeqRef.current = discoverySeq
+    roadmapAbortRef.current?.abort()
+    roadmapAbortRef.current = null
+    setPromoteDialogMode(initialMode)
+    setRoadmapValidationError(null)
+    setRoadmapInput(
+      activeSuperAgentState?.roadmapUrl
+        ? formatPodRelativeRoadmapPath(activeSuperAgentState.roadmapUrl, podBase)
+        : '',
+    )
+    setDiscoveredRoadmaps([])
+    setIsPromoteDialogOpen(true)
+    if (!podBase || typeof session.fetch !== 'function') {
+      setRoadmapsLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    roadmapAbortRef.current = controller
+    const requestSessionKey = activeHostSessionKey
+    const requestIdentity = podSessionIdentity
+    setRoadmapsLoading(true)
+    const authFetch = session.fetch.bind(session) as typeof fetch
+    void discoverPodRoadmapUrls(podBase, authFetch, { signal: controller.signal })
+      .then((found) => {
+        if (
+          roadmapDiscoverySeqRef.current !== discoverySeq
+          || controller.signal.aborted
+          || activeHostSessionKeyRef.current !== requestSessionKey
+          || activePodIdentityRef.current !== requestIdentity
+        ) {
+          return
+        }
+        setDiscoveredRoadmaps(found)
+      })
+      .finally(() => {
+        if (roadmapDiscoverySeqRef.current === discoverySeq) {
+          setRoadmapsLoading(false)
+          if (roadmapAbortRef.current === controller) roadmapAbortRef.current = null
+        }
+      })
+  }, [activeHostSessionKey, activeSuperAgentState?.roadmapUrl, podSessionIdentity, session])
+
+  const handleConfirmPromoteHostSession = useCallback(async (mode: 'in-place' | 'fork') => {
+    const sessionKey = activeHostSessionKey
+    if (!sessionKey) return
+    if (mode !== 'fork' && !activeHostSessionCapabilities?.resumable) return
+    const requestDb = activeDbRef.current
+    const requestIdentity = podSessionIdentity
+    const podBase = requestDb ? resolveCurrentPodBaseUrl(requestDb) : null
+    const ownerWebId = session.info?.webId?.trim() || ''
+    if (!requestDb || !podBase || !ownerWebId) {
+      toast({ title: '无法晋升', description: '未能解析 Pod 地址或登录身份。', variant: 'destructive' })
+      return
+    }
+    const trimmedRoadmap = roadmapInput.trim()
+    if (trimmedRoadmap && !validatePodRoadmapUrl(trimmedRoadmap, podBase)) {
+      setRoadmapValidationError('ROADMAP 路径必须位于当前 Pod 同源根路径内，且不能包含越级路径或控制字符。')
+      return
+    }
+    const gatewayOrigin = mode === 'fork' ? resolveXpodApiOrigin(podBase, ownerWebId) : null
+    if (mode === 'fork' && !gatewayOrigin) {
+      toast({ title: '无法 Fork 晋升', description: '未能解析网关地址。', variant: 'destructive' })
+      return
+    }
+
+    const protocol = readHostHarnessRecord(activeHostSessionThread?.metadata)
+    const harnessId = activeCatalogEntry?.harnessId?.trim()
+      || (typeof protocol?.harnessId === 'string' ? protocol.harnessId.trim() : '')
+      || readChatHarnessId(chat)
+      || 'unknown'
+    const deviceId = activeCatalogEntry?.deviceId?.trim()
+      || (typeof protocol?.deviceId === 'string' ? protocol.deviceId.trim() : '')
+      || 'unknown'
+    const nativeSessionId = activeCatalogEntry?.nativeSessionId?.trim()
+      || (typeof protocol?.nativeSessionId === 'string' ? protocol.nativeSessionId.trim() : '')
+      || sessionKey
+    const title = activeHostSessionMeta?.title || activeCatalogEntry?.title || undefined
+    const cwd = activeHostSessionMeta?.cwd || activeCatalogEntry?.cwd || undefined
+
+    setRoadmapValidationError(null)
+    setSuperAgentPending({ sessionKey, action: 'promote' })
     try {
-      const result = await promoteHostSession(gatewayOrigin, session, podBaseUrl, sessionKey)
-      if (result.superagent) {
-        const next = result.superagent
+      const result = await promoteSuperAgentBinding({
+        db: requestDb,
+        ownerWebId,
+        podBaseUrl: podBase,
+        sessionKey,
+        harnessId,
+        deviceId,
+        nativeSessionId,
+        resumable: Boolean(activeHostSessionCapabilities?.resumable),
+        title,
+        cwd,
+        roadmapUrl: trimmedRoadmap || undefined,
+        mode,
+        ...(mode === 'fork' && gatewayOrigin
+          ? { fork: { gatewayOrigin, session } }
+          : {}),
+      })
+      if (!result.ok) {
+        toast({
+          title: result.queued ? 'Fork 已排队' : '未完成 Fork 晋升',
+          description: result.message,
+          variant: result.queued ? 'default' : 'destructive',
+        })
+        return
+      }
+      if (activePodIdentityRef.current === requestIdentity) {
         setSuperAgentOverrides((prev) => {
           const copy = new Map(prev)
-          copy.set(sessionKey, next)
+          copy.set(result.targetSessionKey, result.binding)
           return copy
         })
+        setPodSuperAgentBindings((prev) => {
+          const copy = new Map(prev)
+          copy.set(result.targetSessionKey, result.binding)
+          return copy
+        })
+        void refreshSuperAgentBindings()
       }
-      hostCatalog.refetch()
-      toast({
-        title: result.ok ? '已晋升为 SuperAgent' : '已记录晋升，但对齐注入失败',
-        description: result.alignment?.queued
-          ? 'Pod 权威对齐上下文已排队发送至该会话。'
-          : result.ok
-            ? 'Pod 权威对齐上下文已下发。'
-            : (result.alignment?.message ?? '可稍后点击重对齐重试。'),
-      })
+      if (activeHostSessionKeyRef.current === sessionKey && activePodIdentityRef.current === requestIdentity) {
+        setIsPromoteDialogOpen(false)
+      }
+      if (mode === 'fork') {
+        hostCatalog.refetch()
+        toast({
+          title: '已 Fork 并写入 SuperAgent 绑定',
+          description: `已为新分支 ${result.targetSessionKey} 创建绑定，等待本机 xpod worker 对齐（原会话未修改）。`,
+        })
+      } else {
+        toast({
+          title: '已写入 SuperAgent 绑定',
+          description: '状态已设为“等待本机对齐”，本机 xpod worker 将自动完成对齐。',
+        })
+      }
     } catch (error) {
       toast({
         title: '晋升失败',
@@ -341,28 +563,50 @@ export function ChatHeader() {
         variant: 'destructive',
       })
     } finally {
-      setSuperAgentPendingAction(null)
+      setSuperAgentPending((prev) => (prev?.sessionKey === sessionKey ? null : prev))
     }
-  }, [activeHostSessionCapabilities?.resumable, activeHostSessionKey, db, hostCatalog, session, toast])
+  }, [
+    activeCatalogEntry?.cwd,
+    activeCatalogEntry?.deviceId,
+    activeCatalogEntry?.harnessId,
+    activeCatalogEntry?.nativeSessionId,
+    activeCatalogEntry?.title,
+    activeHostSessionCapabilities?.resumable,
+    activeHostSessionKey,
+    activeHostSessionMeta?.cwd,
+    activeHostSessionMeta?.title,
+    activeHostSessionThread?.metadata,
+    chat,
+    hostCatalog,
+    podSessionIdentity,
+    refreshSuperAgentBindings,
+    roadmapInput,
+    session,
+    toast,
+  ])
+
   const handleDemoteHostSession = useCallback(async () => {
     const sessionKey = activeHostSessionKey
-    if (!sessionKey) return
-    const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
-    const gatewayOrigin = podBaseUrl ? resolveXpodApiOrigin(podBaseUrl, session.info?.webId) : null
-    if (!podBaseUrl || !gatewayOrigin) return
-    setSuperAgentPendingAction('demote')
+    const requestDb = activeDbRef.current
+    const requestIdentity = podSessionIdentity
+    if (!sessionKey || !requestDb) return
+    setSuperAgentPending({ sessionKey, action: 'demote' })
     try {
-      const result = await demoteHostSession(gatewayOrigin, session, podBaseUrl, sessionKey)
-      if (result.superagent) {
-        const next = result.superagent
+      const next = await demoteSuperAgentBinding({ db: requestDb, sessionKey })
+      if (activePodIdentityRef.current === requestIdentity) {
         setSuperAgentOverrides((prev) => {
           const copy = new Map(prev)
           copy.set(sessionKey, next)
           return copy
         })
+        setPodSuperAgentBindings((prev) => {
+          const copy = new Map(prev)
+          copy.set(sessionKey, next)
+          return copy
+        })
+        void refreshSuperAgentBindings()
       }
-      hostCatalog.refetch()
-      toast({ title: '已取消 SuperAgent 晋升' })
+      toast({ title: '已取消 SuperAgent 晋升', description: '已直接更新 Pod 绑定，等待本机同步。' })
     } catch (error) {
       toast({
         title: '取消晋升失败',
@@ -370,9 +614,9 @@ export function ChatHeader() {
         variant: 'destructive',
       })
     } finally {
-      setSuperAgentPendingAction(null)
+      setSuperAgentPending((prev) => (prev?.sessionKey === sessionKey ? null : prev))
     }
-  }, [activeHostSessionKey, db, hostCatalog, session, toast])
+  }, [activeHostSessionKey, podSessionIdentity, refreshSuperAgentBindings, toast])
   const isActiveDraftHostSession = Boolean(
     activeHostSessionThread?.id && (draftSession || isDraftHostSessionId(activeHostSessionThread.id)),
   )
@@ -469,7 +713,6 @@ export function ChatHeader() {
     () => readThreadExecutionDevice(activeThread?.metadata),
     [activeThread?.metadata],
   )
-  const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const agentId = typeof resolvedAgent?.id === 'string' && resolvedAgent.id.length > 0
     ? resolvedAgent.id
     : null
@@ -794,9 +1037,11 @@ export function ChatHeader() {
               {isMultiSessionWorker && !isSecretaryChat && activeHostSessionThread && activeHostSessionMeta && !isActiveDraftHostSession ? (
                 <HostSessionSuperAgentControl
                   resumable={Boolean(activeHostSessionCapabilities?.resumable)}
+                  canFork={Boolean(activeHostSessionCapabilities?.canFork)}
                   superagent={activeSuperAgentState}
                   pendingAction={superAgentPendingAction}
-                  onPromote={() => { void handlePromoteHostSession() }}
+                  onPromote={() => { openPromoteDialog('in-place') }}
+                  onPromoteFork={() => { openPromoteDialog('fork') }}
                   onDemote={() => { void handleDemoteHostSession() }}
                   className="ml-1.5"
                 />
@@ -993,6 +1238,119 @@ export function ChatHeader() {
             <Button className="max-md:min-h-11" onClick={() => void handleSaveModel()} disabled={isSavingModel}>
               {isSavingModel ? '保存中...' : '保存'}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={isPromoteDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && superAgentPendingAction === 'promote') return
+          if (!open) {
+            roadmapDiscoverySeqRef.current += 1
+            roadmapAbortRef.current?.abort()
+            roadmapAbortRef.current = null
+            setRoadmapsLoading(false)
+          }
+          setIsPromoteDialogOpen(open)
+        }}
+      >
+        <DialogContent className="sm:max-w-md" data-testid="superagent-promote-dialog">
+          <DialogHeader>
+            <DialogTitle>
+              {activeSuperAgentState?.status === 'promoted'
+                ? '重新对齐 SuperAgent'
+                : promoteDialogMode === 'fork'
+                  ? 'Fork 并晋升为 SuperAgent'
+                  : '晋升为 SuperAgent'}
+            </DialogTitle>
+            <DialogDescription>
+              直接向你的 Pod 写入绑定记录，本机 xpod worker 订阅变更后将自动完成对齐。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="superagent-roadmap-input">Roadmap 路径（可选）</Label>
+              <Input
+                id="superagent-roadmap-input"
+                data-testid="superagent-roadmap-input"
+                value={roadmapInput}
+                onChange={(event) => {
+                  setRoadmapInput(event.target.value)
+                  if (roadmapValidationError) setRoadmapValidationError(null)
+                }}
+                placeholder="例如：projects/my-project/ROADMAP.md"
+              />
+              {roadmapValidationError ? (
+                <p className="text-xs text-destructive" data-testid="superagent-roadmap-error">
+                  {roadmapValidationError}
+                </p>
+              ) : null}
+              {roadmapsLoading ? (
+                <p className="text-xs text-muted-foreground">正在从 Pod 发现 projects/*/ROADMAP.md…</p>
+              ) : discoveredRoadmaps.length > 0 ? (
+                <div className="space-y-1.5" data-testid="superagent-discovered-roadmaps">
+                  <p className="text-xs text-muted-foreground">在 Pod 中发现的 Roadmap：</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {discoveredRoadmaps.map((url) => {
+                      const rel = formatPodRelativeRoadmapPath(url, podBaseUrl)
+                      return (
+                        <button
+                          key={url}
+                          type="button"
+                          onClick={() => {
+                            setRoadmapInput(rel)
+                            setRoadmapValidationError(null)
+                          }}
+                          className="rounded-md border border-border px-2 py-1 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-muted/60"
+                        >
+                          {rel}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  未在 Pod 的 projects/ 下发现 ROADMAP.md，可留空或手动输入同源路径。
+                </p>
+              )}
+            </div>
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              variant="outline"
+              className="max-md:min-h-11"
+              onClick={() => setIsPromoteDialogOpen(false)}
+              disabled={superAgentPendingAction === 'promote'}
+            >
+              取消
+            </Button>
+            {activeHostSessionCapabilities?.canFork ? (
+              <Button
+                variant={promoteDialogMode === 'fork' ? 'default' : 'outline'}
+                data-testid="superagent-confirm-fork-promote"
+                className="max-md:min-h-11"
+                disabled={superAgentPendingAction === 'promote'}
+                onClick={() => { void handleConfirmPromoteHostSession('fork') }}
+              >
+                {superAgentPendingAction === 'promote' ? '处理中…' : 'Fork 后晋升'}
+              </Button>
+            ) : null}
+            {activeHostSessionCapabilities?.resumable ? (
+              <Button
+                data-testid="superagent-confirm-promote"
+                className="max-md:min-h-11"
+                disabled={superAgentPendingAction === 'promote'}
+                onClick={() => { void handleConfirmPromoteHostSession('in-place') }}
+              >
+                {superAgentPendingAction === 'promote'
+                  ? '写入中…'
+                  : activeSuperAgentState?.status === 'promoted'
+                    ? '重新对齐'
+                    : '原地晋升'}
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>
