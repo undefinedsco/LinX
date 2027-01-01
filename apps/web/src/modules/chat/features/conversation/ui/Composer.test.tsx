@@ -218,12 +218,3 @@ describe('Composer tools', () => {
     expect(within(panel).queryByRole('button', { name: /切换模型/ })).not.toBeInTheDocument()
   })
 })
-
-describe('Composer / menu 项目记忆', () => {
-  it('hides 项目记忆 when the chat has no workspace', () => {
-    render(<Harness />)
-    fireEvent.change(screen.getByLabelText('消息'), { target: { value: '/' } })
-    expect(screen.getByText('查看附件')).toBeTruthy()
-    expect(screen.queryByText('项目记忆')).toBeNull()
-  })
-})

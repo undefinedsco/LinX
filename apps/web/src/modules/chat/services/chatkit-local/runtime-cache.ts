@@ -35,7 +35,6 @@ export interface LocalChatKitRuntimeCache {
   agentConfigByChatId: Map<string, TimedCacheEntry<unknown>>
   gatewayModels: TimedCacheEntry<unknown[]> | null
   withdrawnCardsContext: TimedCacheEntry<string | null> | null
-  projectContextByWorkspace: Map<string, TimedCacheEntry<string>>
   /** Whether one of the owner's devices takes Tasks through this Pod. */
   podWorkerPresence: TimedCacheEntry<boolean> | null
   /** Per-origin session capability cache for hosted Xpod `/v1/chatkit` execution. */
@@ -65,7 +64,6 @@ function createRuntimeCache(): LocalChatKitRuntimeCache {
     agentConfigByChatId: new Map(),
     gatewayModels: null,
     withdrawnCardsContext: null,
-    projectContextByWorkspace: new Map(),
     podWorkerPresence: null,
     hostedChatKitCapabilityByOrigin: new Map(),
   }

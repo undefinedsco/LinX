@@ -3,6 +3,8 @@
 Status: active
 Last reviewed: 2026-06-07
 
+> 选型已定，见 [Personal Linked Context](../../personal-linked-context.md)。本文保留作为调研记录。
+
 跟踪人类知识管理方法论，评估其对 LinX Secretary（主理人）taste 记忆系统的适用性。
 
 ## 为什么需要方法论脚手架

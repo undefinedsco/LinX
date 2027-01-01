@@ -216,4 +216,81 @@ describe('VoiceConversationDialog', () => {
     expect(proxy.stopSpeaking).toHaveBeenCalled()
     expect(proxy.stop).toHaveBeenCalled()
   })
+
+  it('auto-configures window.LinxVoice when nativeGatewayAuth is provided and degrades silently on 404', async () => {
+    const { proxy } = makeNativeVoiceProxy({ gatewayConfigured: false, hasAuthToken: false })
+    ;(window as any).LinxVoice = proxy
+    const token = 'xpod_inv_v1.dialog-token-1'
+    const sessionFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        token,
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        baseUrl: 'https://gw.example',
+        defaultSttModel: 'linx-stt',
+        defaultTtsModel: 'linx-tts',
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    )
+
+    const { rerender } = render(
+      <VoiceConversationDialog
+        open
+        canSend
+        onOpenChange={vi.fn()}
+        onSend={vi.fn()}
+        assistantText=""
+        isGenerating={false}
+        nativeGatewayAuth={{
+          isLoggedIn: true,
+          sessionFetch,
+          gatewayBaseUrl: 'https://gw.example',
+        }}
+      />,
+    )
+
+    await waitFor(() => expect(proxy.configureGateway).toHaveBeenCalledTimes(1))
+    expect(JSON.parse((proxy.configureGateway as ReturnType<typeof vi.fn>).mock.calls[0][0])).toMatchObject({
+      baseUrl: 'https://gw.example',
+      authToken: token,
+      sttModel: 'linx-stt',
+      ttsModel: 'linx-tts',
+    })
+
+    // Transition to logged out clears native auth.
+    rerender(
+      <VoiceConversationDialog
+        open
+        canSend={false}
+        onOpenChange={vi.fn()}
+        onSend={vi.fn()}
+        assistantText=""
+        isGenerating={false}
+        nativeGatewayAuth={{
+          isLoggedIn: false,
+          sessionFetch,
+          gatewayBaseUrl: 'https://gw.example',
+        }}
+      />,
+    )
+    expect(proxy.clearGatewayAuth).toHaveBeenCalledTimes(1)
+
+    // 404 from older Xpod degrades silently without throwing.
+    const fallbackFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('', { status: 404 }))
+    rerender(
+      <VoiceConversationDialog
+        open
+        canSend
+        onOpenChange={vi.fn()}
+        onSend={vi.fn()}
+        assistantText=""
+        isGenerating={false}
+        nativeGatewayAuth={{
+          isLoggedIn: true,
+          sessionFetch: fallbackFetch,
+          gatewayBaseUrl: 'https://gw.example',
+        }}
+      />,
+    )
+    await waitFor(() => expect(fallbackFetch).toHaveBeenCalledTimes(1))
+    expect(proxy.configureGateway).toHaveBeenCalledTimes(1)
+  })
 })

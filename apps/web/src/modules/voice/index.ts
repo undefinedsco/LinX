@@ -36,6 +36,11 @@ export {
   type VoicePrefsState,
 } from './app/voice-prefs-store'
 export {
+  NativeVoiceGatewayAutoConfig,
+  useNativeVoiceGatewayConfigSync,
+  type NativeVoiceGatewayConfigSyncOptions,
+} from './app/use-native-voice-gateway-autoconfig'
+export {
   AudioGatewayError,
   createAudioGatewayClient,
   createConciseVoiceHeaders,

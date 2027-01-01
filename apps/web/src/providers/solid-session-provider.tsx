@@ -5,6 +5,7 @@ import {
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { capturePendingCallbackError, notifySolidSessionExpired } from '@/modules/login/login-utils'
+import { clearNativeVoiceGatewayAuth } from '@/lib/pwa/native-voice-bridge'
 import { isSolidAuthorizationExpired } from '@/lib/user-facing-errors'
 import { getPersistentBrowserStorage, PersistentSessionStorage } from './persistent-session-storage'
 import { SessionContext, useSession } from './solid-session-context'
@@ -116,6 +117,7 @@ export function SolidSessionProvider({
   }, [onError, session])
 
   const logout = useCallback(async (options?: Parameters<Session['logout']>[0]) => {
+    clearNativeVoiceGatewayAuth()
     try {
       await session.logout(options)
       setProfile(undefined)
@@ -172,10 +174,12 @@ function SessionEventBridge({
       bumpVersion()
     }
     const handleLogout = () => {
+      clearNativeVoiceGatewayAuth()
       setSessionRequestInProgress?.(false)
       bumpVersion()
     }
     const handleSessionExpired = () => {
+      clearNativeVoiceGatewayAuth()
       setSessionRequestInProgress?.(false)
       bumpVersion()
       notifySolidSessionExpired({
@@ -188,6 +192,7 @@ function SessionEventBridge({
       bumpVersion()
       console.warn('[solid-session] auth error', code, error)
       if (isTerminalAuthExpiryError(code, error)) {
+        clearNativeVoiceGatewayAuth()
         notifySolidSessionExpired({
           reason: 'auth-error',
           code: typeof code === 'string' ? code : undefined,

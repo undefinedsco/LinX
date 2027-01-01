@@ -1,5 +1,5 @@
 /**
- * Hosts the chat's dialogs (项目记忆 / 附件 / 产物 / 素材 / 分享 / 截图记录 / 语音对话).
+ * Hosts the chat's dialogs (附件 / 产物 / 素材 / 分享 / 截图记录 / 语音对话).
  * Lazily mounts the dialog bundle only when a dialog is actually opened so chat
  * initial load and token streaming stay lean.
  */

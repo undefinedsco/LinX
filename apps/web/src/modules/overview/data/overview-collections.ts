@@ -31,7 +31,6 @@ import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { approvalCollection, grantCollection, useResolveInboxApproval } from '@/modules/inbox'
 import { useAutoJudgeActions } from '@/modules/inbox/data/auto-judge'
-import { emptyProjectContext, writeProjectContext } from '@/modules/chat/services/project-context'
 import { symphonyIssueCollection, symphonyTaskCollection } from '@/modules/symphony/collections'
 import {
   assignProjectTrackReviewerSession,
@@ -742,15 +741,6 @@ export function usePodProjectFolders(extraWorkspaceUris: ReadonlyArray<string | 
       } catch (error) {
         if (!isConflictError(error)) throw error
       }
-      const empty = emptyProjectContext(folderUri)
-      await writeProjectContext({
-        db,
-        previous: empty,
-        context: {
-          ...empty,
-          instructions: name.trim() !== slug ? `${name.trim()}\n` : '',
-        },
-      })
       return { uri: folderUri, name: slug }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['overview', 'pod-project-folders', podBaseUrl] }),

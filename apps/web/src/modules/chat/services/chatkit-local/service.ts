@@ -79,7 +79,6 @@ import {
 } from '../../agent-runtime-location'
 import { classifyRuntimeTool } from '../../domain/runtime-tool-category'
 import { THREAD_HANDOFF_METADATA, mergeThreadTimelines } from '../../domain/chat-threads'
-import { readProjectContext, renderProjectSystemContext } from '../project-context'
 import { getLocalChatKitRuntimeCache, type LocalChatKitRuntimeCache } from './runtime-cache'
 
 const LINX_PLATFORM_PROVIDER_ID = 'undefineds'
@@ -1086,12 +1085,10 @@ export class LocalChatKitService {
   async warmup(threadId: string, context: StoreContext = {}): Promise<void> {
     try {
       const thread = await this.store.loadThread(threadId, context)
-      const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
       const turnCache: TurnLookupCache = {}
       await Promise.allSettled([
         this.resolveThreadAgentConfig(thread, turnCache),
         this.readWithdrawnCardsContext(),
-        workspaceUri ? this.readProjectContextCached(workspaceUri) : Promise.resolve(''),
       ])
     } catch {
       // Warmup is strictly best-effort; never surface errors to the user.
@@ -1715,9 +1712,6 @@ export class LocalChatKitService {
     // until a terminal state so we never write an empty placeholder to the Pod
     // or stall LLM requests on Pod storage locks.
     const withdrawnContextPromise = this.readWithdrawnCardsContext()
-    const projectContextPromise = workspaceUri
-      ? this.readProjectContextCached(workspaceUri)
-      : Promise.resolve('')
     const userTextPromise = this.buildRuntimeUserText(userMessage, withdrawnContextPromise)
     const agentConfigPromise = this.resolveThreadAgentConfig(thread, turnCache)
     const candidateRuntimeThreadPromise = webSearchRequested || explicitImageRequested
@@ -1725,7 +1719,6 @@ export class LocalChatKitService {
       : this.getRuntimeThread(thread.id)
     // Suppress unhandled rejection warnings if another operation throws first.
     void withdrawnContextPromise.catch(() => undefined)
-    void projectContextPromise.catch(() => undefined)
     void userTextPromise.catch(() => undefined)
     void agentConfigPromise.catch(() => undefined)
     void candidateRuntimeThreadPromise.catch(() => undefined)
@@ -1761,7 +1754,6 @@ export class LocalChatKitService {
           userMessage.id,
           responseOptions.preloadedItems ? { items: responseOptions.preloadedItems, thread } : undefined,
           withdrawnContextPromise,
-          projectContextPromise,
         )
         if (!built.some((message) => message.role === 'user' && modelMessageContainsText(message, originalUserText))) {
           built.push({ role: 'user', content: userText })
@@ -4202,7 +4194,6 @@ export class LocalChatKitService {
     anchoredUserItemId?: string,
     preloaded?: { items: ThreadItem[]; thread: ThreadMetadata },
     withdrawnContextPromise?: Promise<string | null>,
-    projectContextPromise?: Promise<string>,
   ): Promise<ModelMessage[]> {
     const conversation: ModelMessage[] = []
 
@@ -4281,18 +4272,16 @@ export class LocalChatKitService {
     if (typeof handoff === 'string' && handoff.trim()) {
       systemPrompt = `${systemPrompt}\n\n## 之前的对话\n这是同一段持续对话的延续。上一段的结尾是：\n${handoff.trim()}`
     }
-    const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
-    if (workspaceUri) {
-      const projectContext = await (projectContextPromise ?? this.readProjectContextCached(workspaceUri))
-      if (projectContext) systemPrompt = `${systemPrompt}\n\n${projectContext}`
-    }
-
     const podBaseUrl = resolveCurrentPodBaseUrl(this.db)?.replace(/\/?$/u, '/')
     if (podBaseUrl) {
       systemPrompt = `${systemPrompt}\n\n## 已挂载的个人空间磁盘（远程 AFS）与设备/任务管理工具\n用户的远程 Solid Pod 磁盘已通过 AFS 挂载在 ${podBaseUrl}。\n1. **Pod 文件工具**：pod_list_files（元数据目录枚举，支持 recursive）、pod_search_files（服务端精确关键词搜索）、pod_read_file（HTTP Range 按需分片读取）、files_create、files_edit（编辑已有文件会以草稿提交供确认）。\n2. **设备与任务管理工具**：\n   - list_devices：查看可用的执行设备（已配对的工作站，以及通过 Pod 接任务的 xpod worker）、在线状态、工作区目录和设备实际支持的可用执行器（如 Claude Code、Codex、AGY、CodeBuddy、DeepSeek Harness、Pi 等）。\n   - switch_execution_device：切换当前对话绑定的执行设备（支持 deviceId、可读名称如 "mini"，或 "auto" / "default" 切回默认自动选择）。当用户说“切到 mini 跑”“换到某台电脑”“切回默认”时，直接调用 list_devices / switch_execution_device 完成切换。\n   - dispatch_task：向已配对的设备或 xpod worker 派发真实可执行的后台任务（可通过 runner 指定任意该设备可用的执行器）。派给 xpod worker 的任务，审批和登录卡片会直接出现在当前对话，结束后结果会自动发回，不要让用户去别处查看；用户说“重试”时，先用 list_tasks 和 get_task_result 取回原指令、设备、工作区和执行器，再照原样重新派发，不要凭标题改写。\n   - list_tasks / get_task_result：查询真实宿主写回的任务状态、Run 列表和执行步骤（绝不臆测或编造运行状态）。\n   - approve_run / stop_run：在用户明确同意后批准等待拍板的任务或停止运行中的任务。\n当用户只是普通打招呼或常规问答时，直接用简洁中文回复，不要无故调用工具；绝不要在正文中手写或输出任何 DSML / XML 形式的工具调用标记。当用户需要管理设备、派发或查询后台任务、推进代码迭代时，再调用上述管理工具；如果 list_devices 没有列出任何设备，先告诉用户当前查的是哪个空间（照抄工具返回的完整地址），请他核对电脑上的 xpod worker 是否登录了同一个空间；只有要接入新的工作站时，才引导到「设备与后台任务」或 /device 扫码配对。`
       const activeExecutionDevice = readThreadExecutionDevice(thread.metadata)
       if (activeExecutionDevice) {
         systemPrompt = `${systemPrompt}\n\n## 当前对话已绑定的执行设备\n- ${formatExecutionDeviceSummary(activeExecutionDevice)}\n未指定其他设备时，dispatch_task 会默认派往这台设备。若用户要求切换或取消绑定，调用 switch_execution_device。`
+      }
+      const workspaceUri = typeof thread.metadata?.workspace === 'string' ? thread.metadata.workspace : null
+      if (workspaceUri?.startsWith(podBaseUrl)) {
+        systemPrompt = `${systemPrompt}\n\n## 当前项目\n这段聊天属于项目 ${workspaceUri}。需要项目背景时，自己用 Pod 文件工具去读这个文件夹（先看 ROADMAP.md、README.md 和 wiki/），不要让用户重新说明。`
       }
       if (isDefaultSecretaryChatId(chatId)) {
         systemPrompt = `${systemPrompt}\n\n${formatSecretarySkillsPromptSection({ podBaseUrl })}`
@@ -4306,34 +4295,6 @@ export class LocalChatKitService {
       { role: 'system', content: systemPrompt },
       ...conversation,
     ]
-  }
-
-  private async readProjectContextCached(workspaceUri: string): Promise<string> {
-    const cached = this.runtimeCache.projectContextByWorkspace.get(workspaceUri)
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.value
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const snapshot = await Promise.race([
-        readProjectContext({ db: this.db, workspaceUri }),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS)
-        }),
-      ])
-      if (!snapshot) return ''
-      const rendered = renderProjectSystemContext(snapshot)
-      this.runtimeCache.projectContextByWorkspace.set(workspaceUri, {
-        value: rendered,
-        expiresAt: Date.now() + PREFLIGHT_CACHE_TTL_MS,
-      })
-      return rendered
-    } catch (error) {
-      console.warn('[LocalChatKitService] Project context unavailable:', error)
-      return ''
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
   }
 
   /** K2b 撤回: cards the person withdrew stay out of new work. Null when none or unreadable. */

@@ -42,6 +42,11 @@ export class HostSessionNotFoundError extends Error {
 export interface HostSessionSuperAgentState {
   resourceId?: string
   sessionKey?: string
+  harnessId?: string
+  deviceId?: string
+  nativeSessionId?: string
+  title?: string
+  cwd?: string
   role?: 'superagent'
   status: 'promoted' | 'demoted'
   alignmentStatus: 'pending' | 'aligned' | 'queued' | 'failed'
@@ -53,6 +58,7 @@ export interface HostSessionSuperAgentState {
   promotedAt?: string
   lastAlignedAt?: string
   demotedAt?: string
+  createdAt?: string
   updatedAt?: string
 }
 
@@ -584,120 +590,6 @@ export async function listHostSessions(
 ): Promise<HostSessionCatalogEntry[]> {
   const payload = await listHostSessionsCatalog(gatewayOrigin, session, podBaseUrl, filter, signal)
   return payload.sessions
-}
-
-export interface PromoteHostSessionOptions {
-  model?: string
-  waitMs?: number
-  align?: boolean
-  mode?: 'resume' | 'takeover' | 'fork'
-}
-
-export interface HostSessionSuperAgentMutationResult {
-  ok: boolean
-  superagent: HostSessionSuperAgentState | null
-  alignment?: {
-    status?: string
-    queued?: boolean
-    error?: string
-    message?: string
-    replyText?: string
-  } | null
-}
-
-function parseSuperAgentState(raw: unknown): HostSessionSuperAgentState | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  const status = record.status === 'demoted' ? 'demoted' : record.status === 'promoted' ? 'promoted' : null
-  if (!status) return null
-  const alignmentStatus = (
-    record.alignmentStatus === 'aligned'
-    || record.alignmentStatus === 'queued'
-    || record.alignmentStatus === 'failed'
-    || record.alignmentStatus === 'pending'
-  )
-    ? record.alignmentStatus
-    : 'pending'
-  return {
-    ...(typeof record.resourceId === 'string' ? { resourceId: record.resourceId } : {}),
-    ...(typeof record.sessionKey === 'string' ? { sessionKey: record.sessionKey } : {}),
-    ...(record.role === 'superagent' ? { role: 'superagent' as const } : {}),
-    status,
-    alignmentStatus,
-    ...(typeof record.authorityRoot === 'string' ? { authorityRoot: record.authorityRoot } : {}),
-    ...(typeof record.roadmapUrl === 'string' ? { roadmapUrl: record.roadmapUrl } : {}),
-    ...(typeof record.agentsDocUrl === 'string' ? { agentsDocUrl: record.agentsDocUrl } : {}),
-    ...(typeof record.skillsChecksum === 'string' ? { skillsChecksum: record.skillsChecksum } : {}),
-    ...(typeof record.alignmentError === 'string' ? { alignmentError: record.alignmentError } : {}),
-    ...(typeof record.promotedAt === 'string' ? { promotedAt: record.promotedAt } : {}),
-    ...(typeof record.lastAlignedAt === 'string' ? { lastAlignedAt: record.lastAlignedAt } : {}),
-    ...(typeof record.demotedAt === 'string' ? { demotedAt: record.demotedAt } : {}),
-    ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {}),
-  }
-}
-
-export async function promoteHostSession(
-  gatewayOrigin: string,
-  session: Pick<Session, 'fetch'>,
-  podBaseUrl: string,
-  sessionKey: string,
-  options: PromoteHostSessionOptions = {},
-): Promise<HostSessionSuperAgentMutationResult> {
-  const url = `${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/promote`
-  const response = await session.fetch(url, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'X-Xpod-Pod-Url': podBaseUrl,
-    },
-    body: JSON.stringify(options),
-  })
-  const payload = await readJsonPayload(response)
-  if (!response.ok) {
-    const message = typeof payload?.message === 'string'
-      ? payload.message
-      : typeof payload?.error === 'string'
-        ? payload.error
-        : `HTTP ${response.status}`
-    throw new Error(`晋升 SuperAgent 失败（${message}）。`)
-  }
-  return {
-    ok: payload?.ok === true,
-    superagent: parseSuperAgentState(payload?.superagent ?? payload?.binding),
-    alignment: (payload?.alignment && typeof payload.alignment === 'object' && !Array.isArray(payload.alignment))
-      ? payload.alignment as HostSessionSuperAgentMutationResult['alignment']
-      : null,
-  }
-}
-
-export async function demoteHostSession(
-  gatewayOrigin: string,
-  session: Pick<Session, 'fetch'>,
-  podBaseUrl: string,
-  sessionKey: string,
-): Promise<HostSessionSuperAgentMutationResult> {
-  const url = `${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/demote`
-  const response = await session.fetch(url, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'X-Xpod-Pod-Url': podBaseUrl,
-    },
-  })
-  const payload = await readJsonPayload(response)
-  if (!response.ok) {
-    const message = typeof payload?.message === 'string'
-      ? payload.message
-      : typeof payload?.error === 'string'
-        ? payload.error
-        : `HTTP ${response.status}`
-    throw new Error(`取消晋升失败（${message}）。`)
-  }
-  return {
-    ok: payload?.ok !== false,
-    superagent: parseSuperAgentState(payload?.superagent ?? payload?.binding),
-  }
 }
 
 function readStartErrorFields(payload: Record<string, unknown> | null): { code?: string; message?: string } {
