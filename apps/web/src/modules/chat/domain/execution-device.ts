@@ -15,6 +15,19 @@ export interface ThreadExecutionDevice {
   updatedAt: string
 }
 
+export interface ThreadAssistantHarness {
+  harnessId: string
+  harnessName?: string
+  deviceId: string
+  deviceLabel?: string
+  model?: string
+  modelLabel?: string
+  cwd?: string
+  sessionKey?: string
+  nativeSessionId?: string
+  updatedAt: string
+}
+
 export interface ExecutionDeviceWorkerCandidate {
   deviceId: string
   deviceLabel?: string
@@ -149,6 +162,70 @@ export function writeThreadExecutionDeviceMetadata(
     }
   } else {
     delete next.execution_device
+  }
+  return next
+}
+
+export function readThreadAssistantHarness(metadata: unknown): ThreadAssistantHarness | null {
+  const root = parseMetadataRecord(metadata)
+  if (!root) return null
+  const raw = parseMetadataRecord(root.assistant_harness)
+  if (!raw) return null
+  const harnessId = readOptionalString(raw.harnessId)?.toLowerCase()
+  const deviceId = readOptionalString(raw.deviceId)
+  if (!harnessId || !deviceId) return null
+  const harnessName = readOptionalString(raw.harnessName)
+  const deviceLabel = readOptionalString(raw.deviceLabel)
+  const model = readOptionalString(raw.model)
+  const modelLabel = readOptionalString(raw.modelLabel)
+  const cwd = readOptionalString(raw.cwd)
+  const sessionKey = readOptionalString(raw.sessionKey)
+  const nativeSessionId = readOptionalString(raw.nativeSessionId)
+  const updatedAt = readOptionalString(raw.updatedAt) ?? ''
+  return {
+    harnessId,
+    ...(harnessName ? { harnessName } : {}),
+    deviceId,
+    ...(deviceLabel ? { deviceLabel } : {}),
+    ...(model ? { model } : {}),
+    ...(modelLabel ? { modelLabel } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(sessionKey ? { sessionKey } : {}),
+    ...(nativeSessionId ? { nativeSessionId } : {}),
+    updatedAt,
+  }
+}
+
+export function writeThreadAssistantHarnessMetadata(
+  metadata: unknown,
+  harness: ThreadAssistantHarness | null,
+): Record<string, unknown> {
+  const base = parseMetadataRecord(metadata) ?? {}
+  const next: Record<string, unknown> = { ...base }
+  if (harness) {
+    const harnessId = harness.harnessId.trim().toLowerCase()
+    const deviceId = harness.deviceId.trim()
+    const harnessName = readOptionalString(harness.harnessName)
+    const deviceLabel = readOptionalString(harness.deviceLabel)
+    const model = readOptionalString(harness.model)
+    const modelLabel = readOptionalString(harness.modelLabel)
+    const cwd = readOptionalString(harness.cwd)
+    const sessionKey = readOptionalString(harness.sessionKey)
+    const nativeSessionId = readOptionalString(harness.nativeSessionId)
+    next.assistant_harness = {
+      harnessId,
+      ...(harnessName ? { harnessName } : {}),
+      deviceId,
+      ...(deviceLabel ? { deviceLabel } : {}),
+      ...(model ? { model } : {}),
+      ...(modelLabel ? { modelLabel } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(sessionKey ? { sessionKey } : {}),
+      ...(nativeSessionId ? { nativeSessionId } : {}),
+      updatedAt: harness.updatedAt,
+    }
+  } else {
+    delete next.assistant_harness
   }
   return next
 }

@@ -8,9 +8,12 @@ import {
   HostSessionNotFoundError,
   HostSessionOfflineError,
   HostSessionStartError,
+  continueHostSession,
+  extractHostSessionReplyText,
   mergeHostSessionMessages,
   readCachedHostSessionMessages,
   readHostSessionMessages,
+  resolveHostSessionPollUrl,
   startHostSession,
   writeCachedHostSessionMessages,
   type HostSessionMessageRecord,
@@ -171,6 +174,7 @@ export interface HostHarnessConversationOptions {
   harnessId?: string | null
   nativeSessionId?: string | null
   cwd?: string | null
+  model?: string | null
   webrtcSupported?: boolean
   directBaseUrl?: string | null
   transportRouter?: HostClientTransportRouter
@@ -565,33 +569,8 @@ function extractForkedThreadInfo(payload: Record<string, unknown> | null): {
   return forkedThreadIri ? { forkedThreadId, forkedThreadIri } : { forkedThreadId }
 }
 
-function extractReplyText(payload: Record<string, unknown> | null): string {
-  if (!payload) return ''
-  const result = parseMetadataRecord(payload.result)
-  if (typeof result?.replyText === 'string') return result.replyText
-  if (typeof payload.replyText === 'string') return payload.replyText
-  return ''
-}
-
-function resolvePollUrl(
-  gatewayOrigin: string,
-  payload: Record<string, unknown> | null,
-): string {
-  const rawPollPath = typeof payload?.pollPath === 'string' && payload.pollPath.trim()
-    ? payload.pollPath.trim()
-    : typeof payload?.jobId === 'string' && payload.jobId.trim()
-      ? `/api/host-sessions/jobs/${encodeURIComponent(payload.jobId.trim())}`
-      : ''
-  if (!rawPollPath) {
-    throw new Error('宿主机续聊任务缺少查询地址（pollPath）。')
-  }
-  const gatewayBase = new URL(`${gatewayOrigin}/`)
-  const pollUrl = new URL(rawPollPath, gatewayBase)
-  if (pollUrl.origin !== gatewayBase.origin) {
-    throw new Error('宿主机续聊返回了越界的任务查询地址。')
-  }
-  return pollUrl.href
-}
+const extractReplyText = extractHostSessionReplyText
+const resolvePollUrl = resolveHostSessionPollUrl
 
 async function* yieldAssistantReply(threadId: string, replyText: string): AsyncIterable<ThreadStreamEvent> {
   const itemId = `host-harness-${crypto.randomUUID()}`
@@ -999,40 +978,24 @@ export function createHostHarnessConversation(
       matrixAccess: options.matrixAccess,
     })
 
-    const router = options.transportRouter ?? defaultHostSessionTransportRouter
-    const transportTarget = {
-      deviceId: options.deviceId?.trim() || '',
+    const { status: responseStatus, payload } = await continueHostSession(gatewayOrigin, session, podBaseUrl, {
+      sessionKey: threadId,
+      prompt,
+      mode,
+      waitMs,
+      model: options.model?.trim() || undefined,
+      cwd: options.cwd?.trim() || undefined,
+      deviceId: options.deviceId?.trim() || undefined,
+      harnessId: options.harnessId?.trim() || undefined,
+      nativeSessionId: options.nativeSessionId?.trim() || undefined,
       webrtcSupported: options.webrtcSupported === true,
-      ...(options.directBaseUrl?.trim() ? { directBaseUrl: options.directBaseUrl.trim() } : {}),
-      gatewayOrigin,
-      podBaseUrl,
-      session,
-    }
-    const continuePath = `/api/host-sessions/${encodeURIComponent(threadId)}/continue`
-    const canUseTypedContinue = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
-    const { response, mode: transportMode } = await router.request(transportTarget, {
-      method: 'POST',
-      path: continuePath,
-      body: { prompt, mode, waitMs },
-      ...(canUseTypedContinue
-        ? {
-            op: 'continue' as const,
-            payload: {
-              harnessId: options.harnessId!.trim(),
-              nativeSessionId: options.nativeSessionId!.trim(),
-              prompt,
-              mode,
-              ...(options.cwd?.trim() ? { cwd: options.cwd.trim() } : {}),
-            },
-          }
-        : {}),
+      directBaseUrl: options.directBaseUrl?.trim() || undefined,
+      transportRouter: options.transportRouter,
+      onTransportMode: (transportMode) => options.onTransportModeChange?.(transportMode),
       signal,
     })
-    options.onTransportModeChange?.(transportMode)
-
-    const payload = parseMetadataRecord(response.body)
     if (signal?.aborted) throw createAbortError()
-    if (response.status === 409) {
+    if (responseStatus === 409) {
       const details = extractErrorDetails(payload)
       fail(createContinuationError({
         prompt,
@@ -1044,13 +1007,13 @@ export function createHostHarnessConversation(
       }))
     }
 
-    if (response.status === 200) {
+    if (responseStatus === 200) {
       if (payload?.queued === true || payload?.delivery === 'queued') {
         onContinuationSuccess?.()
         yield { type: 'progress_update', text: '已排入宿主机队列，回复将自动同步…' }
         return
       }
-      const replyText = extractReplyText(payload)
+      const replyText = extractHostSessionReplyText(payload)
       const forked = extractForkedThreadInfo(payload)
       onContinuationSuccess?.()
       yield* yieldAssistantReply(threadId, replyText)
@@ -1058,7 +1021,7 @@ export function createHostHarnessConversation(
       return
     }
 
-    if (response.status === 202) {
+    if (responseStatus === 202) {
       const status = typeof payload?.status === 'string' ? payload.status : ''
       if (status === 'pending_handoff') {
         fail(createContinuationError({ prompt, status: 202, code: 'pending_handoff' }))
@@ -1163,7 +1126,7 @@ export function createHostHarnessConversation(
     }
 
     const { code, message, canFork, canTakeover } = extractErrorDetails(payload)
-    fail(createContinuationError({ prompt, status: response.status, code, message, canFork, canTakeover }))
+    fail(createContinuationError({ prompt, status: responseStatus, code, message, canFork, canTakeover }))
     } finally {
       onContinuationSettled?.()
     }

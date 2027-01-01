@@ -8,11 +8,13 @@ import {
   HostSessionOfflineError,
   HostSessionStartError,
   clearHostSessionMessagesCacheForTests,
+  continueHostSession,
   deriveHostHarnessCapabilities,
   listHostSessions,
   listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
   mergeHostSessionMessages,
+  parseHostHarnessCapabilities,
   readCachedHostSessionMessages,
   readHostSessionMessages,
   startHostSession,
@@ -345,6 +347,126 @@ describe('host-session-api', () => {
     await expect(startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, baseReq)).rejects.toMatchObject({
       code: 'invalid_request',
       message: 'cwd 无效',
+    })
+  })
+
+  it('parses, filters, deduplicates, and forwards harness models in capabilities', () => {
+    const parsed = parseHostHarnessCapabilities([
+      {
+        harnessId: 'Runner-A',
+        harnessName: 'Runner A',
+        supportsCreate: true,
+        models: [
+          { id: 'model-1', name: 'Model One' },
+          { id: 'model-1', name: 'Duplicate Should Be Dropped' },
+          { id: '  model-2  ', name: '' },
+          { id: '   ', name: 'Empty ID' },
+          { id: 123, name: 'Bad ID' },
+          null,
+        ],
+      },
+      {
+        harnessId: 'runner-b',
+        harnessName: 'Runner B',
+        supportsCreate: true,
+        models: [{ id: '', name: 'No Valid Models' }],
+      },
+    ])
+
+    expect(parsed).toEqual([
+      {
+        harnessId: 'runner-a',
+        harnessName: 'Runner A',
+        supportsCreate: true,
+        models: [
+          { id: 'model-1', name: 'Model One' },
+          { id: 'model-2', name: 'model-2' },
+        ],
+      },
+      {
+        harnessId: 'runner-b',
+        harnessName: 'Runner B',
+        supportsCreate: true,
+      },
+    ])
+
+    const derived = deriveHostHarnessCapabilities(
+      [makeCatalogEntry({ harnessId: 'runner-c', harnessName: 'Runner C' })],
+      parsed,
+    )
+    expect(derived).toEqual([
+      ...parsed!,
+      { harnessId: 'runner-c', harnessName: 'Runner C', supportsCreate: false },
+    ])
+  })
+
+  it('omits blank cwd on startHostSession and forwards optional model on start and continue', async () => {
+    const transportReq = vi.fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        body: {
+          sessionKey: 'runner-a:dev-1:s1',
+          nativeSessionId: 's1',
+          replyText: 'started',
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        body: {
+          replyText: 'continued',
+        },
+      })
+
+    const router = new HostClientTransportRouter([{
+      id: 'mock-transport',
+      priority: 1,
+      mode: 'relay',
+      supports: () => true,
+      request: transportReq,
+      dispose: vi.fn(),
+    }])
+
+    await startHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, {
+      deviceId: 'dev-1',
+      harnessId: 'runner-a',
+      cwd: '   ',
+      model: 'model-x',
+      prompt: 'hello',
+      transportRouter: router,
+    })
+    const startCall = transportReq.mock.calls[0]?.[1] as { body: Record<string, unknown>; payload: Record<string, unknown> }
+    expect(startCall.body).toEqual({
+      deviceId: 'dev-1',
+      harnessId: 'runner-a',
+      model: 'model-x',
+      prompt: 'hello',
+    })
+    expect('cwd' in startCall.body).toBe(false)
+    expect('cwd' in startCall.payload).toBe(false)
+    expect(startCall.payload.model).toBe('model-x')
+
+    const contRes = await continueHostSession(GATEWAY, { fetch: vi.fn() }, POD_URL, {
+      sessionKey: 'runner-a:dev-1:s1',
+      prompt: 'follow up',
+      mode: 'resume',
+      model: 'model-y',
+      deviceId: 'dev-1',
+      harnessId: 'runner-a',
+      nativeSessionId: 's1',
+      transportRouter: router,
+    })
+    expect(contRes).toMatchObject({ status: 200, ok: true, payload: { replyText: 'continued' } })
+    const contCall = transportReq.mock.calls[1]?.[1] as { path: string; body: Record<string, unknown>; payload: Record<string, unknown> }
+    expect(contCall.path).toBe('/api/host-sessions/runner-a%3Adev-1%3As1/continue')
+    expect(contCall.body).toEqual({ prompt: 'follow up', mode: 'resume', model: 'model-y' })
+    expect(contCall.payload).toMatchObject({
+      harnessId: 'runner-a',
+      nativeSessionId: 's1',
+      prompt: 'follow up',
+      mode: 'resume',
+      model: 'model-y',
     })
   })
 })
