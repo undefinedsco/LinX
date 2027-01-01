@@ -67,9 +67,14 @@ import {
   useStarredThreadFavoriteIds,
   writeCachedCatalogStarredId,
 } from '../features/host-sessions/direct-chat-threads'
-import { parseHostSessionThreadMeta } from '../domain/host-session-chat'
+import { parseHostSessionThreadMeta, readHostHarnessRecord } from '../domain/host-session-chat'
 import { getHostHarnessControlCapabilities, getHostHarnessStatusBadgeKind } from '../features/conversation/host-harness-conversation'
-import { HostSessionStatusBadge } from '../features/conversation/HostSessionControlBar'
+import { HostSessionStatusBadge, HostSessionSuperAgentControl } from '../features/conversation/HostSessionControlBar'
+import {
+  demoteHostSession,
+  promoteHostSession,
+  type HostSessionSuperAgentState,
+} from '../data/host-session-api'
 import { chatThreadRefsMatch } from '../domain/thread-selection'
 import { resolveIsMultiSessionWorkerChat } from '../features/host-sessions/is-multi-session-worker'
 import { resolveHostHarnessIconUrl } from '../features/conversation/host-harness-conversation'
@@ -281,6 +286,93 @@ export function ChatHeader() {
   const activeHostSessionBadge = activeHostSessionCapabilities
     ? getHostHarnessStatusBadgeKind(activeHostSessionCapabilities)
     : null
+  const activeHostSessionKey = useMemo(() => {
+    const protocol = readHostHarnessRecord(activeHostSessionThread?.metadata)
+    const fromProtocol = typeof protocol?.sessionKey === 'string' && protocol.sessionKey.trim()
+      ? protocol.sessionKey.trim()
+      : null
+    return fromProtocol ?? (activeHostSessionThread?.id?.trim() || null)
+  }, [activeHostSessionThread])
+  const activeCatalogEntry = useMemo(
+    () => (activeHostSessionKey
+      ? hostCatalog.entries.find((entry) => entry.sessionKey === activeHostSessionKey) ?? null
+      : null),
+    [activeHostSessionKey, hostCatalog.entries],
+  )
+  const [superAgentPendingAction, setSuperAgentPendingAction] = useState<'promote' | 'demote' | null>(null)
+  const [superAgentOverrides, setSuperAgentOverrides] = useState<Map<string, HostSessionSuperAgentState>>(() => new Map())
+  const activeSuperAgentState = useMemo(() => {
+    if (!activeHostSessionKey) return null
+    return superAgentOverrides.get(activeHostSessionKey) ?? activeCatalogEntry?.superagent ?? null
+  }, [activeCatalogEntry?.superagent, activeHostSessionKey, superAgentOverrides])
+  const handlePromoteHostSession = useCallback(async () => {
+    const sessionKey = activeHostSessionKey
+    if (!sessionKey || !activeHostSessionCapabilities?.resumable) return
+    const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
+    const gatewayOrigin = podBaseUrl ? resolveXpodApiOrigin(podBaseUrl, session.info?.webId) : null
+    if (!podBaseUrl || !gatewayOrigin) {
+      toast({ title: '无法晋升', description: '未能解析 Pod 或网关地址。', variant: 'destructive' })
+      return
+    }
+    setSuperAgentPendingAction('promote')
+    try {
+      const result = await promoteHostSession(gatewayOrigin, session, podBaseUrl, sessionKey)
+      if (result.superagent) {
+        const next = result.superagent
+        setSuperAgentOverrides((prev) => {
+          const copy = new Map(prev)
+          copy.set(sessionKey, next)
+          return copy
+        })
+      }
+      hostCatalog.refetch()
+      toast({
+        title: result.ok ? '已晋升为 SuperAgent' : '已记录晋升，但对齐注入失败',
+        description: result.alignment?.queued
+          ? 'Pod 权威对齐上下文已排队发送至该会话。'
+          : result.ok
+            ? 'Pod 权威对齐上下文已下发。'
+            : (result.alignment?.message ?? '可稍后点击重对齐重试。'),
+      })
+    } catch (error) {
+      toast({
+        title: '晋升失败',
+        description: error instanceof Error ? error.message : '请稍后重试。',
+        variant: 'destructive',
+      })
+    } finally {
+      setSuperAgentPendingAction(null)
+    }
+  }, [activeHostSessionCapabilities?.resumable, activeHostSessionKey, db, hostCatalog, session, toast])
+  const handleDemoteHostSession = useCallback(async () => {
+    const sessionKey = activeHostSessionKey
+    if (!sessionKey) return
+    const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
+    const gatewayOrigin = podBaseUrl ? resolveXpodApiOrigin(podBaseUrl, session.info?.webId) : null
+    if (!podBaseUrl || !gatewayOrigin) return
+    setSuperAgentPendingAction('demote')
+    try {
+      const result = await demoteHostSession(gatewayOrigin, session, podBaseUrl, sessionKey)
+      if (result.superagent) {
+        const next = result.superagent
+        setSuperAgentOverrides((prev) => {
+          const copy = new Map(prev)
+          copy.set(sessionKey, next)
+          return copy
+        })
+      }
+      hostCatalog.refetch()
+      toast({ title: '已取消 SuperAgent 晋升' })
+    } catch (error) {
+      toast({
+        title: '取消晋升失败',
+        description: error instanceof Error ? error.message : '请稍后重试。',
+        variant: 'destructive',
+      })
+    } finally {
+      setSuperAgentPendingAction(null)
+    }
+  }, [activeHostSessionKey, db, hostCatalog, session, toast])
   const isActiveDraftHostSession = Boolean(
     activeHostSessionThread?.id && (draftSession || isDraftHostSessionId(activeHostSessionThread.id)),
   )
@@ -695,6 +787,17 @@ export function ChatHeader() {
                 <HostSessionStatusBadge
                   kind={activeHostSessionBadge}
                   reason={activeHostSessionCapabilities?.readonlyReason}
+                  className="ml-1.5"
+                />
+              ) : null}
+
+              {isMultiSessionWorker && !isSecretaryChat && activeHostSessionThread && activeHostSessionMeta && !isActiveDraftHostSession ? (
+                <HostSessionSuperAgentControl
+                  resumable={Boolean(activeHostSessionCapabilities?.resumable)}
+                  superagent={activeSuperAgentState}
+                  pendingAction={superAgentPendingAction}
+                  onPromote={() => { void handlePromoteHostSession() }}
+                  onDemote={() => { void handleDemoteHostSession() }}
                   className="ml-1.5"
                 />
               ) : null}
