@@ -5,10 +5,14 @@ import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { PodWorkerTasksClient, isPodWorkerRunning } from '@/modules/tasks/pod-worker-tasks'
 import { resolveXpodApiOrigin, XpodTasksClient } from '@/modules/tasks/xpod-tasks-client'
 import {
+  readThreadAssistantHarness,
   readThreadExecutionDevice,
+  writeThreadAssistantHarnessMetadata,
   writeThreadExecutionDeviceMetadata,
+  type ThreadAssistantHarness,
   type ThreadExecutionDevice,
 } from '../domain/execution-device'
+import { deriveHostHarnessCapabilities } from '../data/host-session-api'
 import { Bot, ChevronLeft, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -54,6 +58,7 @@ import {
 } from '../features/host-sessions/host-harness-catalog'
 import { favoriteHooks } from '@/modules/favorites/collections'
 import {
+  buildHostSessionDevices,
   draftHostSessionToThreadRow,
   isDraftHostSessionId,
   promotedHostSessionToThreadRow,
@@ -164,6 +169,9 @@ export function ChatHeader() {
   const openAgentMethod = useOpenAgentMethod()
   const [modelDraft, setModelDraft] = useState('')
   const [executionDeviceDraft, setExecutionDeviceDraft] = useState('')
+  const [harnessDraft, setHarnessDraft] = useState('')
+  const [harnessDeviceDraft, setHarnessDeviceDraft] = useState('')
+  const [harnessModelDraft, setHarnessModelDraft] = useState('')
   const [executionDeviceOptions, setExecutionDeviceOptions] = useState<Array<{
     kind: 'pod-worker' | 'paired-node'
     deviceId: string
@@ -377,6 +385,27 @@ export function ChatHeader() {
     () => readThreadExecutionDevice(activeThread?.metadata),
     [activeThread?.metadata],
   )
+  const activeAssistantHarness = useMemo(
+    () => readThreadAssistantHarness(activeThread?.metadata),
+    [activeThread?.metadata],
+  )
+  const hostHarnesses = useMemo(
+    () => deriveHostHarnessCapabilities(hostCatalog.entries, hostCatalog.harnesses),
+    [hostCatalog.entries, hostCatalog.harnesses],
+  )
+  const creatableHostHarnesses = useMemo(
+    () => hostHarnesses.filter((harness) => harness.supportsCreate),
+    [hostHarnesses],
+  )
+  const hostDevices = useMemo(
+    () => buildHostSessionDevices(hostCatalog.entries),
+    [hostCatalog.entries],
+  )
+  const selectedHarnessCapability = useMemo(
+    () => (harnessDraft ? hostHarnesses.find((harness) => harness.harnessId === harnessDraft) ?? null : null),
+    [harnessDraft, hostHarnesses],
+  )
+  const selectedHarnessModels = selectedHarnessCapability?.models ?? []
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const agentId = typeof resolvedAgent?.id === 'string' && resolvedAgent.id.length > 0
     ? resolvedAgent.id
@@ -409,7 +438,7 @@ export function ChatHeader() {
     ? configuredProviders[selectedDraftProviderId]?.name || getAgentProviderInfo(selectedDraftProviderId)?.displayName
     : null
   const isSavingAgentProfile = mutations.updateAgentProfile.isPending
-  const isSavingModel = mutations.updateAgentModel.isPending
+  const isSavingModel = mutations.updateAgentModel.isPending || Boolean(mutations.updateThread?.isPending)
 
   useEffect(() => {
     if (!isAgentDialogOpen) return
@@ -423,7 +452,26 @@ export function ChatHeader() {
     setAiRuntimeLocationDraft(agentAiRuntimeLocation)
     setReasoningEffortDraft(agentReasoningEffort)
     setExecutionDeviceDraft(activeExecutionDevice?.deviceId ?? '')
-  }, [activeExecutionDevice?.deviceId, agentAiRuntimeLocation, agentReasoningEffort, isModelDialogOpen, model, provider])
+    setHarnessDraft(activeAssistantHarness?.harnessId ?? '')
+    setHarnessDeviceDraft(activeAssistantHarness?.deviceId ?? '')
+    setHarnessModelDraft(activeAssistantHarness?.model ?? '')
+  }, [
+    activeAssistantHarness?.deviceId,
+    activeAssistantHarness?.harnessId,
+    activeAssistantHarness?.model,
+    activeExecutionDevice?.deviceId,
+    agentAiRuntimeLocation,
+    agentReasoningEffort,
+    isModelDialogOpen,
+    model,
+    provider,
+  ])
+
+  useEffect(() => {
+    if (!isModelDialogOpen || !harnessDraft || harnessDeviceDraft || hostDevices.length === 0) return
+    const defaultDevice = hostDevices.find((device) => device.online) ?? hostDevices[0]
+    if (defaultDevice) setHarnessDeviceDraft(defaultDevice.deviceId)
+  }, [harnessDeviceDraft, harnessDraft, hostDevices, isModelDialogOpen])
 
   useEffect(() => {
     if (!isModelDialogOpen || typeof session.fetch !== 'function' || !podBaseUrl) return
@@ -551,6 +599,67 @@ export function ChatHeader() {
   const handleSaveModel = useCallback(async () => {
     if (!agentId || !selectedChatId) return
 
+    if (isAssistant && activeThread?.id && harnessDraft) {
+      const nextHarnessId = harnessDraft.trim().toLowerCase()
+      const nextDeviceId = harnessDeviceDraft.trim()
+      if (!nextDeviceId) {
+        toast({
+          title: '请先选择执行设备',
+        })
+        return
+      }
+      if (!mutations.updateThread) {
+        toast({
+          title: '保存驱动引擎失败',
+          description: '当前对话不支持更新元数据。',
+        })
+        return
+      }
+      const sameSessionTarget = Boolean(
+        activeAssistantHarness
+        && activeAssistantHarness.harnessId === nextHarnessId
+        && activeAssistantHarness.deviceId === nextDeviceId,
+      )
+      const nextModel = harnessModelDraft.trim()
+      const pickedDevice = hostDevices.find((device) => device.deviceId === nextDeviceId)
+      const pickedModel = selectedHarnessModels.find((option) => option.id === nextModel)
+      const nextHarnessName = selectedHarnessCapability?.harnessName
+        || (sameSessionTarget ? activeAssistantHarness?.harnessName : undefined)
+      const nextDeviceLabel = pickedDevice?.hostName
+        || (sameSessionTarget ? activeAssistantHarness?.deviceLabel : undefined)
+      const nextModelLabel = nextModel
+        ? (pickedModel?.name
+            || (sameSessionTarget && nextModel === activeAssistantHarness?.model
+              ? activeAssistantHarness?.modelLabel
+              : undefined))
+        : undefined
+      const nextHarness: ThreadAssistantHarness = {
+        harnessId: nextHarnessId,
+        ...(nextHarnessName ? { harnessName: nextHarnessName } : {}),
+        deviceId: nextDeviceId,
+        ...(nextDeviceLabel ? { deviceLabel: nextDeviceLabel } : {}),
+        ...(nextModel ? { model: nextModel } : {}),
+        ...(nextModelLabel ? { modelLabel: nextModelLabel } : {}),
+        ...(sameSessionTarget && activeAssistantHarness?.cwd ? { cwd: activeAssistantHarness.cwd } : {}),
+        ...(sameSessionTarget && activeAssistantHarness?.sessionKey ? { sessionKey: activeAssistantHarness.sessionKey } : {}),
+        ...(sameSessionTarget && activeAssistantHarness?.nativeSessionId ? { nativeSessionId: activeAssistantHarness.nativeSessionId } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      try {
+        await mutations.updateThread.mutateAsync({
+          id: activeThread.id,
+          data: { metadata: writeThreadAssistantHarnessMetadata(activeThread.metadata, nextHarness) },
+        })
+        setIsModelDialogOpen(false)
+      } catch (error) {
+        toast({
+          title: '保存模型设置失败',
+          description: formatLoginErrorForUser(error, '请稍后重试。'),
+        })
+      }
+      return
+    }
+
     const selectedModel = modelDraft.trim()
     if (!selectedModel) {
       toast({
@@ -595,21 +704,30 @@ export function ChatHeader() {
         })
       }
       const previousDeviceId = activeExecutionDevice?.deviceId ?? ''
-      if (activeThread?.id && executionDeviceDraft !== previousDeviceId && mutations.updateThread) {
-        let nextDevice: ThreadExecutionDevice | null = null
-        if (executionDeviceDraft) {
-          const picked = executionDeviceOptions.find((option) => option.deviceId === executionDeviceDraft)
-          nextDevice = {
-            kind: picked?.kind ?? activeExecutionDevice?.kind ?? 'pod-worker',
-            deviceId: executionDeviceDraft,
-            ...(picked?.label ? { label: picked.label } : activeExecutionDevice?.label ? { label: activeExecutionDevice.label } : {}),
-            ...(picked?.origin ? { origin: picked.origin } : {}),
-            updatedAt: new Date().toISOString(),
+      const shouldClearAssistantHarness = Boolean(activeAssistantHarness && !harnessDraft)
+      const shouldUpdateExecutionDevice = executionDeviceDraft !== previousDeviceId
+      if (activeThread?.id && (shouldClearAssistantHarness || shouldUpdateExecutionDevice) && mutations.updateThread) {
+        let nextMetadata: unknown = activeThread.metadata
+        if (shouldClearAssistantHarness) {
+          nextMetadata = writeThreadAssistantHarnessMetadata(nextMetadata, null)
+        }
+        if (shouldUpdateExecutionDevice) {
+          let nextDevice: ThreadExecutionDevice | null = null
+          if (executionDeviceDraft) {
+            const picked = executionDeviceOptions.find((option) => option.deviceId === executionDeviceDraft)
+            nextDevice = {
+              kind: picked?.kind ?? activeExecutionDevice?.kind ?? 'pod-worker',
+              deviceId: executionDeviceDraft,
+              ...(picked?.label ? { label: picked.label } : activeExecutionDevice?.label ? { label: activeExecutionDevice.label } : {}),
+              ...(picked?.origin ? { origin: picked.origin } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           }
+          nextMetadata = writeThreadExecutionDeviceMetadata(nextMetadata, nextDevice)
         }
         await mutations.updateThread.mutateAsync({
           id: activeThread.id,
-          data: { metadata: writeThreadExecutionDeviceMetadata(activeThread.metadata, nextDevice) },
+          data: { metadata: nextMetadata as Record<string, unknown> },
         })
       }
       await Promise.all([
@@ -633,10 +751,18 @@ export function ChatHeader() {
     agentAiRuntimeLocation,
     reasoningEffortDraft,
     agentReasoningEffort,
+    activeAssistantHarness,
     activeExecutionDevice,
     activeThread,
     executionDeviceDraft,
     executionDeviceOptions,
+    harnessDeviceDraft,
+    harnessDraft,
+    harnessModelDraft,
+    hostDevices,
+    isAssistant,
+    selectedHarnessCapability,
+    selectedHarnessModels,
     displayName,
     mutations.updateAgentProfile,
     mutations.updateAgentModel,
@@ -800,87 +926,196 @@ export function ChatHeader() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>模型</Label>
-              <ModelSelector
-                type="chat"
-                value={modelDraft}
-                onChange={setModelDraft}
-                models={configuredModelOptions}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
-              />
-            </div>
-            {draftProviderName ? (
-              <p className="text-xs text-muted-foreground">来自：{draftProviderName}</p>
-            ) : null}
-            {configuredBuiltinDirectory.status === 'failed' ? (
-              <p className="text-xs text-muted-foreground">当前默认使用内置模型，也可以切换已连接的模型提供商。</p>
-            ) : null}
-            <div className="space-y-2">
-              <Label htmlFor="chat-header-reasoning-effort">回答深度</Label>
-              <select
-                id="chat-header-reasoning-effort"
-                aria-label="回答深度"
-                value={reasoningEffortDraft}
-                onChange={(event) => setReasoningEffortDraft(
-                  typeof normalizeAgentReasoningEffort === 'function'
-                    ? normalizeAgentReasoningEffort(event.target.value)
-                    : (event.target.value as AgentReasoningEffort),
-                )}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
-              >
-                <option value="auto">自动（默认）</option>
-                <option value="none">关闭（最快）</option>
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-              </select>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {typeof describeAgentReasoningEffort === 'function' ? describeAgentReasoningEffort(reasoningEffortDraft) : ''}
-              </p>
-            </div>
-            {activeThread?.id ? (
+            {isAssistant && activeThread?.id ? (
               <div className="space-y-2">
-                <Label htmlFor="chat-header-execution-device">执行设备</Label>
+                <Label htmlFor="chat-header-assistant-harness">驱动引擎</Label>
                 <select
-                  id="chat-header-execution-device"
-                  aria-label="执行设备"
-                  value={executionDeviceDraft}
-                  onChange={(event) => setExecutionDeviceDraft(event.target.value)}
+                  id="chat-header-assistant-harness"
+                  aria-label="驱动引擎"
+                  value={harnessDraft}
+                  onChange={(event) => {
+                    const nextId = event.target.value
+                    setHarnessDraft(nextId)
+                    if (!nextId) return
+                    if (nextId === activeAssistantHarness?.harnessId) {
+                      setHarnessDeviceDraft(activeAssistantHarness.deviceId)
+                      setHarnessModelDraft(activeAssistantHarness.model ?? '')
+                    } else {
+                      const defaultDevice = hostDevices.find((device) => device.online) ?? hostDevices[0]
+                      setHarnessDeviceDraft((current) => (
+                        current && hostDevices.some((device) => device.deviceId === current)
+                          ? current
+                          : (defaultDevice?.deviceId ?? '')
+                      ))
+                      setHarnessModelDraft('')
+                    }
+                  }}
                   className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
                 >
-                  <option value="">自动（默认）</option>
-                  {executionDeviceDraft && !executionDeviceOptions.some((opt) => opt.deviceId === executionDeviceDraft) ? (
-                    <option value={executionDeviceDraft}>
-                      {activeExecutionDevice?.label || executionDeviceDraft}
+                  <option value="">Pi（默认）</option>
+                  {harnessDraft && !creatableHostHarnesses.some((harness) => harness.harnessId === harnessDraft) ? (
+                    <option value={harnessDraft}>
+                      {selectedHarnessCapability?.harnessName || activeAssistantHarness?.harnessName || harnessDraft}
                     </option>
                   ) : null}
-                  {executionDeviceOptions.map((option) => (
-                    <option key={option.deviceId} value={option.deviceId}>
-                      {option.label}{option.online === true ? '（在线）' : option.online === false ? '（离线）' : ''}
+                  {creatableHostHarnesses.map((harness) => (
+                    <option key={harness.harnessId} value={harness.harnessId}>
+                      {harness.harnessName}
                     </option>
                   ))}
                 </select>
               </div>
             ) : null}
-            {!isCompactViewport ? (
-              <div className="space-y-2">
-                <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>
-                <select
-                  id="chat-header-ai-runtime-location"
-                  aria-label="在哪里运行"
-                  value={aiRuntimeLocationDraft}
-                  onChange={(event) => setAiRuntimeLocationDraft(event.target.value === 'server' ? 'server' : 'client')}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
-                >
-                  <option value="client">这台设备（默认）</option>
-                  <option value="server">你的空间服务</option>
-                </select>
+            {isAssistant && activeThread?.id && harnessDraft ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="chat-header-harness-device">执行设备</Label>
+                  <select
+                    id="chat-header-harness-device"
+                    aria-label="执行设备"
+                    value={harnessDeviceDraft}
+                    onChange={(event) => setHarnessDeviceDraft(event.target.value)}
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
+                  >
+                    {hostDevices.length === 0 && !harnessDeviceDraft ? (
+                      <option value="">暂无可用设备</option>
+                    ) : null}
+                    {harnessDeviceDraft && !hostDevices.some((device) => device.deviceId === harnessDeviceDraft) ? (
+                      <option value={harnessDeviceDraft}>
+                        {activeAssistantHarness?.deviceLabel || harnessDeviceDraft}
+                      </option>
+                    ) : null}
+                    {hostDevices.map((device) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.hostName}{device.online ? '（在线）' : '（离线）'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="chat-header-harness-model">模型</Label>
+                  {selectedHarnessModels.length > 0 ? (
+                    <select
+                      id="chat-header-harness-model"
+                      aria-label="模型"
+                      value={harnessModelDraft}
+                      onChange={(event) => setHarnessModelDraft(event.target.value)}
+                      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
+                    >
+                      <option value="">默认模型</option>
+                      {harnessModelDraft && !selectedHarnessModels.some((option) => option.id === harnessModelDraft) ? (
+                        <option value={harnessModelDraft}>
+                          {activeAssistantHarness?.modelLabel || harnessModelDraft}
+                        </option>
+                      ) : null}
+                      {selectedHarnessModels.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Input
+                      id="chat-header-harness-model"
+                      aria-label="模型"
+                      value={harnessModelDraft}
+                      onChange={(event) => setHarnessModelDraft(event.target.value)}
+                      placeholder="可选：留空使用默认模型"
+                      className="h-9 text-sm max-md:h-11"
+                    />
+                  )}
+                </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {describeAgentWorkspaceAccess(aiRuntimeLocationDraft)}
+                  {isSecretaryChat
+                    ? '由所选设备上的本机订阅 CLI 执行，并自动注入 LinX 助手提示词与内置 Skills（symphony / xpod-cli）。'
+                    : '由所选设备上的本机订阅 CLI 执行，并自动注入当前助手提示词。'}
                 </p>
-              </div>
-            ) : null}
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label>模型</Label>
+                  <ModelSelector
+                    type="chat"
+                    value={modelDraft}
+                    onChange={setModelDraft}
+                    models={configuredModelOptions}
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
+                  />
+                </div>
+                {draftProviderName ? (
+                  <p className="text-xs text-muted-foreground">来自：{draftProviderName}</p>
+                ) : null}
+                {configuredBuiltinDirectory.status === 'failed' ? (
+                  <p className="text-xs text-muted-foreground">当前默认使用内置模型，也可以切换已连接的模型提供商。</p>
+                ) : null}
+                <div className="space-y-2">
+                  <Label htmlFor="chat-header-reasoning-effort">回答深度</Label>
+                  <select
+                    id="chat-header-reasoning-effort"
+                    aria-label="回答深度"
+                    value={reasoningEffortDraft}
+                    onChange={(event) => setReasoningEffortDraft(
+                      typeof normalizeAgentReasoningEffort === 'function'
+                        ? normalizeAgentReasoningEffort(event.target.value)
+                        : (event.target.value as AgentReasoningEffort),
+                    )}
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
+                  >
+                    <option value="auto">自动（默认）</option>
+                    <option value="none">关闭（最快）</option>
+                    <option value="low">低</option>
+                    <option value="medium">中</option>
+                    <option value="high">高</option>
+                  </select>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {typeof describeAgentReasoningEffort === 'function' ? describeAgentReasoningEffort(reasoningEffortDraft) : ''}
+                  </p>
+                </div>
+                {activeThread?.id ? (
+                  <div className="space-y-2">
+                    <Label htmlFor="chat-header-execution-device">执行设备</Label>
+                    <select
+                      id="chat-header-execution-device"
+                      aria-label="执行设备"
+                      value={executionDeviceDraft}
+                      onChange={(event) => setExecutionDeviceDraft(event.target.value)}
+                      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 max-md:h-11"
+                    >
+                      <option value="">自动（默认）</option>
+                      {executionDeviceDraft && !executionDeviceOptions.some((opt) => opt.deviceId === executionDeviceDraft) ? (
+                        <option value={executionDeviceDraft}>
+                          {activeExecutionDevice?.label || executionDeviceDraft}
+                        </option>
+                      ) : null}
+                      {executionDeviceOptions.map((option) => (
+                        <option key={option.deviceId} value={option.deviceId}>
+                          {option.label}{option.online === true ? '（在线）' : option.online === false ? '（离线）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+                {!isCompactViewport ? (
+                  <div className="space-y-2">
+                    <Label htmlFor="chat-header-ai-runtime-location">在哪里运行</Label>
+                    <select
+                      id="chat-header-ai-runtime-location"
+                      aria-label="在哪里运行"
+                      value={aiRuntimeLocationDraft}
+                      onChange={(event) => setAiRuntimeLocationDraft(event.target.value === 'server' ? 'server' : 'client')}
+                      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
+                    >
+                      <option value="client">这台设备（默认）</option>
+                      <option value="server">你的空间服务</option>
+                    </select>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {describeAgentWorkspaceAccess(aiRuntimeLocationDraft)}
+                    </p>
+                  </div>
+                ) : null}
+              </>
+            )}
 
           </div>
           <DialogFooter>

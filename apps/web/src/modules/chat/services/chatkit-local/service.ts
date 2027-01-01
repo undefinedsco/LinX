@@ -37,10 +37,20 @@ import {
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import {
   formatExecutionDeviceSummary,
+  readThreadAssistantHarness,
   readThreadExecutionDevice,
+  writeThreadAssistantHarnessMetadata,
   writeThreadExecutionDeviceMetadata,
+  type ThreadAssistantHarness,
   type ThreadExecutionDevice,
 } from '../../domain/execution-device'
+import {
+  continueHostSession,
+  extractHostSessionReplyText,
+  resolveHostSessionPollUrl,
+  startHostSession,
+} from '../../data/host-session-api'
+import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import { formatSecretarySkillsPromptSection, isDefaultSecretaryChatId } from '@/lib/data/secretary-skills'
 import { readWithdrawnCards, renderWithdrawnCardsContext } from '@/lib/withdrawn-cards'
 import { formatErrorForUser } from '@/lib/user-facing-errors'
@@ -86,6 +96,72 @@ const DEFAULT_LINX_PLATFORM_MODEL_ID = 'linx-lite'
 const PREFLIGHT_CACHE_TTL_MS = 60_000
 const PREFLIGHT_OPTIONAL_CONTEXT_TIMEOUT_MS = 4_000
 const CHAT_HISTORY_LOAD_CONCURRENCY = 4
+const ASSISTANT_HARNESS_POLL_INTERVAL_MS = 1_500
+const ASSISTANT_HARNESS_POLL_TIMEOUT_MS = 10 * 60 * 1_000
+const ASSISTANT_HARNESS_PROMPT_MAX_CHARS = 4_000
+const ASSISTANT_HARNESS_HISTORY_MAX_ITEMS = 20
+const ASSISTANT_HARNESS_ITEM_MAX_CHARS = 1_000
+
+function readTrimmedStringField(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+function extractHostSessionMetadataFields(payload: Record<string, unknown> | null): {
+  sessionKey: string
+  nativeSessionId: string
+  cwd: string
+  queuedMessageId: string
+} {
+  const result = payload?.result && typeof payload.result === 'object' && !Array.isArray(payload.result)
+    ? payload.result as Record<string, unknown>
+    : null
+  return {
+    sessionKey: readTrimmedStringField(result?.sessionKey, payload?.sessionKey),
+    nativeSessionId: readTrimmedStringField(result?.nativeSessionId, payload?.nativeSessionId),
+    cwd: readTrimmedStringField(result?.cwd, payload?.cwd),
+    queuedMessageId: readTrimmedStringField(
+      result?.messageId,
+      payload?.messageId,
+      result?.queueId,
+      payload?.queueId,
+      result?.jobId,
+      payload?.jobId,
+    ),
+  }
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Generation stopped by user', 'AbortError'))
+  }
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      reject(new DOMException('Generation stopped by user', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function readHostSessionErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
+  if (!payload) return fallback
+  const nested = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown>
+    : null
+  if (typeof nested?.message === 'string' && nested.message.trim()) return nested.message.trim()
+  if (typeof payload.message === 'string' && payload.message.trim()) return payload.message.trim()
+  if (typeof payload.error === 'string' && payload.error.trim()) return payload.error.trim()
+  return fallback
+}
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -1765,6 +1841,9 @@ export class LocalChatKitService {
       const remoteSuperAgent = !webSearchRequested && !imageGenerationRequested
         ? readRemoteSuperAgentConfig(thread)
         : null
+      const assistantHarness = !webSearchRequested && !imageGenerationRequested
+        ? readThreadAssistantHarness(thread.metadata)
+        : null
 
       const hostedChatKitTarget = this.resolveHostedChatKitTarget({
         thread,
@@ -1894,6 +1973,176 @@ export class LocalChatKitService {
         console.info('[LocalChatKitService] Turn routed', {
           route: 'remote_superagent',
           origin: remoteSuperAgent.origin,
+        })
+        yield { type: 'thread.item.done', item: assistantItem }
+        return
+      } else if (assistantHarness) {
+        const podUrl = resolveCurrentPodBaseUrl(this.db)
+        const gatewayOrigin = resolveXpodApiOrigin(podUrl, this.webId)
+        if (!podUrl || !gatewayOrigin) {
+          throw new Error('当前无法解析空间网关地址，请检查登录状态后重试。')
+        }
+        const chatId = readChatIdFromThread(thread) ?? ''
+        const sessionLike = { fetch: this.authFetch }
+        const signal = context.signal as AbortSignal | undefined
+        const currentUserText = originalUserText || userText
+        const displayName = assistantHarness.harnessName || assistantHarness.harnessId
+
+        let finalReplyText = ''
+        const persistHarnessMetadataUpdate = async (patch: {
+          sessionKey?: string
+          nativeSessionId?: string
+          cwd?: string
+        }) => {
+          const nextSessionKey = patch.sessionKey?.trim() || ''
+          const nextNativeSessionId = patch.nativeSessionId?.trim() || ''
+          const nextCwd = patch.cwd?.trim() || ''
+          if (
+            (!nextSessionKey || nextSessionKey === (assistantHarness.sessionKey ?? ''))
+            && (!nextNativeSessionId || nextNativeSessionId === (assistantHarness.nativeSessionId ?? ''))
+            && (!nextCwd || nextCwd === (assistantHarness.cwd ?? ''))
+          ) {
+            return
+          }
+          const nextHarness: ThreadAssistantHarness = {
+            ...assistantHarness,
+            ...(nextSessionKey ? { sessionKey: nextSessionKey } : {}),
+            ...(nextNativeSessionId ? { nativeSessionId: nextNativeSessionId } : {}),
+            ...(nextCwd ? { cwd: nextCwd } : {}),
+            updatedAt: new Date().toISOString(),
+          }
+          thread.metadata = writeThreadAssistantHarnessMetadata(thread.metadata, nextHarness)
+          thread.updated_at = nowTimestamp()
+          await enqueueSaveThread(thread, 'assistantHarness')
+        }
+
+        if (!assistantHarness.sessionKey) {
+          yield {
+            type: 'progress_update',
+            icon: 'settings-slider',
+            text: `正在连接 ${displayName}…`,
+          } as ThreadStreamEvent
+          const bootPrompt = await this.buildAssistantHarnessBootPrompt({
+            thread,
+            chatId,
+            userMessageId: userMessage.id,
+            currentUserText,
+            instructions: agentConfig?.instructions,
+            podUrl,
+            context,
+            preloadedItems: responseOptions.preloadedItems,
+          })
+          const started = await startHostSession(gatewayOrigin, sessionLike, podUrl, {
+            deviceId: assistantHarness.deviceId,
+            harnessId: assistantHarness.harnessId,
+            ...(assistantHarness.cwd ? { cwd: assistantHarness.cwd } : {}),
+            ...(assistantHarness.model ? { model: assistantHarness.model } : {}),
+            prompt: bootPrompt,
+            signal,
+          })
+          let finalSessionKey = started.sessionKey ?? ''
+          let finalNativeSessionId = started.nativeSessionId ?? ''
+          let finalCwd = started.cwd ?? ''
+          finalReplyText = started.replyText ?? ''
+          if (started.status === 'queued' || started.status === 'running') {
+            yield {
+              type: 'progress_update',
+              text: `${displayName} 正在创建会话并处理中…`,
+            } as ThreadStreamEvent
+            const polled = await this.pollAssistantHarnessJob({
+              gatewayOrigin,
+              podUrl,
+              payload: started.raw,
+              signal,
+              errorPrefix: '宿主机新建会话',
+            })
+            finalSessionKey = polled.sessionKey || finalSessionKey
+            finalNativeSessionId = polled.nativeSessionId || finalNativeSessionId
+            finalCwd = polled.cwd || finalCwd
+            finalReplyText = polled.replyText || finalReplyText
+          }
+          await persistHarnessMetadataUpdate({
+            sessionKey: finalSessionKey,
+            nativeSessionId: finalNativeSessionId,
+            cwd: finalCwd,
+          })
+        } else {
+          const continued = await continueHostSession(gatewayOrigin, sessionLike, podUrl, {
+            sessionKey: assistantHarness.sessionKey,
+            mode: 'resume',
+            ...(assistantHarness.model ? { model: assistantHarness.model } : {}),
+            ...(assistantHarness.cwd ? { cwd: assistantHarness.cwd } : {}),
+            deviceId: assistantHarness.deviceId,
+            harnessId: assistantHarness.harnessId,
+            ...(assistantHarness.nativeSessionId ? { nativeSessionId: assistantHarness.nativeSessionId } : {}),
+            prompt: currentUserText,
+            signal,
+          })
+          if (signal?.aborted) {
+            throw new DOMException('Generation stopped by user', 'AbortError')
+          }
+          if (continued.status === 200) {
+            const meta = extractHostSessionMetadataFields(continued.payload)
+            await persistHarnessMetadataUpdate({
+              sessionKey: meta.sessionKey,
+              nativeSessionId: meta.nativeSessionId,
+              cwd: meta.cwd,
+            })
+            if (continued.payload?.queued === true || continued.payload?.delivery === 'queued') {
+              finalReplyText = meta.queuedMessageId
+                ? `消息已排入 ${displayName} 宿主机队列（队列 ID：${meta.queuedMessageId}），将在当前会话处理完成后执行。`
+                : `消息已排入 ${displayName} 宿主机队列，将在当前会话处理完成后执行。`
+            } else {
+              finalReplyText = extractHostSessionReplyText(continued.payload)
+            }
+          } else if (continued.status === 202) {
+            const jobStatus = typeof continued.payload?.status === 'string' ? continued.payload.status : ''
+            if (jobStatus === 'pending_handoff') {
+              throw new Error(readHostSessionErrorMessage(continued.payload, '宿主机设备尚未连接，请上线后重试。'))
+            }
+            if (jobStatus !== 'queued' && jobStatus !== 'running') {
+              throw new Error(`宿主机续聊返回了暂不支持的状态：${jobStatus || 'unknown'}。`)
+            }
+            yield {
+              type: 'progress_update',
+              text: `${displayName} 正在处理中，等待回复…`,
+            } as ThreadStreamEvent
+            const polled = await this.pollAssistantHarnessJob({
+              gatewayOrigin,
+              podUrl,
+              payload: continued.payload,
+              signal,
+              errorPrefix: '宿主机续聊',
+            })
+            await persistHarnessMetadataUpdate({
+              sessionKey: polled.sessionKey,
+              nativeSessionId: polled.nativeSessionId,
+              cwd: polled.cwd,
+            })
+            finalReplyText = polled.replyText
+          } else {
+            throw new Error(
+              readHostSessionErrorMessage(
+                continued.payload,
+                `宿主机续聊请求失败（HTTP ${continued.status}）。`,
+              ),
+            )
+          }
+        }
+
+        if (!finalReplyText.trim()) {
+          throw new Error('宿主机未返回文本回复，请检查设备与 CLI 登录状态。')
+        }
+        fullText = finalReplyText
+        yield createAssistantTextDeltaEvent(assistantItemId, fullText)
+        assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
+        assistantItem.status = 'completed'
+        void persistAssistant(assistantItem)
+        console.info('[LocalChatKitService] Turn routed', {
+          route: 'assistant_harness',
+          harnessId: assistantHarness.harnessId,
+          deviceId: assistantHarness.deviceId,
+          reusedSession: Boolean(assistantHarness.sessionKey),
         })
         yield { type: 'thread.item.done', item: assistantItem }
         return
@@ -2329,6 +2578,159 @@ export class LocalChatKitService {
       thread.updated_at = nowTimestamp()
       void enqueueSaveThread(thread, 'title', true)
       yield { type: 'thread.updated', thread }
+    }
+  }
+
+  private async buildAssistantHarnessBootPrompt(params: {
+    thread: ThreadMetadata
+    chatId: string
+    userMessageId: string
+    currentUserText: string
+    instructions?: string
+    podUrl: string
+    context: StoreContext
+    preloadedItems?: ThreadItem[]
+  }): Promise<string> {
+    const userSection = `## 当前用户消息\n${params.currentUserText}`
+    if (userSection.length >= ASSISTANT_HARNESS_PROMPT_MAX_CHARS) {
+      return userSection.slice(0, ASSISTANT_HARNESS_PROMPT_MAX_CHARS)
+    }
+
+    let remainingBudget = ASSISTANT_HARNESS_PROMPT_MAX_CHARS - userSection.length
+    const prefixSections: string[] = []
+
+    const basePrompt = params.instructions?.trim() || this.systemPrompt
+    if (basePrompt && remainingBudget > 2) {
+      const allowed = remainingBudget - 2
+      const kept = basePrompt.length <= allowed ? basePrompt : basePrompt.slice(0, allowed)
+      if (kept) {
+        prefixSections.push(kept)
+        remainingBudget -= kept.length + 2
+      }
+    }
+
+    const skillsSection = isDefaultSecretaryChatId(params.chatId)
+      ? formatSecretarySkillsPromptSection({ podBaseUrl: params.podUrl })
+      : ''
+    if (skillsSection && remainingBudget > 2) {
+      const allowed = remainingBudget - 2
+      const kept = skillsSection.length <= allowed ? skillsSection : skillsSection.slice(0, allowed)
+      if (kept) {
+        prefixSections.push(kept)
+        remainingBudget -= kept.length + 2
+      }
+    }
+
+    const historyHeader = '## 此前对话摘要\n'
+    if (remainingBudget > historyHeader.length + 2) {
+      const rawItems = params.preloadedItems
+        ? params.preloadedItems
+        : await this.loadAllThreadItems(params.thread.id, params.context)
+      const activeItems = projectActiveBranchItems(
+        { data: rawItems },
+        params.thread.metadata?.active_branch_by_parent,
+      ).data
+      const priorLines: string[] = []
+      let historyBudget = remainingBudget - historyHeader.length - 2
+      for (let index = activeItems.length - 1; index >= 0 && priorLines.length < ASSISTANT_HARNESS_HISTORY_MAX_ITEMS; index -= 1) {
+        const item = activeItems[index]!
+        if (item.id === params.userMessageId) continue
+        let line = ''
+        if (item.type === 'user_message') {
+          const text = extractUserMessageText(item.content).trim()
+          if (!text) continue
+          line = `用户：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
+        } else if (item.type === 'assistant_message') {
+          if (item.status === 'failed' || item.status === 'in_progress') continue
+          const text = Array.isArray(item.content)
+            ? item.content
+                .filter((part): part is Extract<typeof part, { type: 'output_text' }> => part?.type === 'output_text' && typeof part.text === 'string')
+                .map((part) => part.text)
+                .join('\n')
+                .trim()
+            : ''
+          if (!text) continue
+          line = `助手：${text.slice(0, ASSISTANT_HARNESS_ITEM_MAX_CHARS)}`
+        }
+        if (!line) continue
+        const sepCost = priorLines.length > 0 ? 2 : 0
+        if (sepCost + line.length > historyBudget) break
+        historyBudget -= sepCost + line.length
+        priorLines.unshift(line)
+      }
+      if (priorLines.length > 0) {
+        prefixSections.push(`${historyHeader}${priorLines.join('\n\n')}`)
+      }
+    }
+
+    return [...prefixSections, userSection].join('\n\n')
+  }
+
+  private async pollAssistantHarnessJob(params: {
+    gatewayOrigin: string
+    podUrl: string
+    payload: Record<string, unknown> | null
+    signal?: AbortSignal
+    errorPrefix: string
+  }): Promise<{ sessionKey: string; nativeSessionId: string; cwd: string; replyText: string }> {
+    const pollUrl = resolveHostSessionPollUrl(params.gatewayOrigin, params.payload)
+    const deadline = Date.now() + ASSISTANT_HARNESS_POLL_TIMEOUT_MS
+    while (true) {
+      if (Date.now() >= deadline) {
+        throw new Error(`等待${params.errorPrefix}回复超时，请稍后重试。`)
+      }
+      const remainingMs = Math.max(0, deadline - Date.now())
+      await sleepWithAbort(Math.min(ASSISTANT_HARNESS_POLL_INTERVAL_MS, remainingMs), params.signal)
+      const pollResponse = await this.authFetch(pollUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Xpod-Pod-Url': params.podUrl,
+        },
+        ...(params.signal ? { signal: params.signal } : {}),
+      })
+      let pollPayload: Record<string, unknown> | null = null
+      try {
+        const parsed: unknown = await pollResponse.json()
+        pollPayload = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? parsed as Record<string, unknown>
+          : null
+      } catch {
+        pollPayload = null
+      }
+      if (params.signal?.aborted) {
+        throw new DOMException('Generation stopped by user', 'AbortError')
+      }
+      if (!pollResponse.ok) {
+        throw new Error(
+          readHostSessionErrorMessage(
+            pollPayload,
+            `查询${params.errorPrefix}任务状态失败（HTTP ${pollResponse.status}）。`,
+          ),
+        )
+      }
+      const job = pollPayload?.job && typeof pollPayload.job === 'object' && !Array.isArray(pollPayload.job)
+        ? pollPayload.job as Record<string, unknown>
+        : null
+      if (!job) {
+        throw new Error(`${params.errorPrefix}任务状态响应缺少 job 字段。`)
+      }
+      const jobStatus = typeof job.status === 'string' ? job.status : ''
+      if (jobStatus === 'completed') {
+        const meta = extractHostSessionMetadataFields(job)
+        return {
+          sessionKey: meta.sessionKey,
+          nativeSessionId: meta.nativeSessionId,
+          cwd: meta.cwd,
+          replyText: extractHostSessionReplyText(job),
+        }
+      }
+      if (jobStatus === 'failed' || jobStatus === 'busy' || jobStatus === 'expired') {
+        throw new Error(readHostSessionErrorMessage(job, `${params.errorPrefix}失败，请稍后重试。`))
+      }
+      if (jobStatus !== 'queued' && jobStatus !== 'running') {
+        throw new Error(`${params.errorPrefix}返回了未知任务状态：${jobStatus || 'unknown'}。`)
+      }
     }
   }
 

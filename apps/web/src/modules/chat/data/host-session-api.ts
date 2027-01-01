@@ -71,10 +71,16 @@ export interface HostSessionCatalogEntry {
   source?: 'host-harness'
 }
 
+export interface HostHarnessModelOption {
+  id: string
+  name: string
+}
+
 export interface HostHarnessCapability {
   harnessId: string
   harnessName: string
   supportsCreate: boolean
+  models?: HostHarnessModelOption[]
 }
 
 export interface HostSessionCatalogPayload {
@@ -105,7 +111,8 @@ export class HostSessionStartError extends Error {
 export interface StartHostSessionRequest {
   deviceId: string
   harnessId: string
-  cwd: string
+  cwd?: string
+  model?: string
   prompt: string
   waitMs?: number
   signal?: AbortSignal
@@ -115,10 +122,38 @@ export interface StartHostSessionRequest {
   onTransportMode?: (mode: HostTransportMode) => void
 }
 
+export type HostSessionContinuationMode = 'resume' | 'fork' | 'takeover'
+
+export interface ContinueHostSessionRequest {
+  sessionKey: string
+  prompt: string
+  mode?: HostSessionContinuationMode
+  waitMs?: number
+  model?: string
+  cwd?: string
+  deviceId?: string
+  harnessId?: string
+  nativeSessionId?: string
+  signal?: AbortSignal
+  webrtcSupported?: boolean
+  directBaseUrl?: string
+  transportRouter?: HostClientTransportRouter
+  onTransportMode?: (mode: HostTransportMode) => void
+}
+
+export interface ContinueHostSessionResponse {
+  status: number
+  ok: boolean
+  payload: Record<string, unknown> | null
+  transportMode: HostTransportMode
+  transportId: string
+}
+
 export interface StartHostSessionResult {
   status: 'completed' | 'queued' | 'running'
   sessionKey?: string
   nativeSessionId?: string
+  cwd?: string
   replyText?: string
   jobId?: string
   pollPath?: string
@@ -299,6 +334,22 @@ async function readJsonPayload(response: Response): Promise<Record<string, unkno
   }
 }
 
+export function parseHostHarnessModels(raw: unknown): HostHarnessModelOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const result: HostHarnessModelOption[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const rawId = typeof record.id === 'string' ? record.id.trim() : ''
+    if (!rawId || seen.has(rawId)) continue
+    seen.add(rawId)
+    const rawName = typeof record.name === 'string' ? record.name.trim() : ''
+    result.push({ id: rawId, name: rawName || rawId })
+  }
+  return result.length > 0 ? result : undefined
+}
+
 export function parseHostHarnessCapabilities(raw: unknown): HostHarnessCapability[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const seen = new Set<string>()
@@ -310,10 +361,12 @@ export function parseHostHarnessCapabilities(raw: unknown): HostHarnessCapabilit
     if (!rawId || seen.has(rawId)) continue
     seen.add(rawId)
     const rawName = typeof record.harnessName === 'string' ? record.harnessName.trim() : ''
+    const models = parseHostHarnessModels(record.models)
     result.push({
       harnessId: rawId,
       harnessName: rawName || rawId,
       supportsCreate: record.supportsCreate === true,
+      ...(models ? { models } : {}),
     })
   }
   return result
@@ -331,10 +384,12 @@ export function deriveHostHarnessCapabilities(
   for (const harness of declaredHarnesses ?? []) {
     const id = harness.harnessId.trim().toLowerCase()
     if (!id) continue
+    const models = parseHostHarnessModels(harness.models)
     byId.set(id, {
       harnessId: id,
       harnessName: harness.harnessName?.trim() || id,
       supportsCreate: harness.supportsCreate === true,
+      ...(models ? { models } : {}),
     })
   }
   for (const entry of entries) {
@@ -429,15 +484,24 @@ export async function startHostSession(
 ): Promise<StartHostSessionResult> {
   const deviceId = req.deviceId.trim()
   const harnessId = req.harnessId.trim().toLowerCase()
-  const cwd = req.cwd.trim()
+  const cwd = req.cwd?.trim() || undefined
+  const model = req.model?.trim() || undefined
   const prompt = req.prompt.trim()
   const router = req.transportRouter ?? defaultHostSessionTransportRouter
-  const body = {
+  const body: Record<string, unknown> = {
     deviceId,
     harnessId,
-    cwd,
+    ...(cwd ? { cwd } : {}),
+    ...(model ? { model } : {}),
     prompt,
     ...(req.waitMs !== undefined ? { waitMs: req.waitMs } : {}),
+  }
+  const rpcPayload: Record<string, unknown> = {
+    deviceId,
+    harnessId,
+    ...(cwd ? { cwd } : {}),
+    ...(model ? { model } : {}),
+    prompt,
   }
   const { response, mode, transportId } = await router.request(
     {
@@ -453,7 +517,7 @@ export async function startHostSession(
       path: '/api/host-sessions/start',
       body,
       op: 'start',
-      payload: { deviceId, harnessId, cwd, prompt },
+      payload: rpcPayload,
       signal: req.signal,
     },
   )
@@ -546,6 +610,11 @@ export async function startHostSession(
     : typeof payload?.nativeSessionId === 'string' && payload.nativeSessionId.trim()
       ? payload.nativeSessionId.trim()
       : undefined
+  const returnedCwd = typeof resultRecord?.cwd === 'string' && resultRecord.cwd.trim()
+    ? resultRecord.cwd.trim()
+    : typeof payload?.cwd === 'string' && payload.cwd.trim()
+      ? payload.cwd.trim()
+      : undefined
   const replyText = typeof resultRecord?.replyText === 'string'
     ? resultRecord.replyText
     : typeof payload?.replyText === 'string'
@@ -556,11 +625,102 @@ export async function startHostSession(
     status: 'completed',
     ...(sessionKey ? { sessionKey } : {}),
     ...(nativeSessionId ? { nativeSessionId } : {}),
+    ...(returnedCwd ? { cwd: returnedCwd } : {}),
     ...(replyText !== undefined ? { replyText } : {}),
     transportMode: mode,
     transportId,
     raw: payload,
   }
+}
+
+export async function continueHostSession(
+  gatewayOrigin: string,
+  session: Pick<Session, 'fetch'>,
+  podBaseUrl: string,
+  req: ContinueHostSessionRequest,
+): Promise<ContinueHostSessionResponse> {
+  const sessionKey = req.sessionKey.trim()
+  const prompt = req.prompt
+  const mode: HostSessionContinuationMode = req.mode ?? 'resume'
+  const model = req.model?.trim() || undefined
+  const cwd = req.cwd?.trim() || undefined
+  const router = req.transportRouter ?? defaultHostSessionTransportRouter
+  const canUseTypedContinue = Boolean(req.harnessId?.trim() && req.nativeSessionId?.trim())
+  const body: Record<string, unknown> = {
+    prompt,
+    mode,
+    ...(req.waitMs !== undefined ? { waitMs: req.waitMs } : {}),
+    ...(model ? { model } : {}),
+  }
+  const { response, mode: transportMode, transportId } = await router.request(
+    {
+      deviceId: req.deviceId?.trim() || '',
+      webrtcSupported: req.webrtcSupported === true,
+      ...(req.directBaseUrl?.trim() ? { directBaseUrl: req.directBaseUrl.trim() } : {}),
+      gatewayOrigin,
+      podBaseUrl,
+      session,
+    },
+    {
+      method: 'POST',
+      path: `/api/host-sessions/${encodeURIComponent(sessionKey)}/continue`,
+      body,
+      ...(canUseTypedContinue
+        ? {
+            op: 'continue' as const,
+            payload: {
+              harnessId: req.harnessId!.trim(),
+              nativeSessionId: req.nativeSessionId!.trim(),
+              prompt,
+              mode,
+              ...(model ? { model } : {}),
+              ...(cwd ? { cwd } : {}),
+            },
+          }
+        : {}),
+      signal: req.signal,
+    },
+  )
+  req.onTransportMode?.(transportMode)
+  const payload = response.body && typeof response.body === 'object' && !Array.isArray(response.body)
+    ? response.body as Record<string, unknown>
+    : null
+  return {
+    status: response.status,
+    ok: response.ok,
+    payload,
+    transportMode,
+    transportId,
+  }
+}
+
+export function extractHostSessionReplyText(payload: Record<string, unknown> | null): string {
+  if (!payload) return ''
+  const result = parseMetadataRecord(payload.result)
+  if (typeof result?.replyText === 'string') return result.replyText
+  if (typeof payload.replyText === 'string') return payload.replyText
+  return ''
+}
+
+export function resolveHostSessionPollUrl(
+  gatewayOrigin: string,
+  payload: Record<string, unknown> | null,
+): string {
+  const normalizedOrigin = normalizeGatewayOrigin(gatewayOrigin)
+  const rawPollPath = typeof payload?.pollPath === 'string' && payload.pollPath.trim()
+    ? payload.pollPath.trim()
+    : typeof payload?.jobId === 'string' && payload.jobId.trim()
+      ? `/api/host-sessions/jobs/${encodeURIComponent(payload.jobId.trim())}`
+      : ''
+  if (!rawPollPath) {
+    throw new Error('宿主机任务缺少查询地址（pollPath）。')
+  }
+  const gatewayBase = new URL(`${normalizedOrigin}/`)
+  const pollUrl = new URL(rawPollPath, gatewayBase)
+  if (pollUrl.origin !== gatewayBase.origin) {
+    throw new Error('宿主机返回了越界的任务查询地址。')
+  }
+  return pollUrl.href
 }
 
 export async function readHostSessionMessages(

@@ -3,7 +3,9 @@ import {
   formatExecutionDeviceSummary,
   isResetExecutionDeviceQuery,
   matchExecutionDevice,
+  readThreadAssistantHarness,
   readThreadExecutionDevice,
+  writeThreadAssistantHarnessMetadata,
   writeThreadExecutionDeviceMetadata,
 } from './execution-device'
 
@@ -101,5 +103,59 @@ describe('execution-device domain helpers', () => {
       ])
     }
     expect(matchExecutionDevice('nonexistent-box', { workers: WORKERS, nodes: NODES })).toEqual({ status: 'not_found' })
+  })
+
+  it('round-trips, clears, and rejects malformed thread.metadata.assistant_harness', () => {
+    const harness = {
+      harnessId: 'custom-cli',
+      harnessName: 'Custom CLI',
+      deviceId: 'dev-alpha',
+      deviceLabel: 'Workstation A',
+      model: 'model-alpha-1',
+      modelLabel: 'Alpha One',
+      cwd: '/repo/demo',
+      sessionKey: 'custom-cli:dev-alpha:sess-1',
+      nativeSessionId: 'sess-1',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    }
+    const meta = writeThreadAssistantHarnessMetadata({ chat_id: '__secretary__', execution_device: { kind: 'pod-worker', deviceId: 'w1', updatedAt: '' } }, {
+      ...harness,
+      harnessId: '  Custom-CLI ',
+      deviceId: ' dev-alpha ',
+    })
+    expect(readThreadAssistantHarness(meta)).toEqual(harness)
+    expect(readThreadAssistantHarness(JSON.stringify(meta))).toEqual(harness)
+    expect(meta.chat_id).toBe('__secretary__')
+
+    // Optional fields omitted cleanly when blank.
+    const minimal = writeThreadAssistantHarnessMetadata({}, {
+      harnessId: 'runner-x',
+      deviceId: 'dev-2',
+      model: '   ',
+      cwd: '',
+      sessionKey: undefined,
+      updatedAt: '2027-01-01T01:00:00.000Z',
+    })
+    expect(readThreadAssistantHarness(minimal)).toEqual({
+      harnessId: 'runner-x',
+      deviceId: 'dev-2',
+      updatedAt: '2027-01-01T01:00:00.000Z',
+    })
+
+    // Clearing removes assistant_harness while preserving sibling metadata.
+    const cleared = writeThreadAssistantHarnessMetadata(meta, null)
+    expect(cleared).toEqual({
+      chat_id: '__secretary__',
+      execution_device: { kind: 'pod-worker', deviceId: 'w1', updatedAt: '' },
+    })
+    expect(readThreadAssistantHarness(cleared)).toBeNull()
+
+    // Malformed payloads return null.
+    expect(readThreadAssistantHarness(null)).toBeNull()
+    expect(readThreadAssistantHarness('not-json')).toBeNull()
+    expect(readThreadAssistantHarness({ assistant_harness: { harnessId: 'runner-x' } })).toBeNull()
+    expect(readThreadAssistantHarness({ assistant_harness: { deviceId: 'dev-1' } })).toBeNull()
+    expect(readThreadAssistantHarness({ assistant_harness: 'bad' })).toBeNull()
+    expect(readThreadAssistantHarness({ assistant_harness: [] })).toBeNull()
   })
 })
