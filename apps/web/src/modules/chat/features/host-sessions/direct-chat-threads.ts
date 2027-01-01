@@ -33,7 +33,9 @@ import { useFavoriteList } from '@/modules/favorites/collections'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import {
+  HostCatalogPageError,
   listHostSessions,
+  listHostSessionsCatalog,
   mergeHostSessionCatalogWithThreads,
   type HostSessionCatalogEntry,
 } from '../../data/host-session-api'
@@ -458,24 +460,41 @@ function resolveCatalogHarnessFilter(
   return discovered.size === 1 ? [...discovered][0] : null
 }
 
-async function fetchHostSessionCatalogSafe(
-  db: SolidDatabase,
-  harness: string | null,
-  signal?: AbortSignal,
-): Promise<HostSessionCatalogEntry[] | null> {
-  if (!harness) return null
+interface HostCatalogFetchContext {
+  sessionFetch: typeof fetch
+  podBaseUrl: string
+  gatewayOrigin: string
+}
+
+function resolveHostCatalogFetchContext(db: SolidDatabase): HostCatalogFetchContext | null {
   const sessionFetch = resolveAuthenticatedFetch(db)
   if (!sessionFetch) return null
   const podBaseUrl = resolveCurrentPodBaseUrl(db)
   if (!podBaseUrl) return null
   const gatewayOrigin = resolveXpodApiOrigin(podBaseUrl, resolveSessionWebId(db))
   if (!gatewayOrigin) return null
+  return { sessionFetch, podBaseUrl, gatewayOrigin }
+}
+
+async function fetchHostSessionCatalogSafe(
+  db: SolidDatabase,
+  harness: string | null,
+  signal?: AbortSignal,
+  limit?: number,
+): Promise<HostSessionCatalogEntry[] | null> {
+  if (!harness) return null
+  const context = resolveHostCatalogFetchContext(db)
+  if (!context) return null
   try {
     return await listHostSessions(
-      gatewayOrigin,
-      { fetch: sessionFetch },
-      podBaseUrl,
-      { harness },
+      context.gatewayOrigin,
+      { fetch: limit ? async (input, init) => {
+        const response = await context.sessionFetch(input, init)
+        if (response.status === 404) throw new Error('catalog unavailable')
+        return response
+      } : context.sessionFetch },
+      context.podBaseUrl,
+      { harness, ...(limit ? { limit } : {}) },
       signal,
     )
   } catch {
@@ -612,6 +631,9 @@ export interface UseHostSessionThreadsOptions {
   enabled: boolean
 }
 
+export type HostSessionLookupStatus = 'idle' | 'loading' | 'done' | 'error'
+export type HostSessionLookupPageState = 'initial' | 'more' | 'end' | 'legacy' | 'restart' | 'unsupported'
+
 export interface UseHostSessionThreadsResult {
   threads: ThreadRow[]
   isLoading: boolean
@@ -619,6 +641,46 @@ export interface UseHostSessionThreadsResult {
   commitLocalStar: (threadId: string, starred: boolean) => void
   clearLocalStar: (threadId: string) => void
   refetch: () => Promise<void>
+  findMoreSessions: () => Promise<void>
+  canFindMoreSessions: boolean
+  lookupStatus: HostSessionLookupStatus
+  lookupPageState: HostSessionLookupPageState
+}
+
+interface HostCatalogLookupBinding {
+  scopeKey: string | null
+  db: SolidDatabase
+  ownerWebId: string | undefined
+  podBaseUrl: string | null
+  gatewayOrigin: string | null
+  chatId: string | null
+  harness: string | null
+}
+
+function sameHostCatalogLookupBinding(
+  left: HostCatalogLookupBinding | null | undefined,
+  right: HostCatalogLookupBinding | null | undefined,
+): boolean {
+  return Boolean(
+    left
+    && right
+    && left.db === right.db
+    && left.scopeKey === right.scopeKey
+    && left.ownerWebId === right.ownerWebId
+    && left.podBaseUrl === right.podBaseUrl
+    && left.gatewayOrigin === right.gatewayOrigin
+    && left.chatId === right.chatId
+    && left.harness === right.harness,
+  )
+}
+
+interface HostCatalogLookupState {
+  binding: HostCatalogLookupBinding
+  entries: HostSessionCatalogEntry[]
+  pageState: HostSessionLookupPageState
+  status: HostSessionLookupStatus
+  cursor: string | null
+  seenCursors: string[]
 }
 
 export function useHostSessionThreads({
@@ -630,15 +692,29 @@ export function useHostSessionThreads({
 }: UseHostSessionThreadsOptions): UseHostSessionThreadsResult {
   const { db, scopeKey } = useSolidDatabase()
   const sharedCatalog = useHostSessionsCatalog()
+  const { addDiscovered, entriesForChat } = sharedCatalog
   const favoriteThreadIds = useStarredThreadFavoriteIds()
   const activeChatIri = activeChat?.['@id'] ?? null
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
   const chatHarnessFilter = resolveHarnessIdFromMetadata(activeChat?.metadata)
+  const catalogEntries = useMemo(
+    () => entriesForChat(chatId),
+    [chatId, entriesForChat],
+  )
   const [directState, setDirectState] = useState<{ key: string; threads: ThreadRow[] } | null>(null)
-  const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
   const [isDirectLoading, setIsDirectLoading] = useState(false)
   const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(() => new Map())
   const requestIdRef = useRef(0)
+  const lookupIdRef = useRef(0)
+  const lookupControllerRef = useRef<AbortController | null>(null)
+  const lookupInFlightRef = useRef<{ binding: HostCatalogLookupBinding; promise: Promise<void> } | null>(null)
+  const lookupBindingRef = useRef<HostCatalogLookupBinding | null>(null)
+  const lookupStateRef = useRef<HostCatalogLookupState | null>(null)
+  const [lookupState, setLookupState] = useState<HostCatalogLookupState | null>(null)
+  const publishLookupState = useCallback((next: HostCatalogLookupState | null) => {
+    lookupStateRef.current = next
+    setLookupState(next)
+  }, [])
   const catalogStarState = useCatalogStarState(isCatalogOnly ? scopeKey : null)
   const cachedCatalogStarredIds = catalogStarState.cachedIds
   const catalogStarOverrides = catalogStarState.overrides
@@ -687,9 +763,9 @@ export function useHostSessionThreads({
       : await fetchHostSessionCatalogSafe(db, resolveCatalogHarnessFilter(null, directRows), signal)
     if (signal?.aborted || reqId !== requestIdRef.current) return
     if (resolvedCatalog) {
-      setCatalogState({ key: currentKey, entries: resolvedCatalog })
+      addDiscovered(resolvedCatalog, db, chatId)
     }
-  }, [activeChatIri, chatHarnessFilter, chatId, currentKey, db, enabled, isCatalogOnly, scopeKey])
+  }, [activeChatIri, addDiscovered, chatHarnessFilter, chatId, currentKey, db, enabled, isCatalogOnly, scopeKey])
 
   useEffect(() => {
     setStarOverrides(new Map())
@@ -703,7 +779,7 @@ export function useHostSessionThreads({
 
   const catalogOnlyThreads = useMemo(() => {
     if (!isCatalogOnly || !chatHarnessFilter) return []
-    const built = buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
+    const built = buildHostHarnessCatalogThreads(catalogEntries, chatHarnessFilter, chatId)
     if (favoriteThreadIds.size === 0 && cachedCatalogStarredIds.size === 0 && catalogStarOverrides.size === 0) {
       return built
     }
@@ -712,7 +788,7 @@ export function useHostSessionThreads({
       const starred = resolveCatalogThreadStarred(row.id, favoriteThreadIds, cachedCatalogStarredIds, catalogStarOverrides)
       return starred === Boolean(row.starred) ? row : { ...row, starred }
     })
-  }, [cachedCatalogStarredIds, catalogStarOverrides, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly, sharedCatalog.entries])
+  }, [cachedCatalogStarredIds, catalogStarOverrides, catalogEntries, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly])
 
   const baseThreads = useMemo(() => {
     if (isCatalogOnly) return catalogOnlyThreads
@@ -725,13 +801,37 @@ export function useHostSessionThreads({
     return fallbackThreads
   }, [cachedThreads, catalogOnlyThreads, currentKey, directState, fallbackThreads, isCatalogOnly])
 
+  const effectiveHarnessFilter = chatHarnessFilter ?? resolveCatalogHarnessFilter(null, baseThreads)
+  const lookupOwnerWebId = db ? resolveSessionWebId(db) : undefined
+  const lookupPodBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
+  const lookupGatewayOrigin = lookupPodBaseUrl ? resolveXpodApiOrigin(lookupPodBaseUrl, lookupOwnerWebId) : null
+  const currentLookupBinding: HostCatalogLookupBinding | null = enabled && db && currentKey && effectiveHarnessFilter
+    ? {
+        scopeKey: scopeKey ?? null,
+        db,
+        ownerWebId: lookupOwnerWebId,
+        podBaseUrl: lookupPodBaseUrl,
+        gatewayOrigin: lookupGatewayOrigin,
+        chatId,
+        harness: effectiveHarnessFilter,
+      }
+    : null
+  lookupBindingRef.current = currentLookupBinding
+  useEffect(() => () => {
+    lookupIdRef.current += 1
+    lookupControllerRef.current?.abort()
+    lookupInFlightRef.current = null
+  }, [currentKey, db, effectiveHarnessFilter, lookupGatewayOrigin, lookupOwnerWebId, lookupPodBaseUrl])
+
   const mergedThreads = useMemo(() => {
     if (isCatalogOnly) return catalogOnlyThreads
-    if (!currentKey || catalogState?.key !== currentKey || catalogState.entries.length === 0) {
-      return baseThreads
+    if (!currentKey) return baseThreads
+    const entries = new Map<string, HostSessionCatalogEntry>()
+    for (const entry of catalogEntries) {
+      if (entry.harnessId?.trim().toLowerCase() === effectiveHarnessFilter) entries.set(entry.sessionKey, entry)
     }
-    return mergeHostSessionCatalogWithThreads(catalogState.entries, baseThreads, chatId)
-  }, [baseThreads, catalogOnlyThreads, catalogState, chatId, currentKey, isCatalogOnly])
+    return entries.size ? mergeHostSessionCatalogWithThreads([...entries.values()], baseThreads, chatId) : baseThreads
+  }, [baseThreads, catalogOnlyThreads, catalogEntries, chatId, currentKey, isCatalogOnly, effectiveHarnessFilter])
 
   const threads = useMemo(() => {
     if (starOverrides.size === 0) return mergedThreads
@@ -794,9 +894,200 @@ export function useHostSessionThreads({
     ? catalogOnlyThreads.length === 0 && sharedCatalog.isLoading
     : mergedThreads.length === 0 && (isDirectLoading || fallbackLoading)
 
+  const lookupMatchesCurrentBinding = Boolean(
+    lookupState
+    && currentLookupBinding
+    && sameHostCatalogLookupBinding(lookupState.binding, currentLookupBinding),
+  )
+  const lookupStatus: HostSessionLookupStatus = lookupMatchesCurrentBinding
+    ? lookupState!.status
+    : 'idle'
+  const lookupPageState: HostSessionLookupPageState = lookupMatchesCurrentBinding
+    ? lookupState!.pageState
+    : 'initial'
+
   return {
     threads,
     isLoading,
+    canFindMoreSessions: Boolean(enabled && db && currentKey && effectiveHarnessFilter),
+    lookupStatus,
+    lookupPageState,
+    findMoreSessions: async () => {
+      const binding = currentLookupBinding
+      if (!enabled || !db || !currentKey || !binding) return
+      const existingFlight = lookupInFlightRef.current
+      if (existingFlight && sameHostCatalogLookupBinding(existingFlight.binding, binding)) {
+        return existingFlight.promise
+      }
+      const storedState = lookupStateRef.current
+      const baseState: HostCatalogLookupState = storedState && sameHostCatalogLookupBinding(storedState.binding, binding)
+        ? storedState
+        : {
+            binding,
+            entries: [],
+            pageState: 'initial',
+            status: 'idle',
+            cursor: null,
+            seenCursors: [],
+          }
+      if (
+        baseState.pageState === 'end'
+        || baseState.pageState === 'legacy'
+        || baseState.pageState === 'unsupported'
+      ) {
+        return
+      }
+      let requestPage: 'latest' | 'before' = 'latest'
+      let requestCursor: string | undefined
+      if (baseState.pageState === 'more') {
+        if (!baseState.cursor || !baseState.cursor.trim()) {
+          publishLookupState({ ...baseState, pageState: 'restart', status: 'error', cursor: null })
+          return
+        }
+        requestPage = 'before'
+        requestCursor = baseState.cursor
+      } else if (baseState.pageState === 'restart') {
+        requestPage = 'latest'
+      }
+      const context = resolveHostCatalogFetchContext(db)
+      if (
+        !context
+        || !binding.harness
+        || !binding.chatId
+        || !binding.gatewayOrigin
+        || !binding.podBaseUrl
+        || context.podBaseUrl !== binding.podBaseUrl
+        || context.gatewayOrigin !== binding.gatewayOrigin
+      ) {
+        publishLookupState({ ...baseState, binding, status: 'error' })
+        return
+      }
+      const requestToken = ++lookupIdRef.current
+      lookupControllerRef.current?.abort()
+      const controller = new AbortController()
+      lookupControllerRef.current = controller
+      publishLookupState({ ...baseState, binding, status: 'loading' })
+      const isStale = () => controller.signal.aborted
+        || requestToken !== lookupIdRef.current
+        || !sameHostCatalogLookupBinding(lookupBindingRef.current, binding)
+      const filter = requestPage === 'latest'
+        ? { harness: binding.harness, page: 'latest' as const, limit: 200 }
+        : { harness: binding.harness, page: 'before' as const, cursor: requestCursor!, limit: 200 }
+      const flight: { binding: HostCatalogLookupBinding; promise: Promise<void> } = {
+        binding,
+        promise: Promise.resolve(),
+      }
+      lookupInFlightRef.current = flight
+      const promise = (async () => {
+        try {
+          const payload = await listHostSessionsCatalog(
+            context.gatewayOrigin,
+            { fetch: context.sessionFetch },
+            context.podBaseUrl,
+            filter,
+            controller.signal,
+          )
+          if (isStale()) return
+          const matchingEntries = payload.sessions.filter((entry) => Boolean(
+            entry
+            && typeof entry.sessionKey === 'string' && entry.sessionKey.trim().length > 0
+            && typeof entry.harnessId === 'string'
+            && entry.harnessId.trim().toLowerCase() === binding.harness
+            && typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0
+            && typeof entry.nativeSessionId === 'string' && entry.nativeSessionId.trim().length > 0,
+          ))
+          if (matchingEntries.length > 0) {
+            const published = sharedCatalog.addDiscovered(matchingEntries, binding.db, binding.chatId!)
+            if (!published || isStale()) {
+              if (!isStale()) publishLookupState({ ...baseState, binding, status: 'error' })
+              return
+            }
+          }
+          if (isStale()) return
+          const page = payload.catalogPage
+          if (!page) {
+            publishLookupState({
+              binding,
+              entries: matchingEntries,
+              pageState: 'legacy',
+              status: 'done',
+              cursor: null,
+              seenCursors: [],
+            })
+            return
+          }
+          if (page.hasOlder && page.nextCursor) {
+            const nextCursor = page.nextCursor
+            if (requestPage === 'before') {
+              const requestedCursor = requestCursor!
+              const seenCursors = baseState.pageState === 'more' ? baseState.seenCursors : []
+              if (nextCursor === requestedCursor || seenCursors.includes(nextCursor)) {
+                publishLookupState({
+                  binding,
+                  entries: matchingEntries,
+                  pageState: 'restart',
+                  status: 'error',
+                  cursor: null,
+                  seenCursors: [...seenCursors, requestedCursor],
+                })
+                return
+              }
+              publishLookupState({
+                binding,
+                entries: matchingEntries,
+                pageState: 'more',
+                status: 'done',
+                cursor: nextCursor,
+                seenCursors: [...seenCursors, requestedCursor],
+              })
+              return
+            }
+            publishLookupState({
+              binding,
+              entries: matchingEntries,
+              pageState: 'more',
+              status: 'done',
+              cursor: nextCursor,
+              seenCursors: [],
+            })
+            return
+          }
+          publishLookupState({
+            binding,
+            entries: matchingEntries,
+            pageState: 'end',
+            status: 'done',
+            cursor: null,
+            seenCursors: [],
+          })
+        } catch (error) {
+          if (isStale()) return
+          const pageError = error instanceof HostCatalogPageError
+            ? error
+            : error && typeof error === 'object' && (error as { name?: unknown }).name === 'HostCatalogPageError'
+              ? error as HostCatalogPageError
+              : null
+          if (
+            pageError?.code === 'unsupported_pagination'
+            || pageError?.code === 'not_found'
+            || pageError?.status === 404
+          ) {
+            publishLookupState({ ...baseState, binding, pageState: 'unsupported', status: 'error', cursor: null })
+            return
+          }
+          if (pageError?.code === 'cursor_invalid') {
+            publishLookupState({ ...baseState, binding, pageState: 'restart', status: 'error', cursor: null })
+            return
+          }
+          publishLookupState({ ...baseState, binding, status: 'error' })
+        } finally {
+          if (lookupControllerRef.current === controller) lookupControllerRef.current = null
+          if (lookupInFlightRef.current === flight) lookupInFlightRef.current = null
+        }
+      })()
+      flight.promise = promise
+      return promise
+    },
     applyLocalStar,
     commitLocalStar,
     clearLocalStar,

@@ -52,7 +52,7 @@ import { useChatListEntries } from '../features/list/useChatListEntries'
 import { GlobalSearchResults } from '../features/search/GlobalSearchResults'
 import { ChatListRow } from '../ui/ChatListRow'
 import { AddChatDialog } from './AddChatDialog'
-import { HostSessionListView } from './HostSessionListView'
+import { HostSessionListView, type HostSessionLookupPageState } from './HostSessionListView'
 import { NewHostSessionDialog } from './NewHostSessionDialog'
 
 type ListFilter = 'all' | 'unread'
@@ -292,6 +292,7 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   if (isActiveMultiSessionWorker && selectedChatId) {
     const level2Title = activeEntry?.title ?? activeChat?.title ?? '会话列表'
+    const lookupPageState = (hostSessionThreads as { lookupPageState?: HostSessionLookupPageState }).lookupPageState
     return (
       <>
         <HostSessionListView
@@ -299,6 +300,9 @@ export function ChatListPane(props: ChatListPaneProps) {
           threads={hostSessionThreads.threads}
           selectedThreadId={selectedThreadId}
           isLoading={hostSessionThreads.isLoading}
+          onFindMoreSessions={hostSessionThreads.canFindMoreSessions ? () => { void hostSessionThreads.findMoreSessions() } : undefined}
+          lookupStatus={hostSessionThreads.lookupStatus}
+          lookupPageState={lookupPageState}
           isCompact={isCompact}
           searchInputRef={searchInputRef}
           searchOpenRequest={hostSearchOpenRequest}

@@ -96,9 +96,92 @@ export interface HostHarnessCapability {
   supportsCreate: boolean
 }
 
+export interface HostSessionCatalogPage {
+  version: 1
+  nextCursor: string | null
+  hasOlder: boolean
+}
+
 export interface HostSessionCatalogPayload {
   sessions: HostSessionCatalogEntry[]
   harnesses?: HostHarnessCapability[]
+  catalogPage?: HostSessionCatalogPage
+}
+
+export type HostCatalogPageErrorCode =
+  | 'cursor_invalid'
+  | 'unsupported_pagination'
+  | 'invalid_pagination'
+  | 'not_found'
+  | 'invalid_response'
+
+function hostCatalogPageErrorMessage(code: HostCatalogPageErrorCode): string {
+  switch (code) {
+    case 'cursor_invalid':
+      return '宿主机会话目录游标无效，请刷新列表后重试。'
+    case 'unsupported_pagination':
+      return '宿主机不支持会话目录分页，仅显示当前返回的有限记录。'
+    case 'invalid_pagination':
+      return '无效的宿主机会话目录分页请求。'
+    case 'not_found':
+      return '未找到宿主机实时会话目录。'
+    case 'invalid_response':
+      return '宿主机会话目录分页响应格式无效。'
+  }
+}
+
+export class HostCatalogPageError extends Error {
+  public readonly status?: number
+
+  constructor(
+    public readonly code: HostCatalogPageErrorCode,
+    message: string = hostCatalogPageErrorMessage(code),
+    status?: number,
+  ) {
+    super(message)
+    this.name = 'HostCatalogPageError'
+    if (status !== undefined) this.status = status
+  }
+}
+
+function readHostCatalogErrorCode(payload: Record<string, unknown> | null): string | undefined {
+  if (!payload) return undefined
+  const nested = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown>
+    : null
+  const raw = typeof nested?.code === 'string'
+    ? nested.code
+    : typeof payload.error === 'string'
+      ? payload.error
+      : typeof payload.code === 'string'
+        ? payload.code
+        : undefined
+  const code = raw?.trim()
+  return code ? code : undefined
+}
+
+function parseHostCatalogPage(raw: unknown): HostSessionCatalogPage | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  const record = raw as Record<string, unknown>
+  const nextCursorValid = record.nextCursor === null
+    || (typeof record.nextCursor === 'string' && record.nextCursor.trim().length > 0)
+  if (record.version !== 1 || typeof record.hasOlder !== 'boolean' || !nextCursorValid) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  if (record.hasOlder === true && (typeof record.nextCursor !== 'string' || !record.nextCursor.trim())) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  if (record.hasOlder === false && record.nextCursor !== null) {
+    throw new HostCatalogPageError('invalid_response')
+  }
+  return {
+    version: 1,
+    nextCursor: record.nextCursor as string | null,
+    hasOlder: record.hasOlder,
+  }
 }
 
 export type HostSessionStartErrorCode =
@@ -151,6 +234,8 @@ export interface HostSessionCatalogFilter {
   host?: string
   device?: string
   limit?: number
+  page?: 'latest' | 'before'
+  cursor?: string
 }
 
 export interface HostSessionMessageRecord {
@@ -411,10 +496,36 @@ export async function listHostSessionsCatalog(
   filter?: HostSessionCatalogFilter,
   signal?: AbortSignal,
 ): Promise<HostSessionCatalogPayload> {
+  const rawPage = filter?.page as unknown
+  const explicitPage = rawPage !== undefined
+  let pageQuery: { page: 'latest' | 'before'; cursor?: string } | undefined
+  if (explicitPage) {
+    if (rawPage !== 'latest' && rawPage !== 'before') {
+      throw new HostCatalogPageError('invalid_pagination')
+    }
+    if (rawPage === 'latest') {
+      if (filter?.cursor !== undefined) {
+        throw new HostCatalogPageError('invalid_pagination')
+      }
+      pageQuery = { page: 'latest' }
+    } else {
+      const cursor = typeof filter?.cursor === 'string' ? filter.cursor.trim() : ''
+      if (!cursor) {
+        throw new HostCatalogPageError('invalid_pagination')
+      }
+      pageQuery = { page: 'before', cursor }
+    }
+  } else if (filter?.cursor !== undefined) {
+    throw new HostCatalogPageError('invalid_pagination')
+  }
   const url = new URL(`${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions`)
   if (filter?.harness) url.searchParams.set('harness', filter.harness)
   if (filter?.host) url.searchParams.set('host', filter.host)
   if (filter?.device) url.searchParams.set('device', filter.device)
+  if (pageQuery) {
+    url.searchParams.set('page', pageQuery.page)
+    if (pageQuery.cursor) url.searchParams.set('cursor', pageQuery.cursor)
+  }
   if (filter?.limit !== undefined && Number.isFinite(filter.limit)) {
     url.searchParams.set('limit', String(Math.max(1, Math.floor(filter.limit))))
   }
@@ -427,9 +538,27 @@ export async function listHostSessionsCatalog(
     ...(signal ? { signal } : {}),
   })
   const payload = await readJsonPayload(response)
-  if (response.status === 404) return { sessions: [] }
-  if (!response.ok) {
-    throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+  if (explicitPage) {
+    if (response.status === 404) {
+      throw new HostCatalogPageError('not_found', hostCatalogPageErrorMessage('not_found'), 404)
+    }
+    if (!response.ok) {
+      const errorCode = response.status === 400 ? readHostCatalogErrorCode(payload) : undefined
+      if (errorCode === 'cursor_invalid'
+        || errorCode === 'unsupported_pagination'
+        || errorCode === 'invalid_pagination') {
+        throw new HostCatalogPageError(errorCode, hostCatalogPageErrorMessage(errorCode), response.status)
+      }
+      if (response.status === 400) {
+        throw new HostCatalogPageError('invalid_pagination', hostCatalogPageErrorMessage('invalid_pagination'), 400)
+      }
+      throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+    }
+  } else {
+    if (response.status === 404) return { sessions: [] }
+    if (!response.ok) {
+      throw new Error(`读取宿主机实时会话列表失败（HTTP ${response.status}）。`)
+    }
   }
   const rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : []
   const sessions = rawSessions.filter((entry): entry is HostSessionCatalogEntry => Boolean(
@@ -439,7 +568,11 @@ export async function listHostSessionsCatalog(
     && (entry as HostSessionCatalogEntry).sessionKey.trim().length > 0,
   ))
   const harnesses = parseHostHarnessCapabilities(payload?.harnesses)
-  return harnesses !== undefined ? { sessions, harnesses } : { sessions }
+  const catalogPage = parseHostCatalogPage(payload?.catalogPage)
+  if (harnesses !== undefined) {
+    return catalogPage ? { sessions, harnesses, catalogPage } : { sessions, harnesses }
+  }
+  return catalogPage ? { sessions, catalogPage } : { sessions }
 }
 
 export async function listHostSessions(
@@ -915,9 +1048,10 @@ function readIdentityTokens(metadata: unknown, fallbackId?: string | null): {
       : fallbackId?.trim() || undefined
   const harnessId = typeof protocol?.harnessId === 'string' ? protocol.harnessId.trim().toLowerCase() : ''
   const nativeSessionId = typeof protocol?.nativeSessionId === 'string' ? protocol.nativeSessionId.trim() : ''
+  const deviceId = typeof protocol?.deviceId === 'string' ? protocol.deviceId.trim() : ''
   return {
     ...(sessionKey ? { sessionKey } : {}),
-    ...(harnessId && nativeSessionId ? { pairKey: `${harnessId}::${nativeSessionId}` } : {}),
+    ...(harnessId && deviceId && nativeSessionId ? { pairKey: JSON.stringify([harnessId, deviceId, nativeSessionId]) } : {}),
   }
 }
 
@@ -978,7 +1112,7 @@ function catalogEntryToThreadRow(entry: HostSessionCatalogEntry, chatId?: string
 /**
  * Merges zero-Pod catalog entries from `GET /api/host-sessions` with legacy
  * Pod `ThreadRow` records during migration. Deduplicates strictly by
- * `sessionKey`, `thread.id`, or `(harnessId, nativeSessionId)` so nothing
+ * `sessionKey`, `thread.id`, or `(harnessId, deviceId, nativeSessionId)` so nothing
  * duplicates or disappears while enriching matched rows with `deviceOnline`.
  */
 export function mergeHostSessionCatalogWithThreads(
@@ -989,6 +1123,8 @@ export function mergeHostSessionCatalogWithThreads(
   if (catalogEntries.length === 0) return [...podThreads]
 
   const result = [...podThreads]
+  const blockedIndexes = new Set<number>()
+  const blockedKeys = new Set<string>()
   const indexBySessionKey = new Map<string, number>()
   const indexByPair = new Map<string, number>()
 
@@ -1001,14 +1137,25 @@ export function mergeHostSessionCatalogWithThreads(
   }
 
   for (const entry of catalogEntries) {
-    const pairKey = entry.harnessId && entry.nativeSessionId
-      ? `${entry.harnessId.trim().toLowerCase()}::${entry.nativeSessionId.trim()}`
+    if (blockedKeys.has(entry.sessionKey)) continue
+    const pairKey = entry.harnessId && entry.deviceId && entry.nativeSessionId
+      ? JSON.stringify([entry.harnessId.trim().toLowerCase(), entry.deviceId.trim(), entry.nativeSessionId.trim()])
       : null
     const existingIndex = indexBySessionKey.get(entry.sessionKey)
       ?? (pairKey ? indexByPair.get(pairKey) : undefined)
 
     if (existingIndex !== undefined) {
       const existing = result[existingIndex]
+      const identity = readHostHarnessRecord(existing.metadata)
+      const conflict = (key: 'harnessId' | 'deviceId' | 'nativeSessionId') => {
+        const value = identity?.[key]
+        return typeof value === 'string' && value.trim().length > 0 && value.trim() !== entry[key]?.trim()
+      }
+      if (conflict('harnessId') || conflict('deviceId') || conflict('nativeSessionId')) {
+        blockedIndexes.add(existingIndex)
+        blockedKeys.add(entry.sessionKey)
+        continue
+      }
       const entryTime = Date.parse(entry.updatedAt)
       const existingTime = existing.updatedAt instanceof Date
         ? existing.updatedAt.getTime()
@@ -1035,5 +1182,5 @@ export function mergeHostSessionCatalogWithThreads(
     if (pairKey) indexByPair.set(pairKey, nextIndex)
   }
 
-  return result
+  return result.filter((_, index) => !blockedIndexes.has(index))
 }

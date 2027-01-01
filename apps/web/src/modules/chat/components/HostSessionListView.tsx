@@ -36,6 +36,14 @@ const STATUS_DOT_CLASSES: Partial<Record<HostSessionStatus, string>> = {
   waiting_input: 'bg-amber-500',
 }
 
+export type HostSessionLookupPageState =
+  | 'initial'
+  | 'more'
+  | 'end'
+  | 'legacy'
+  | 'restart'
+  | 'unsupported'
+
 export interface HostSessionListViewProps {
   chatTitle?: string | null
   threads: ReadonlyArray<HostSessionMetadataCandidate>
@@ -49,6 +57,9 @@ export interface HostSessionListViewProps {
   onBack: () => void
   onSelectThread: (threadId: string) => void
   onNewSession?: () => void
+  onFindMoreSessions?: () => void
+  lookupStatus?: 'idle' | 'loading' | 'done' | 'error'
+  lookupPageState?: HostSessionLookupPageState
   onToggleStar?: (threadId: string, currentStarred: boolean) => void
 }
 
@@ -62,6 +73,9 @@ export function HostSessionListView({
   onBack,
   onSelectThread,
   onNewSession,
+  onFindMoreSessions,
+  lookupStatus = 'idle',
+  lookupPageState = 'initial',
   onToggleStar,
 }: HostSessionListViewProps) {
   const [query, setQuery] = useState('')
@@ -115,6 +129,39 @@ export function HostSessionListView({
   }, [filtered, onSelectThread])
 
   const displayTitle = chatTitle?.trim() || '会话列表'
+  const resolvedLookupPageState = lookupPageState ?? 'initial'
+  const isLookupLoading = lookupStatus === 'loading'
+  const canQueryLookup = resolvedLookupPageState === 'initial'
+    || resolvedLookupPageState === 'more'
+    || resolvedLookupPageState === 'restart'
+
+  let lookupStatusText: string
+  if (resolvedLookupPageState === 'unsupported') {
+    lookupStatusText = '当前服务不支持查询更早的会话。'
+  } else if (resolvedLookupPageState === 'restart') {
+    lookupStatusText = isLookupLoading ? '正在从最近重新查询会话…' : '查询位置已失效，请从最近重新查询。'
+  } else if (lookupStatus === 'error') {
+    lookupStatusText = '查询失败，请重试。'
+  } else if (resolvedLookupPageState === 'end') {
+    lookupStatusText = isLookupLoading ? '正在查询会话…' : '已读完当前可见的目录。'
+  } else if (resolvedLookupPageState === 'legacy') {
+    lookupStatusText = '已载入有限范围的会话，当前服务无法继续查询更早会话。'
+  } else if (resolvedLookupPageState === 'more') {
+    lookupStatusText = isLookupLoading ? '正在查询更早的会话…' : '仍有更早会话，可继续查询。'
+  } else if (isLookupLoading) {
+    lookupStatusText = '正在查询最近 200 个会话…'
+  } else if (lookupStatus === 'done') {
+    lookupStatusText = '已查询最近 200 个，仍可能有更早会话。'
+  } else {
+    lookupStatusText = '搜索当前已加载的会话，较早会话可能未显示。'
+  }
+
+  const lookupActionLabel = resolvedLookupPageState === 'more'
+    ? '查询更早会话'
+    : resolvedLookupPageState === 'restart'
+      ? '从最近重新查询'
+      : '查询此类型最近 200 个会话'
+  const showLookupAction = Boolean(onFindMoreSessions) && canQueryLookup
 
   return (
     <div
@@ -176,7 +223,7 @@ export function HostSessionListView({
             <span className="min-w-0 truncate text-sm font-medium text-foreground">
               {displayTitle}
             </span>
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-label={`共 ${sessions.length} 个会话`}>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-label={`已加载 ${sessions.length} 个会话`}>
               {sessions.length}
             </span>
           </div>
@@ -208,6 +255,30 @@ export function HostSessionListView({
         </div>
       </div>
 
+      {searchOpen ? (
+        <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            aria-busy={isLookupLoading}
+            data-testid="host-session-lookup-status"
+          >
+            {lookupStatusText}
+          </div>
+          {showLookupAction ? (
+            <button
+              type="button"
+              className="mt-1 inline-flex min-h-6 items-center underline max-md:min-h-11 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isLookupLoading}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onFindMoreSessions}
+            >
+              {lookupActionLabel}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <ScrollArea className="min-h-0 flex-1">
         {isLoading && sessions.length === 0 ? (
           <div className="flex animate-fade-in items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">

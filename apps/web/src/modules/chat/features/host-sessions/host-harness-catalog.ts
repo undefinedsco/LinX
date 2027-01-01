@@ -5,9 +5,9 @@
  * 100% data-driven: groups sessions by normalized `harnessId` and never
  * hardcodes harness names or parses virtual IDs to identify catalog entries.
  */
-import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import type { ChatRow, ThreadRow } from '@undefineds.co/models'
+import { useCallback, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ChatRow, ThreadRow, SolidDatabase } from '@undefineds.co/models'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
@@ -201,6 +201,32 @@ function parseEntryTimeMs(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+function sameCatalogEntryIdentity(
+  left: HostSessionCatalogEntry,
+  right: HostSessionCatalogEntry,
+): boolean {
+  return (left.harnessId ?? '').trim().toLowerCase() === (right.harnessId ?? '').trim().toLowerCase()
+    && (left.deviceId ?? '').trim() === (right.deviceId ?? '').trim()
+    && (left.nativeSessionId ?? '').trim() === (right.nativeSessionId ?? '').trim()
+}
+
+function mergeCatalogEntries(
+  input: readonly HostSessionCatalogEntry[],
+): HostSessionCatalogEntry[] {
+  const result = new Map<string, HostSessionCatalogEntry>()
+  const ambiguous = new Set<string>()
+  for (const entry of input) {
+    const previous = result.get(entry.sessionKey)
+    if (previous && !sameCatalogEntryIdentity(previous, entry)) {
+      result.delete(entry.sessionKey)
+      ambiguous.add(entry.sessionKey)
+    } else if (!ambiguous.has(entry.sessionKey)) {
+      result.set(entry.sessionKey, entry)
+    }
+  }
+  return [...result.values()]
+}
+
 /**
  * Groups catalog entries by normalized `harnessId` and synthesizes virtual
  * `ChatRow` entries only for harnesses not already represented by a Pod chat.
@@ -321,12 +347,15 @@ export function findHostHarnessCatalogThread(
 
 export interface UseHostSessionsCatalogResult {
   entries: HostSessionCatalogEntry[]
+  entriesForChat: (chatId: string | null | undefined) => HostSessionCatalogEntry[]
   harnesses?: HostHarnessCapability[]
   isLoading: boolean
   isError: boolean
   isFetching: boolean
   hasResolved: boolean
   refetch: () => void
+  addDiscovered: (entries: HostSessionCatalogEntry[], sourceDb: SolidDatabase, chatId: string) => boolean
+  isDiscoveredForChat: (chatId: string, sessionKey: string) => boolean
 }
 
 interface CatalogQueryData {
@@ -341,7 +370,8 @@ interface CatalogQueryData {
  */
 export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
   const { session } = useSession()
-  const { db } = useSolidDatabase()
+  const { db, scopeKey } = useSolidDatabase()
+  const queryClient = useQueryClient()
   const webId = session?.info?.webId ?? null
   const podBaseUrl = useMemo(
     () => (db ? resolveCurrentPodBaseUrl(db) : null) ?? derivePodBaseUrlFromWebId(webId),
@@ -351,14 +381,19 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
     () => resolveXpodApiOrigin(podBaseUrl, webId),
     [podBaseUrl, webId],
   )
+  const dbWebId = (db as unknown as { getDialect?: () => { getWebId?: () => string }; getSession?: () => { info?: { webId?: string } } } | null)?.getDialect?.()?.getWebId?.()
+    ?? (db as unknown as { getSession?: () => { info?: { webId?: string } } } | null)?.getSession?.()?.info?.webId
+  const sessionScopePrefix = webId ? `${session?.info?.sessionId ?? 'no-session-id'}:${webId}:pod=` : null
+  const matchingDatabaseIdentity = !db || Boolean(dbWebId && dbWebId === webId && sessionScopePrefix && scopeKey?.startsWith(sessionScopePrefix))
+  const cacheScope = db && matchingDatabaseIdentity && webId && podBaseUrl && gatewayOrigin && scopeKey && scopeKey !== 'logged-out' ? JSON.stringify([webId, podBaseUrl, gatewayOrigin, scopeKey]) : null
   const cachedSnapshot = useMemo(
-    () => readHostSessionsCatalogSnapshot(webId),
-    [webId],
+    () => readHostSessionsCatalogSnapshot(cacheScope),
+    [cacheScope],
   )
-  const canFetch = Boolean(webId && podBaseUrl && gatewayOrigin && typeof session?.fetch === 'function')
+  const canFetch = Boolean(matchingDatabaseIdentity && webId && podBaseUrl && gatewayOrigin && typeof session?.fetch === 'function')
 
   const query = useQuery<CatalogQueryData>({
-    queryKey: [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? ''],
+    queryKey: [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? '', podBaseUrl ?? '', scopeKey ?? ''],
     enabled: canFetch,
     staleTime: HOST_SESSIONS_CATALOG_STALE_MS,
     refetchOnWindowFocus: true,
@@ -377,7 +412,7 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
         { limit: 200 },
         signal,
       )
-      writeHostSessionsCatalogCache(webId, payload.sessions, Date.now(), payload.harnesses)
+      writeHostSessionsCatalogCache(cacheScope, payload.sessions, Date.now(), payload.harnesses)
       return {
         entries: payload.sessions,
         ...(payload.harnesses !== undefined ? { harnesses: payload.harnesses } : {}),
@@ -385,15 +420,79 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
     },
   })
 
-  const entries = query.data?.entries ?? cachedSnapshot?.entries ?? []
+  const discoveredKey = [...HOST_SESSIONS_CATALOG_QUERY_KEY, 'discovered', webId ?? 'logged-out', gatewayOrigin ?? '', podBaseUrl ?? '', scopeKey ?? '']
+  const discovered = useQuery<Array<{ entry: HostSessionCatalogEntry; chatId: string }>>({
+    queryKey: discoveredKey,
+    enabled: false,
+    initialData: [],
+    queryFn: async () => [],
+  })
+  const entries = useMemo(() => {
+    if (!matchingDatabaseIdentity) return []
+    return mergeCatalogEntries(query.data?.entries ?? cachedSnapshot?.entries ?? [])
+  }, [query.data?.entries, cachedSnapshot?.entries, matchingDatabaseIdentity])
+  const entriesForChat = useCallback((chatId: string | null | undefined) => {
+    if (!matchingDatabaseIdentity) return []
+    const normalizedChat = chatId?.trim()
+    if (!normalizedChat) return entries
+    const scoped = discovered.data
+      .filter((item) => item.chatId === normalizedChat)
+      .map((item) => item.entry)
+    if (scoped.length === 0) return entries
+    return mergeCatalogEntries([...entries, ...scoped])
+  }, [discovered.data, entries, matchingDatabaseIdentity])
   const harnesses = query.data?.harnesses ?? cachedSnapshot?.harnesses
+  const addDiscovered = useCallback((newEntries: HostSessionCatalogEntry[], sourceDb: SolidDatabase, chatId: string) => {
+    if (!canFetch || !cacheScope || !matchingDatabaseIdentity || sourceDb !== db || !chatId.trim()) return false
+    const valid = newEntries.filter((entry) => entry.sessionKey?.trim() && entry.harnessId?.trim() && entry.deviceId?.trim() && entry.nativeSessionId?.trim())
+    if (valid.length !== newEntries.length) return false
+    const key = [...HOST_SESSIONS_CATALOG_QUERY_KEY, 'discovered', webId ?? 'logged-out', gatewayOrigin ?? '', podBaseUrl ?? '', scopeKey ?? '']
+    const globalKey = [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? '', podBaseUrl ?? '', scopeKey ?? '']
+    const globalEntries = queryClient.getQueryData<CatalogQueryData>(globalKey)?.entries ?? cachedSnapshot?.entries ?? []
+    const previous = queryClient.getQueryData<Array<{ entry: HostSessionCatalogEntry; chatId: string }>>(key) ?? []
+    const incoming = new Map<string, HostSessionCatalogEntry>()
+    for (const entry of valid) {
+      const existing = incoming.get(entry.sessionKey)
+      if (existing && !sameCatalogEntryIdentity(existing, entry)) return false
+      incoming.set(entry.sessionKey, entry)
+    }
+    const existingEntries = [...globalEntries, ...previous.map((item) => item.entry)]
+    for (const entry of incoming.values()) {
+      if (existingEntries.some((other) => other.sessionKey === entry.sessionKey && !sameCatalogEntryIdentity(other, entry))) {
+        return false
+      }
+    }
+    queryClient.setQueryData<Array<{ entry: HostSessionCatalogEntry; chatId: string }>>(key, (previousData = []) => {
+      const next = [...previousData]
+      for (const entry of valid) {
+        const existingIndex = next.findIndex((item) => item.chatId === chatId
+          && item.entry.sessionKey === entry.sessionKey
+          && sameCatalogEntryIdentity(item.entry, entry))
+        if (existingIndex >= 0) {
+          next[existingIndex] = { ...next[existingIndex], entry }
+        } else {
+          next.push({ entry, chatId })
+        }
+      }
+      return next
+    })
+    return true
+  }, [canFetch, cacheScope, cachedSnapshot?.entries, matchingDatabaseIdentity, db, webId, gatewayOrigin, podBaseUrl, scopeKey, queryClient])
   return {
     entries,
+    entriesForChat,
     ...(harnesses !== undefined ? { harnesses } : {}),
     isLoading: canFetch && !cachedSnapshot && query.isLoading,
     isError: query.isError,
     isFetching: query.isFetching,
     hasResolved: query.isFetchedAfterMount || (query.isSuccess && !cachedSnapshot),
     refetch: () => { void query.refetch() },
+    addDiscovered,
+    isDiscoveredForChat: (chatId, sessionKey) => {
+      const normalizedChat = chatId?.trim()
+      if (!normalizedChat || !sessionKey) return false
+      if (!discovered.data.some((item) => item.chatId === normalizedChat && item.entry.sessionKey === sessionKey)) return false
+      return entriesForChat(normalizedChat).some((entry) => entry.sessionKey === sessionKey)
+    },
   }
 }

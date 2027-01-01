@@ -4,6 +4,7 @@ import {
   HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION,
   HOST_SESSION_CACHE_MAX_SESSIONS,
   HOST_SESSION_OFFLINE_CACHE_NOTICE,
+  HostCatalogPageError,
   HostSessionNotFoundError,
   HostSessionOfflineError,
   HostSessionStartError,
@@ -201,6 +202,7 @@ describe('host-session-api', () => {
               source: 'host-harness',
               harnessId: 'codex',
               nativeSessionId: 'sess-1',
+              deviceId: 'dev-1',
             },
           },
         },
@@ -409,4 +411,142 @@ describe('host-session-api', () => {
 
     await expect(promoteHostSession(GATEWAY, { fetch: fetchMock }, POD_URL, 'hs_ro')).rejects.toThrow('readonly session')
   })
+  it('does not merge same native id across devices or with an unbound legacy row', () => {
+    const a = makeCatalogEntry({sessionKey:'key-a',deviceId:'a',nativeSessionId:'same'})
+    const b = makeCatalogEntry({sessionKey:'key-b',deviceId:'b',nativeSessionId:'same'})
+    const legacy = {id:'legacy',metadata:{protocols:{hostHarness:{harnessId:'codex',nativeSessionId:'same'}}}} as unknown as ThreadRow
+    const rows = mergeHostSessionCatalogWithThreads([a,b],[legacy],'chat')
+    expect(rows.map(row => row.id)).toEqual(['legacy','key-a','key-b'])
+  })
+
+  it('hides a shared session key if its Pod row and catalog disagree about the device', () => {
+    const existing = {id:'same-key',metadata:{protocols:{hostHarness:{sessionKey:'same-key',harnessId:'codex',deviceId:'a',nativeSessionId:'same'}}}} as unknown as ThreadRow
+    const entry = makeCatalogEntry({sessionKey:'same-key',harnessId:'codex',deviceId:'b',nativeSessionId:'same'})
+    expect(mergeHostSessionCatalogWithThreads([entry],[existing],'chat')).toEqual([])
+  })
+
+  it('requests explicit latest catalog page and preserves catalogPage window', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({
+      podUrl: POD_URL,
+      storage: 'catalog',
+      sessions: [makeCatalogEntry()],
+      catalogPage: { version: 1, nextCursor: 'opaque-next', hasOlder: true },
+    }))
+
+    const payload = await listHostSessionsCatalog(
+      GATEWAY,
+      { fetch: fetchMock },
+      POD_URL,
+      { page: 'latest', limit: 200 },
+    )
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.undefineds.cn/api/host-sessions?page=latest&limit=200')
+    expect(payload.sessions).toHaveLength(1)
+    expect(payload.catalogPage).toEqual({ version: 1, nextCursor: 'opaque-next', hasOlder: true })
+  })
+
+  it('requests older catalog page with cursor and preserves final page metadata', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({
+      sessions: [],
+      catalogPage: { version: 1, nextCursor: null, hasOlder: false },
+    }))
+
+    const payload = await listHostSessionsCatalog(
+      GATEWAY,
+      { fetch: fetchMock },
+      POD_URL,
+      { page: 'before', cursor: 'opaque-anchor', limit: 200 },
+    )
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://api.undefineds.cn/api/host-sessions?page=before&cursor=opaque-anchor&limit=200',
+    )
+    expect(payload.catalogPage).toEqual({ version: 1, nextCursor: null, hasOlder: false })
+  })
+
+  it('rejects invalid catalog pagination filters before any network access', async () => {
+    const fetchMock = vi.fn()
+    const cases = [
+      { page: 'before' as const },
+      { page: 'before' as const, cursor: '   ' },
+      { page: 'latest' as const, cursor: 'opaque' },
+      { page: 'latest' as const, cursor: '' },
+      { cursor: 'opaque' },
+    ]
+
+    for (const filter of cases) {
+      await expect(
+        listHostSessionsCatalog(GATEWAY, { fetch: fetchMock }, POD_URL, filter),
+      ).rejects.toMatchObject({
+        name: 'HostCatalogPageError',
+        code: 'invalid_pagination',
+      })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('returns legacy catalog info without catalogPage when an old service ignores explicit pagination', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({
+      sessions: [makeCatalogEntry()],
+      harnesses: [{ harnessId: 'codex', harnessName: 'Codex', supportsCreate: true }],
+    }))
+
+    const payload = await listHostSessionsCatalog(
+      GATEWAY,
+      { fetch: fetchMock },
+      POD_URL,
+      { page: 'latest', limit: 200 },
+    )
+    expect(payload.sessions).toHaveLength(1)
+    expect(payload.harnesses).toEqual([{ harnessId: 'codex', harnessName: 'Codex', supportsCreate: true }])
+    expect('catalogPage' in payload).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails explicitly when declared catalogPage metadata has invalid shape', async () => {
+    const invalidPages: unknown[] = [
+      null,
+      { version: 2, nextCursor: 'x', hasOlder: true },
+      { version: 1, nextCursor: null, hasOlder: true },
+      { version: 1, nextCursor: 'x', hasOlder: false },
+      { version: 1, nextCursor: '', hasOlder: true },
+      { version: 1, nextCursor: 'x', hasOlder: 'yes' },
+    ]
+
+    for (const catalogPage of invalidPages) {
+      const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ sessions: [], catalogPage }))
+      await expect(
+        listHostSessionsCatalog(GATEWAY, { fetch: fetchMock }, POD_URL, { page: 'latest' }),
+      ).rejects.toMatchObject({
+        name: 'HostCatalogPageError',
+        code: 'invalid_response',
+      })
+    }
+  })
+
+  it('maps explicit pagination HTTP errors to typed codes without retry or echoing sensitive values', async () => {
+    const cases = [
+      [404, { error: 'not_found' }, 'not_found'],
+      [400, { error: 'cursor_invalid', message: 'cursor-secret native-secret search-secret' }, 'cursor_invalid'],
+      [400, { error: { code: 'unsupported_pagination', message: 'cursor-secret' } }, 'unsupported_pagination'],
+      [400, { code: 'invalid_pagination' }, 'invalid_pagination'],
+    ] as const
+
+    for (const [status, body, code] of cases) {
+      const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(body, status))
+      const error = await listHostSessionsCatalog(
+        GATEWAY,
+        { fetch: fetchMock },
+        POD_URL,
+        { page: 'before', cursor: 'opaque-secret-anchor' },
+      ).catch((err) => err)
+      expect(error).toBeInstanceOf(HostCatalogPageError)
+      expect(error).toMatchObject({ name: 'HostCatalogPageError', code })
+      expect(String(error.message)).not.toContain('opaque-secret-anchor')
+      expect(String(error.message)).not.toContain('cursor-secret')
+      expect(String(error.message)).not.toContain('native-secret')
+      expect(String(error.message)).not.toContain('search-secret')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('page=before')
+    }
+  })
+
 })

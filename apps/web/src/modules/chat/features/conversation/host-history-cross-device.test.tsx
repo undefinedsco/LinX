@@ -14,10 +14,17 @@ vi.mock('@tanstack/react-db', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-db')>(),
   useLiveQuery: () => ({ data: state.chats }),
 }))
-vi.mock('../host-sessions/host-harness-catalog', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../host-sessions/host-harness-catalog')>(),
-  useHostSessionsCatalog: () => ({ entries: [] }),
-}))
+vi.mock('../host-sessions/host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../host-sessions/host-harness-catalog')>()
+  const entriesForChat = () => []
+  const addDiscovered = () => false
+  const isDiscoveredForChat = () => false
+  const catalog = { entries: [], entriesForChat, addDiscovered, isDiscoveredForChat }
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => catalog,
+  }
+})
 vi.mock('../../collections', () => ({
   chatCollection: {}, useThreadList: () => ({ data: state.threads }), projectChatSummary: vi.fn(async () => {}),
 }))

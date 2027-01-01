@@ -301,4 +301,205 @@ describe('HostSessionListView', () => {
     expect(onToggleStar).toHaveBeenLastCalledWith('hs_normal', false)
     expect(onSelectThread).not.toHaveBeenCalled()
   })
+  it('explains the bounded search and only queries on user request', () => {
+    const lookup = vi.fn()
+    const {rerender} = render(<HostSessionListView threads={[makeSession(1)]} onBack={vi.fn()} onSelectThread={vi.fn()} onFindMoreSessions={lookup} />)
+    expect(lookup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', {name:'搜索会话'}))
+    expect(screen.getByText('搜索当前已加载的会话，较早会话可能未显示。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', {name:'查询此类型最近 200 个会话'}))
+    expect(lookup).toHaveBeenCalledTimes(1)
+    rerender(<HostSessionListView threads={[makeSession(1)]} onBack={vi.fn()} onSelectThread={vi.fn()} onFindMoreSessions={lookup} lookupStatus="done" />)
+    expect(screen.getByText('已查询最近 200 个，仍可能有更早会话。')).toBeInTheDocument()
+  })
+
+  it('keeps the initial query explicit, disables while loading, retries errors, and retains local filter focus', () => {
+    const lookup = vi.fn()
+    const select = vi.fn()
+    const threads = [makeSession(1), makeSession(2)]
+    const view = (lookupStatus: 'idle' | 'loading' | 'done' | 'error') => (
+      <HostSessionListView
+        threads={threads}
+        onBack={vi.fn()}
+        onSelectThread={select}
+        onFindMoreSessions={lookup}
+        lookupStatus={lookupStatus}
+        lookupPageState="initial"
+      />
+    )
+    const { rerender } = render(view('idle'))
+    expect(lookup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    expect(screen.getByRole('status')).toHaveTextContent('搜索当前已加载的会话，较早会话可能未显示。')
+
+    const input = screen.getByRole('textbox', { name: '搜索会话' })
+    fireEvent.change(input, { target: { value: '会话 1' } })
+    input.focus()
+    expect(document.activeElement).toBe(input)
+    expect(lookup).not.toHaveBeenCalled()
+    expect(screen.getAllByTestId('host-session-row')).toHaveLength(1)
+
+    const initialAction = screen.getByRole('button', { name: '查询此类型最近 200 个会话' })
+    expect(fireEvent.mouseDown(initialAction)).toBe(false)
+    fireEvent.click(initialAction)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(input)
+    expect(input).toHaveValue('会话 1')
+
+    rerender(view('loading'))
+    const loadingAction = screen.getByRole('button', { name: '查询此类型最近 200 个会话' })
+    expect(loadingAction).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('正在查询最近 200 个会话…')
+    expect(input).toHaveValue('会话 1')
+    expect(document.activeElement).toBe(input)
+    fireEvent.click(loadingAction)
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    rerender(view('error'))
+    expect(screen.getByRole('status')).toHaveTextContent('查询失败，请重试。')
+    const retryAction = screen.getByRole('button', { name: '查询此类型最近 200 个会话' })
+    expect(retryAction).toBeEnabled()
+    fireEvent.click(retryAction)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(input).toHaveValue('会话 1')
+
+    fireEvent.click(screen.getByTestId('host-session-row'))
+    expect(select).toHaveBeenCalledWith('hs_1')
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders the more state and only queries earlier pages on explicit action', () => {
+    const lookup = vi.fn()
+    const select = vi.fn()
+    const view = (lookupStatus: 'idle' | 'loading' | 'done' | 'error') => (
+      <HostSessionListView
+        threads={[makeSession(1)]}
+        onBack={vi.fn()}
+        onSelectThread={select}
+        onFindMoreSessions={lookup}
+        lookupStatus={lookupStatus}
+        lookupPageState="more"
+      />
+    )
+    const { rerender } = render(view('done'))
+    expect(lookup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    expect(screen.getByRole('status')).toHaveTextContent('仍有更早会话，可继续查询。')
+    expect(screen.queryByRole('button', { name: '查询此类型最近 200 个会话' })).not.toBeInTheDocument()
+    const input = screen.getByRole('textbox', { name: '搜索会话' })
+    fireEvent.change(input, { target: { value: '会话' } })
+    expect(lookup).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '查询更早会话' }))
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    rerender(view('loading'))
+    const loadingAction = screen.getByRole('button', { name: '查询更早会话' })
+    expect(loadingAction).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('正在查询更早的会话…')
+    fireEvent.click(loadingAction)
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    rerender(view('error'))
+    expect(screen.getByRole('status')).toHaveTextContent('查询失败，请重试。')
+    const retryAction = screen.getByRole('button', { name: '查询更早会话' })
+    expect(retryAction).toBeEnabled()
+    fireEvent.click(retryAction)
+    expect(lookup).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByTestId('host-session-row'))
+    expect(select).toHaveBeenCalledWith('hs_1')
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['end', '已读完当前可见的目录。'],
+    ['legacy', '已载入有限范围的会话，当前服务无法继续查询更早会话。'],
+    ['unsupported', '当前服务不支持查询更早的会话。'],
+  ] as const)('renders the terminal %s state without query actions or extra requests', (lookupPageState, expectedStatus) => {
+    const lookup = vi.fn()
+    const select = vi.fn()
+    const { unmount } = render(
+      <HostSessionListView
+        threads={[makeSession(1)]}
+        onBack={vi.fn()}
+        onSelectThread={select}
+        onFindMoreSessions={lookup}
+        lookupStatus="done"
+        lookupPageState={lookupPageState}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    expect(screen.getByRole('status')).toHaveTextContent(expectedStatus)
+    expect(screen.queryByRole('button', { name: '查询此类型最近 200 个会话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查询更早会话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '从最近重新查询' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索会话' }), { target: { value: '会话' } })
+    fireEvent.click(screen.getByTestId('host-session-row'))
+    expect(select).toHaveBeenCalledWith('hs_1')
+    expect(lookup).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('renders the restart state and requires a manual query from latest', () => {
+    const lookup = vi.fn()
+    const select = vi.fn()
+    const view = (lookupStatus: 'idle' | 'loading' | 'done' | 'error') => (
+      <HostSessionListView
+        threads={[makeSession(1)]}
+        onBack={vi.fn()}
+        onSelectThread={select}
+        onFindMoreSessions={lookup}
+        lookupStatus={lookupStatus}
+        lookupPageState="restart"
+      />
+    )
+    const { rerender } = render(view('idle'))
+    expect(lookup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    expect(screen.getByRole('status')).toHaveTextContent('查询位置已失效，请从最近重新查询。')
+    const restartAction = screen.getByRole('button', { name: '从最近重新查询' })
+    fireEvent.click(restartAction)
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    rerender(view('loading'))
+    const loadingAction = screen.getByRole('button', { name: '从最近重新查询' })
+    expect(loadingAction).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('正在从最近重新查询会话…')
+    fireEvent.click(loadingAction)
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    rerender(view('error'))
+    expect(screen.getByRole('status')).toHaveTextContent('查询位置已失效，请从最近重新查询。')
+    fireEvent.click(screen.getByRole('button', { name: '从最近重新查询' }))
+    expect(lookup).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByTestId('host-session-row'))
+    expect(select).toHaveBeenCalledWith('hs_1')
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the unsupported message without a retry action when unsupported carries error', () => {
+    const lookup = vi.fn()
+    const select = vi.fn()
+    render(
+      <HostSessionListView
+        threads={[makeSession(1)]}
+        onBack={vi.fn()}
+        onSelectThread={select}
+        onFindMoreSessions={lookup}
+        lookupStatus="error"
+        lookupPageState="unsupported"
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    expect(screen.getByRole('status')).toHaveTextContent('当前服务不支持查询更早的会话。')
+    expect(screen.queryByRole('button', { name: '查询此类型最近 200 个会话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查询更早会话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '从最近重新查询' })).not.toBeInTheDocument()
+    expect(lookup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('host-session-row'))
+    expect(select).toHaveBeenCalledWith('hs_1')
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
 })
