@@ -4,6 +4,7 @@ import {
   HOST_SESSION_TAKEOVER_CONFIRM_TEXT,
   HostSessionSendChoiceCard,
   HostSessionStatusBadge,
+  HostSessionSuperAgentControl,
 } from './HostSessionControlBar'
 import {
   HOST_HARNESS_READONLY_SEND_MESSAGE,
@@ -212,5 +213,55 @@ describe('HostSessionSendChoiceCard', () => {
     expect(screen.getByText('宿主机未在线，暂时无法续聊')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重试发送' }))
     expect(onChooseMode).toHaveBeenCalledWith('resume')
+  })
+})
+
+describe('HostSessionSuperAgentControl', () => {
+  it('renders promote button for resumable sessions and disables it for readonly sessions', () => {
+    const onPromote = vi.fn()
+    const { rerender } = render(
+      <HostSessionSuperAgentControl
+        resumable={true}
+        onPromote={onPromote}
+        onDemote={vi.fn()}
+      />,
+    )
+    const btn = screen.getByTestId('host-session-promote-button')
+    expect(btn).not.toBeDisabled()
+    fireEvent.click(btn)
+    expect(onPromote).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <HostSessionSuperAgentControl
+        resumable={false}
+        onPromote={onPromote}
+        onDemote={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('host-session-promote-button')).toBeDisabled()
+  })
+
+  it('renders promoted state badge with realign and demote controls', () => {
+    const onPromote = vi.fn()
+    const onDemote = vi.fn()
+    render(
+      <HostSessionSuperAgentControl
+        resumable={true}
+        superagent={{
+          status: 'promoted',
+          alignmentStatus: 'aligned',
+          authorityRoot: 'https://id.undefineds.cn/gbb-cloud/',
+        }}
+        onPromote={onPromote}
+        onDemote={onDemote}
+      />,
+    )
+    const container = screen.getByTestId('host-session-superagent-control')
+    expect(container).toHaveAttribute('data-state', 'promoted')
+    expect(container).toHaveAttribute('data-alignment', 'aligned')
+    fireEvent.click(screen.getByTestId('host-session-realign-button'))
+    expect(onPromote).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('host-session-demote-button'))
+    expect(onDemote).toHaveBeenCalledTimes(1)
   })
 })

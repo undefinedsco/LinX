@@ -327,11 +327,13 @@ export async function ensureSecretaryBuiltinSkills(
 /**
  * Formats a concise progressive-disclosure skill index for the default Secretary
  * system prompt. Full `SKILL.md` contents stay in Pod files and are loaded on
- * demand via `pod_read_file`.
+ * demand using the runtime's Pod tool surface (`pod_read_file` for Pi,
+ * `xpod` CLI for host CLI harnesses).
  */
 export function formatSecretarySkillsPromptSection(params: {
   podBaseUrl?: string | null
   skills?: readonly BuiltinSecretarySkill[]
+  runtimeSurface?: 'pi' | 'host-cli'
 } = {}): string {
   const skills = params.skills ?? BUILTIN_SECRETARY_SKILLS
   const podRoot = params.podBaseUrl ? normalizePodRoot(params.podBaseUrl) : null
@@ -342,9 +344,13 @@ export function formatSecretarySkillsPromptSection(params: {
     return `- **${skill.name}**: ${skill.description}\n  路径：\`${location}\``
   })
 
+  const loaderInstruction = params.runtimeSurface === 'host-cli'
+    ? '以下是你已安装的内置产品技能摘要。当用户意图匹配某项技能时（例如 `$symphony`、`/symphony`、系统演进与控制记录，或通过 `xpod` CLI 检查/操作 Pod 资源），请先用 `xpod get <url>` 读取对应 `SKILL.md` 的完整说明，写回时使用 `xpod put <url> --from <file> --if-match <etag>`；普通问答无需预先读取全文：'
+    : '以下是你已安装的内置产品技能摘要。当用户意图匹配某项技能时（例如 `$symphony`、`/symphony`、系统演进与控制记录，或通过 `xpod` CLI 检查/操作 Pod 资源），请先调用 `pod_read_file` 读取对应 `SKILL.md` 的完整说明，再按说明执行；普通问答无需预先读取全文：'
+
   return [
     '## 内置技能（按需渐进加载）',
-    '以下是你已安装的内置产品技能摘要。当用户意图匹配某项技能时（例如 `$symphony`、`/symphony`、系统演进与控制记录，或通过 `xpod` CLI 检查/操作 Pod 资源），请先调用 `pod_read_file` 读取对应 `SKILL.md` 的完整说明，再按说明执行；普通问答无需预先读取全文：',
+    loaderInstruction,
     ...lines,
   ].join('\n')
 }

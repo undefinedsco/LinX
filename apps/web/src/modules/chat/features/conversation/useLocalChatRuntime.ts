@@ -172,6 +172,10 @@ export function useLocalChatRuntime({
       webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
     }
   }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
+  // A promoted draft can temporarily carry sessionKey as a compatibility fallback,
+  // which is suitable for routing but cannot prove the native session identity.
+  const hostNativeIdentityVerified = !(promotedSession && promotedSession.sessionKey === selectedThreadId
+    && promotedSession.nativeSessionId === promotedSession.sessionKey)
   const hostSessionReadOnly = Boolean(isHostHarness && hostSessionCapabilities.isReadOnly)
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
@@ -547,6 +551,7 @@ export function useLocalChatRuntime({
       deviceId: hostSessionDeviceMeta.deviceId,
       harnessId: hostSessionDeviceMeta.harnessId,
       nativeSessionId: hostSessionDeviceMeta.nativeSessionId,
+      cacheIdentityVerified: hostNativeIdentityVerified,
       cwd: hostSessionDeviceMeta.cwd,
       webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
       directBaseUrl: hostSessionDeviceMeta.directBaseUrl,
@@ -575,7 +580,7 @@ export function useLocalChatRuntime({
           }
         : {}),
     })
-  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, hostNativeIdentityVerified, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -672,6 +677,8 @@ export function useLocalChatRuntime({
   return {
     db,
     localFetch,
+    hostDraftIdentity: isHostHarness && !draftSession ? { podBaseUrl, ...hostSessionDeviceMeta, nativeSessionId: hostNativeIdentityVerified ? hostSessionDeviceMeta.nativeSessionId : null, sessionKey: hostSessionKey } : null,
+    hostHistory: !draftSession && !sharedConversation && !pendingSharedConversation ? hostHarnessConversation : null,
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
     conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,

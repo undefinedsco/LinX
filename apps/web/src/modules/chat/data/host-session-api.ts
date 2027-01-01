@@ -17,6 +17,7 @@ export const HOST_SESSION_CACHE_STORAGE_KEY = 'linx:host-session-messages:v1'
 export const HOST_SESSION_CACHE_MAX_SESSIONS = 40
 export const HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION = 200
 export const DEFAULT_HOST_SESSION_MESSAGES_LIMIT = 50
+export const HOST_SESSION_PAGE_TIMEOUT_MS = 30_000
 
 export class HostSessionOfflineError extends Error {
   public readonly status = 503
@@ -36,6 +37,23 @@ export class HostSessionNotFoundError extends Error {
     super(message)
     this.name = 'HostSessionNotFoundError'
   }
+}
+
+export interface HostSessionSuperAgentState {
+  resourceId?: string
+  sessionKey?: string
+  role?: 'superagent'
+  status: 'promoted' | 'demoted'
+  alignmentStatus: 'pending' | 'aligned' | 'queued' | 'failed'
+  authorityRoot?: string
+  roadmapUrl?: string
+  agentsDocUrl?: string
+  skillsChecksum?: string
+  alignmentError?: string
+  promotedAt?: string
+  lastAlignedAt?: string
+  demotedAt?: string
+  updatedAt?: string
 }
 
 export interface HostSessionCatalogEntry {
@@ -66,6 +84,7 @@ export interface HostSessionCatalogEntry {
   deviceOnline: boolean
   webrtcSupported?: boolean
   directBaseUrl?: string
+  superagent?: HostSessionSuperAgentState
   surfaceRole?: 'worker'
   hideableAsWorker?: true
   source?: 'host-harness'
@@ -142,6 +161,34 @@ export interface HostSessionMessageRecord {
   senderName?: string
 }
 
+export type HostSessionPageRequest =
+  | { mode: 'latest'; cursor?: never }
+  | { mode: 'before' | 'after'; cursor: string }
+
+export interface HostSessionPageInfo {
+  version: 1
+  oldestCursor: string | null
+  newestCursor: string | null
+  hasOlder: boolean
+  hasNewer: boolean
+  uncertainMirrors?: boolean
+}
+
+export class HostSessionPaginationUnsupportedError extends Error {
+  readonly code = 'unsupported_pagination'
+  constructor(readonly legacyMessages: HostSessionMessageRecord[] = []) {
+    super('宿主机不支持最新分页，显示旧版有限记录。')
+    this.name = 'HostSessionPaginationUnsupportedError'
+  }
+}
+
+export class HostSessionHistoryPageError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message)
+    this.name = 'HostSessionHistoryPageError'
+  }
+}
+
 export interface HostSessionMessagesResponse {
   sessionKey: string
   harnessId: string
@@ -151,6 +198,7 @@ export interface HostSessionMessagesResponse {
   messages: HostSessionMessageRecord[]
   nextCursor: string | null
   hasMore: boolean
+  pageInfo?: HostSessionPageInfo
   deviceOnline: boolean
   transportId: string
 }
@@ -159,6 +207,7 @@ export interface CachedHostSessionMessages {
   messages: HostSessionMessageRecord[]
   nextCursor: string | null
   updatedAt: number
+  uncertainMessageKeys?: string[]
 }
 
 const memoryCache = new Map<string, CachedHostSessionMessages>()
@@ -178,6 +227,7 @@ function readStorageMap(): Map<string, CachedHostSessionMessages> {
         messages: entry.messages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION),
         nextCursor: typeof entry.nextCursor === 'string' ? entry.nextCursor : null,
         updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
+        ...(Array.isArray(entry.uncertainMessageKeys) ? { uncertainMessageKeys: entry.uncertainMessageKeys.filter((value): value is string => typeof value === 'string') } : {}),
       })
     }
   } catch {
@@ -248,6 +298,7 @@ export function readCachedHostSessionMessages(sessionKey: string): CachedHostSes
     messages: [...entry.messages],
     nextCursor: entry.nextCursor,
     updatedAt: entry.updatedAt,
+    ...(entry.uncertainMessageKeys ? { uncertainMessageKeys: [...entry.uncertainMessageKeys] } : {}),
   }
 }
 
@@ -256,15 +307,19 @@ export function writeCachedHostSessionMessages(
   messages: readonly HostSessionMessageRecord[],
   nextCursor: string | null,
   now = Date.now(),
+  uncertainMessageKeys: readonly string[] = [],
 ): CachedHostSessionMessages {
   const key = sessionKey.trim()
   const bounded = messages.length > HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION
     ? messages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION)
     : [...messages]
+  const boundedIds = new Set(bounded.map((message) => message.key))
+  const uncertain = uncertainMessageKeys.filter((key) => boundedIds.has(key))
   const entry: CachedHostSessionMessages = {
     messages: bounded,
     nextCursor: typeof nextCursor === 'string' && nextCursor.trim() ? nextCursor.trim() : null,
     updatedAt: now,
+    ...(uncertain.length ? { uncertainMessageKeys: [...new Set(uncertain)] } : {}),
   }
   if (!key) return entry
   const map = readStorageMap()
@@ -396,6 +451,120 @@ export async function listHostSessions(
 ): Promise<HostSessionCatalogEntry[]> {
   const payload = await listHostSessionsCatalog(gatewayOrigin, session, podBaseUrl, filter, signal)
   return payload.sessions
+}
+
+export interface PromoteHostSessionOptions {
+  model?: string
+  waitMs?: number
+  align?: boolean
+  mode?: 'resume' | 'takeover' | 'fork'
+}
+
+export interface HostSessionSuperAgentMutationResult {
+  ok: boolean
+  superagent: HostSessionSuperAgentState | null
+  alignment?: {
+    status?: string
+    queued?: boolean
+    error?: string
+    message?: string
+    replyText?: string
+  } | null
+}
+
+function parseSuperAgentState(raw: unknown): HostSessionSuperAgentState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const status = record.status === 'demoted' ? 'demoted' : record.status === 'promoted' ? 'promoted' : null
+  if (!status) return null
+  const alignmentStatus = (
+    record.alignmentStatus === 'aligned'
+    || record.alignmentStatus === 'queued'
+    || record.alignmentStatus === 'failed'
+    || record.alignmentStatus === 'pending'
+  )
+    ? record.alignmentStatus
+    : 'pending'
+  return {
+    ...(typeof record.resourceId === 'string' ? { resourceId: record.resourceId } : {}),
+    ...(typeof record.sessionKey === 'string' ? { sessionKey: record.sessionKey } : {}),
+    ...(record.role === 'superagent' ? { role: 'superagent' as const } : {}),
+    status,
+    alignmentStatus,
+    ...(typeof record.authorityRoot === 'string' ? { authorityRoot: record.authorityRoot } : {}),
+    ...(typeof record.roadmapUrl === 'string' ? { roadmapUrl: record.roadmapUrl } : {}),
+    ...(typeof record.agentsDocUrl === 'string' ? { agentsDocUrl: record.agentsDocUrl } : {}),
+    ...(typeof record.skillsChecksum === 'string' ? { skillsChecksum: record.skillsChecksum } : {}),
+    ...(typeof record.alignmentError === 'string' ? { alignmentError: record.alignmentError } : {}),
+    ...(typeof record.promotedAt === 'string' ? { promotedAt: record.promotedAt } : {}),
+    ...(typeof record.lastAlignedAt === 'string' ? { lastAlignedAt: record.lastAlignedAt } : {}),
+    ...(typeof record.demotedAt === 'string' ? { demotedAt: record.demotedAt } : {}),
+    ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {}),
+  }
+}
+
+export async function promoteHostSession(
+  gatewayOrigin: string,
+  session: Pick<Session, 'fetch'>,
+  podBaseUrl: string,
+  sessionKey: string,
+  options: PromoteHostSessionOptions = {},
+): Promise<HostSessionSuperAgentMutationResult> {
+  const url = `${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/promote`
+  const response = await session.fetch(url, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Xpod-Pod-Url': podBaseUrl,
+    },
+    body: JSON.stringify(options),
+  })
+  const payload = await readJsonPayload(response)
+  if (!response.ok) {
+    const message = typeof payload?.message === 'string'
+      ? payload.message
+      : typeof payload?.error === 'string'
+        ? payload.error
+        : `HTTP ${response.status}`
+    throw new Error(`晋升 SuperAgent 失败（${message}）。`)
+  }
+  return {
+    ok: payload?.ok === true,
+    superagent: parseSuperAgentState(payload?.superagent ?? payload?.binding),
+    alignment: (payload?.alignment && typeof payload.alignment === 'object' && !Array.isArray(payload.alignment))
+      ? payload.alignment as HostSessionSuperAgentMutationResult['alignment']
+      : null,
+  }
+}
+
+export async function demoteHostSession(
+  gatewayOrigin: string,
+  session: Pick<Session, 'fetch'>,
+  podBaseUrl: string,
+  sessionKey: string,
+): Promise<HostSessionSuperAgentMutationResult> {
+  const url = `${normalizeGatewayOrigin(gatewayOrigin)}/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/demote`
+  const response = await session.fetch(url, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'X-Xpod-Pod-Url': podBaseUrl,
+    },
+  })
+  const payload = await readJsonPayload(response)
+  if (!response.ok) {
+    const message = typeof payload?.message === 'string'
+      ? payload.message
+      : typeof payload?.error === 'string'
+        ? payload.error
+        : `HTTP ${response.status}`
+    throw new Error(`取消晋升失败（${message}）。`)
+  }
+  return {
+    ok: payload?.ok !== false,
+    superagent: parseSuperAgentState(payload?.superagent ?? payload?.binding),
+  }
 }
 
 function readStartErrorFields(payload: Record<string, unknown> | null): { code?: string; message?: string } {
@@ -570,6 +739,7 @@ export async function readHostSessionMessages(
   sessionKey: string,
   options: {
     after?: string | null
+    page?: HostSessionPageRequest
     limit?: number
     signal?: AbortSignal
     deviceId?: string
@@ -584,9 +754,28 @@ export async function readHostSessionMessages(
   const limit = options.limit ?? DEFAULT_HOST_SESSION_MESSAGES_LIMIT
   const normalizedLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined
   const afterCursor = options.after?.trim() || undefined
+  const page = options.page
+  if (page && (afterCursor || (page.mode === 'latest' && 'cursor' in page)
+    || (page.mode !== 'latest' && !page.cursor?.trim())
+    || !['latest', 'before', 'after'].includes(page.mode))) {
+    throw new Error('无效的宿主机会话分页请求。')
+  }
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   const router = options.transportRouter ?? defaultHostSessionTransportRouter
   const canUseTypedRpc = Boolean(options.harnessId?.trim() && options.nativeSessionId?.trim())
-  const { response, mode, transportId: routerTransportId } = await router.request(
+  const controller = page ? new AbortController() : null
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let abortListener: (() => void) | undefined
+  const cancelled = controller ? new Promise<never>((_resolve, reject) => {
+    abortListener = () => { controller.abort(); reject(new DOMException('Aborted', 'AbortError')) }
+    if (options.signal?.aborted) abortListener()
+    else options.signal?.addEventListener('abort', abortListener, { once: true })
+    timeout = setTimeout(() => {
+      controller.abort()
+      reject(new Error('读取宿主机消息超时，请稍后重试。'))
+    }, HOST_SESSION_PAGE_TIMEOUT_MS)
+  }) : null
+  const request = router.request(
     {
       deviceId: options.deviceId?.trim() || '',
       webrtcSupported: options.webrtcSupported === true,
@@ -599,7 +788,8 @@ export async function readHostSessionMessages(
       method: 'GET',
       path: `/api/host-sessions/${encodeURIComponent(sessionKey.trim())}/messages`,
       query: {
-        after: afterCursor,
+        after: page ? undefined : afterCursor,
+        ...(page ? { page: page.mode, cursor: page.mode === 'latest' ? undefined : page.cursor } : {}),
         limit: normalizedLimit !== undefined ? String(normalizedLimit) : undefined,
       },
       ...(canUseTypedRpc
@@ -608,18 +798,34 @@ export async function readHostSessionMessages(
             payload: {
               harnessId: options.harnessId!.trim(),
               nativeSessionId: options.nativeSessionId!.trim(),
-              ...(afterCursor ? { afterCursor } : {}),
+              ...(page ? { page } : afterCursor ? { afterCursor } : {}),
               ...(normalizedLimit !== undefined ? { limit: normalizedLimit } : {}),
             },
           }
         : {}),
-      signal: options.signal,
+      signal: controller?.signal ?? options.signal,
     },
   )
+  let result: Awaited<typeof request>
+  try {
+    result = await (cancelled ? Promise.race([request, cancelled]) : request)
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout)
+    if (abortListener) options.signal?.removeEventListener('abort', abortListener)
+  }
+  const { response, mode, transportId: routerTransportId } = result
   options.onTransportMode?.(mode)
   const payload = response.body && typeof response.body === 'object' && !Array.isArray(response.body)
     ? response.body as Record<string, unknown>
     : null
+  const code = typeof payload?.error === 'string' ? payload.error
+    : payload?.error && typeof payload.error === 'object' && 'code' in payload.error && typeof payload.error.code === 'string'
+      ? payload.error.code : typeof payload?.code === 'string' ? payload.code : undefined
+  if (page && code === 'unsupported_pagination') throw new HostSessionPaginationUnsupportedError()
+  if (page && code && ['invalid_request', 'cursor_invalid', 'history_unavailable', 'scan_limit_exceeded'].includes(code)) {
+    const message = typeof payload?.message === 'string' ? payload.message : `读取宿主机历史失败（${code}）。`
+    throw new HostSessionHistoryPageError(code, message)
+  }
   if (response.status === 503 || payload?.error === 'device_offline') {
     throw new HostSessionOfflineError()
   }
@@ -643,6 +849,44 @@ export async function readHostSessionMessages(
     }))
     .filter((entry) => entry.key.length > 0)
 
+
+  const rawPageInfo = payload?.pageInfo
+  let pageInfo: HostSessionPageInfo | undefined
+  if (page) {
+    if (!rawPageInfo || typeof rawPageInfo !== 'object' || Array.isArray(rawPageInfo)) {
+      throw new HostSessionPaginationUnsupportedError(messages)
+    }
+    const info = rawPageInfo as Record<string, unknown>
+    const cursorValid = (value: unknown) => value === null || (typeof value === 'string' && value.trim().length > 0)
+    if (info.version !== 1 || !cursorValid(info.oldestCursor) || !cursorValid(info.newestCursor)
+      || typeof info.hasOlder !== 'boolean' || typeof info.hasNewer !== 'boolean'
+      || (info.uncertainMirrors !== undefined && typeof info.uncertainMirrors !== 'boolean')) {
+      throw new HostSessionPaginationUnsupportedError(messages)
+    }
+    if ((page.mode !== 'after' && info.hasOlder && !info.oldestCursor) || (info.hasNewer && !info.newestCursor)
+      || (messages.length > 0 && (!info.oldestCursor || !info.newestCursor))) {
+      throw new HostSessionHistoryPageError('history_invalid_response', '宿主机分页响应不完整，请稍后重试。')
+    }
+    pageInfo = info as unknown as HostSessionPageInfo
+  }
+
+  if (page) {
+    if (normalizedLimit !== undefined && messages.length > normalizedLimit) {
+      throw new HostSessionHistoryPageError('history_invalid_response', '宿主机返回的分页超过请求上限。')
+    }
+    const seen = new Map<string, HostSessionMessageRecord>()
+    for (const message of messages) {
+      const previous = seen.get(message.key)
+      if (previous && (previous.role !== message.role || previous.content !== message.content
+        || previous.createdAt !== message.createdAt || previous.senderName !== message.senderName)) {
+        throw new HostSessionHistoryPageError('history_invalid_response', '宿主机返回了冲突的消息标识，请稍后重试。')
+      }
+      seen.set(message.key, message)
+    }
+  }
+
+
+
   return {
     sessionKey: typeof payload?.sessionKey === 'string' ? payload.sessionKey : sessionKey,
     harnessId: typeof payload?.harnessId === 'string' ? payload.harnessId : '',
@@ -652,6 +896,7 @@ export async function readHostSessionMessages(
     messages,
     nextCursor: typeof payload?.nextCursor === 'string' && payload.nextCursor.trim() ? payload.nextCursor.trim() : null,
     hasMore: payload?.hasMore === true,
+    ...(pageInfo ? { pageInfo } : {}),
     deviceOnline: payload?.deviceOnline !== false,
     transportId: typeof payload?.transportId === 'string' && payload.transportId ? payload.transportId : routerTransportId,
   }
@@ -697,6 +942,7 @@ function buildCatalogProtocolMetadata(entry: HostSessionCatalogEntry, existingMe
         deviceOnline: entry.deviceOnline,
         ...(entry.webrtcSupported !== undefined ? { webrtcSupported: entry.webrtcSupported } : {}),
         ...(entry.directBaseUrl?.trim() ? { directBaseUrl: entry.directBaseUrl.trim() } : {}),
+        ...(entry.superagent ? { superagent: entry.superagent } : {}),
         status: entry.status,
         sessionStatus: entry.sessionStatus ?? entry.status,
         resumable: entry.resumable,

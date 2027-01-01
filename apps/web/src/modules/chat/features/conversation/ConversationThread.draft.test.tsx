@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
 import { loadChatDraft, saveChatDraft } from '../../draft-store'
+import type { HostDraftIdentity } from './host-draft-scope'
+import { webcrypto } from 'node:crypto'
 import type { PendingComposerDraft } from '../../domain/conversation-workbench'
 
 vi.mock('../../store', () => ({
@@ -26,6 +28,7 @@ function Harness({
   pendingComposerDraft = null,
   onComposerDraftApplied = () => undefined,
   sendDisabled = false,
+  hostDraftIdentity,
 }: {
   draftAccountScope?: string
   chatId?: string
@@ -33,11 +36,13 @@ function Harness({
   pendingComposerDraft?: PendingComposerDraft | null
   onComposerDraftApplied?: (draft: PendingComposerDraft) => void
   sendDisabled?: boolean
+  hostDraftIdentity?: HostDraftIdentity
 }) {
   const runtime = useLocalRuntime({ run: runSpy })
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ConversationThread
+        hostDraftIdentity={hostDraftIdentity}
         chatId={chatId}
         threadId={threadId}
         draftAccountScope={draftAccountScope}
@@ -62,6 +67,30 @@ describe('ConversationThread local draft', () => {
     Element.prototype.scrollIntoView ??= (() => undefined) as never
     window.localStorage.clear()
     runSpy.mockClear()
+  })
+
+  it('preserves canonical old drafts and does not expose them to another host identity', async () => {
+    Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
+    const identity = { podBaseUrl: 'https://pod.example', deviceId: 'device', harnessId: 'codex', nativeSessionId: 'native', sessionKey: 'hs_b620e8fd0e6d2051a26e' }
+    const thread = identity.sessionKey
+    saveChatDraft({ accountScope: 'acct', chatId: 'chat-1', threadId: thread }, '旧宿主草稿')
+    const first = render(<Harness threadId={thread} hostDraftIdentity={identity} />)
+    await waitFor(() => expect(composer().value).toBe('旧宿主草稿'))
+    first.rerender(<Harness threadId={thread} hostDraftIdentity={{ ...identity, harnessId: 'other' }} />)
+    await waitFor(() => expect(composer().value).toBe(''))
+    expect(screen.getByText('存在身份无法确认的旧草稿，请在原设备查看。')).toBeTruthy()
+    expect(loadChatDraft({ accountScope: 'acct', chatId: 'chat-1', threadId: thread })).toBe('旧宿主草稿')
+    first.rerender(<Harness threadId={thread} hostDraftIdentity={identity} />)
+    await waitFor(() => expect(composer().value).toBe('旧宿主草稿'))
+  })
+
+  it('clears in-memory input when two incomplete host identities change', async () => {
+    const identity = { podBaseUrl: 'https://pod.example', deviceId: null, harnessId: null, nativeSessionId: null, sessionKey: 'a' }
+    const mounted = render(<Harness hostDraftIdentity={identity} />)
+    await waitFor(() => expect(composer().disabled).toBe(false))
+    fireEvent.change(composer(), { target: { value: '仅属于会话 A' } })
+    mounted.rerender(<Harness hostDraftIdentity={{ ...identity, sessionKey: 'b' }} />)
+    await waitFor(() => expect(composer().value).toBe(''))
   })
 
   it('restores an unsent plain-text draft after leaving to the chat list and reopening', async () => {

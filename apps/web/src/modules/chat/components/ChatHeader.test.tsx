@@ -1085,4 +1085,93 @@ describe('ChatHeader', () => {
       Object.defineProperty(window, 'matchMedia', { writable: true, value: previousMatchMedia })
     }
   })
+
+  it('shows SuperAgent promotion control only on host harness sessions, never on __secretary__ or custom assistants', () => {
+    // 1. Built-in LinX Assistant (__secretary__): natively SuperAgent, NO promote button.
+    mockUseChatList.mockReturnValue({
+      data: [{ id: 'chat/__secretary__', title: 'LinX 助手', metadata: { agentId: 'agents/__secretary__/' } }],
+    })
+    mockUseThreadList.mockReturnValue({ data: [{ id: 'thread-sec', title: '默认对话' }] })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat/__secretary__',
+      selectedThreadId: 'thread-sec',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    const { rerender } = render(<ChatHeader />)
+    expect(screen.queryByTestId('host-session-promote-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('host-session-superagent-control')).not.toBeInTheDocument()
+
+    // 2. Custom user assistant ("我的 AI"): does NOT participate in promotion.
+    mockUseChatList.mockReturnValue({
+      data: [{ id: 'chat/custom-ai', title: '我的写作助手', metadata: { agentId: 'agents/custom-ai/' } }],
+    })
+    mockUseThreadList.mockReturnValue({ data: [{ id: 'thread-custom', title: '草稿' }] })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat/custom-ai',
+      selectedThreadId: 'thread-custom',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    rerender(<ChatHeader />)
+    expect(screen.queryByTestId('host-session-promote-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('host-session-superagent-control')).not.toBeInTheDocument()
+
+    // 3. Resumable host harness session: shows enabled promote button.
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'chat-worker',
+        title: 'Codex',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker', harnessId: 'codex' } } },
+      }],
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_codex_1',
+        title: 'SuperAgent 运维',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', sessionKey: 'hs_codex_1', resumable: true } } },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: 'hs_codex_1',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    rerender(<ChatHeader />)
+    expect(screen.getByTestId('host-session-promote-button')).not.toBeDisabled()
+
+    // 4. Read-only host harness session: shows disabled promote button.
+    mockUseThreadList.mockReturnValue({
+      data: [{
+        id: 'hs_agy_desktop',
+        title: 'Desktop App',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', sessionKey: 'hs_agy_desktop', resumable: false } } },
+      }],
+    })
+    mockUseChatStore.mockImplementation((selector: (state: unknown) => unknown) => selector({
+      selectedChatId: 'chat-worker',
+      selectedThreadId: 'hs_agy_desktop',
+      selectChat: mockSelectChat,
+      selectThread: mockSelectThread,
+      showRightSidebar: false,
+      toggleRightSidebar: mockToggleRightSidebar,
+      requestInviteLinks: mockRequestInviteLinks,
+      executionConditionsRequest: conditionsRequest,
+    }))
+    rerender(<ChatHeader />)
+    expect(screen.getByTestId('host-session-promote-button')).toBeDisabled()
+  })
 })

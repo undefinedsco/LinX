@@ -6,7 +6,6 @@ import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 import type { LocalConversationApi } from '../../services/chatkit-local/fetch-handler'
 import {
-  HOST_SESSION_OFFLINE_CACHE_NOTICE,
   clearHostSessionMessagesCacheForTests,
 } from '../../data/host-session-api'
 import {
@@ -326,6 +325,7 @@ describe('createHostHarnessConversation', () => {
         ],
         nextCursor: 'cur-2',
         hasMore: false,
+        pageInfo: { version: 1, oldestCursor: 'cur-1', newestCursor: 'cur-2', hasOlder: false, hasNewer: false },
         deviceOnline: true,
         transportId: 't1',
       }, 200))
@@ -346,10 +346,13 @@ describe('createHostHarnessConversation', () => {
     expect(liveLoaded.items).toHaveLength(2)
     expect(onOfflineNotice).toHaveBeenLastCalledWith(null)
 
+    const unsubscribe = conversation.subscribe?.(() => undefined)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.waitFor(() => expect(onOfflineNotice).toHaveBeenLastCalledWith('读取新消息失败，已显示的消息仍保留，稍后将重试。'))
     const offlineLoaded = await conversation.load(THREAD_ID, 'chat-1')
     expect(offlineLoaded.items).toHaveLength(2)
-    expect(onOfflineNotice).toHaveBeenLastCalledWith(HOST_SESSION_OFFLINE_CACHE_NOTICE)
     expect(base.load).not.toHaveBeenCalled()
+    unsubscribe?.()
   })
 
   it('polls incrementally every 3s with cursor dedupe, pauses when hidden, refreshes on visible, and aborts on unsubscribe', async () => {
@@ -374,6 +377,7 @@ describe('createHostHarnessConversation', () => {
           messages: [{ key: 'm1', role: 'user', content: 'start', createdAt: '2026-12-30T01:00:00.000Z' }],
           nextCursor: 'c1',
           hasMore: false,
+          pageInfo: { version: 1, oldestCursor: 'c1', newestCursor: 'c1', hasOlder: false, hasNewer: false },
           deviceOnline: true,
           transportId: 't1',
         }, 200))
@@ -389,6 +393,7 @@ describe('createHostHarnessConversation', () => {
           ],
           nextCursor: 'c2',
           hasMore: false,
+          pageInfo: { version: 1, oldestCursor: 'c1', newestCursor: 'c2', hasOlder: false, hasNewer: false },
           deviceOnline: true,
           transportId: 't1',
         }, 200))
@@ -417,7 +422,7 @@ describe('createHostHarnessConversation', () => {
       visibilityState = 'visible'
       document.dispatchEvent(new Event('visibilitychange'))
       await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1))
-      expect(String(fetchMock.mock.calls[1]?.[0])).toContain('after=c1')
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain('page=after&cursor=c1')
 
       // Next 3s interval fires and gets aborted cleanly on unsubscribe.
       await vi.advanceTimersByTimeAsync(3_000)

@@ -4,11 +4,11 @@ import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
 import { resolveXpodApiOrigin } from '@/modules/tasks/xpod-tasks-client'
 import { isActiveHostSessionStatus, parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
 import {
-  HOST_SESSION_OFFLINE_CACHE_NOTICE,
+  HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION,
   HostSessionNotFoundError,
-  HostSessionOfflineError,
+  HostSessionHistoryPageError,
+  HostSessionPaginationUnsupportedError,
   HostSessionStartError,
-  mergeHostSessionMessages,
   readCachedHostSessionMessages,
   readHostSessionMessages,
   startHostSession,
@@ -170,6 +170,8 @@ export interface HostHarnessConversationOptions {
   deviceId?: string | null
   harnessId?: string | null
   nativeSessionId?: string | null
+  /** False when a compatibility value stands in for an unknown native ID. */
+  cacheIdentityVerified?: boolean
   cwd?: string | null
   webrtcSupported?: boolean
   directBaseUrl?: string | null
@@ -207,7 +209,18 @@ export interface HostHarnessConversationOptions {
   }) => void
 }
 
+export interface HostHistoryPageState {
+  hasOlder: boolean
+  isLoadingOlder: boolean
+  error: string | null
+  isLatestVerified: boolean
+  uncertainMirrors: boolean
+}
+
 export interface HostHarnessConversationApi extends LocalConversationApi {
+  loadOlder: () => Promise<void>
+  getHistoryPageState: () => HostHistoryPageState
+  retryHistory: () => Promise<void>
   continueWithMode: (
     prompt: string,
     mode: HostHarnessContinuationMode,
@@ -662,21 +675,73 @@ export function createHostHarnessConversation(
   } = options
 
   const effectiveSessionKey = (sessionKey?.trim() || threadId).trim()
+  let initialized = false
   let legacyPodOnly = false
-  let hasSyncedLive = false
+  let tailStalled = false
+  let retryMode: 'latest' | 'older' | 'tail' = 'latest'
+  const tailCursors = new Set<string>()
+  const uncertainKeys = new Set<string>()
+  let unsupported = false
+  let hydrated = false
   let inMemoryMessages: HostSessionMessageRecord[] = []
-  let inMemoryCursor: string | null = null
+  let oldestCursor: string | null = null
+  let newestCursor: string | null = null
+  let pageState: HostHistoryPageState = { hasOlder: false, isLoadingOlder: false, error: null, isLatestVerified: false, uncertainMirrors: false }
+  const accountWebId = session.info?.webId?.trim() || ''
+  const cacheKey = options.cacheIdentityVerified !== false && accountWebId && podBaseUrl && options.deviceId?.trim() && options.harnessId?.trim() && options.nativeSessionId?.trim() && effectiveSessionKey
+    ? JSON.stringify([accountWebId, podBaseUrl, options.deviceId.trim(), options.harnessId.trim(), options.nativeSessionId.trim(), effectiveSessionKey]) : ''
   const listeners = new Set<() => void>()
+  const controllers = new Set<AbortController>()
+  const olderCursors = new Set<string>()
+  let initialRead: Promise<void> | null = null
+  let olderRead: Promise<void> | null = null
+  let pollRead: Promise<boolean> | null = null
   let pollTimer: ReturnType<typeof setInterval> | null = null
-  let activePollController: AbortController | null = null
   let visibilityListener: (() => void) | null = null
 
   function hydrateFromCache(): void {
-    if (inMemoryMessages.length > 0 || inMemoryCursor !== null) return
-    const cached = readCachedHostSessionMessages(effectiveSessionKey)
-    if (!cached) return
-    inMemoryMessages = cached.messages
-    inMemoryCursor = cached.nextCursor
+    if (hydrated) return
+    hydrated = true
+    const cached = readCachedHostSessionMessages(cacheKey)
+    if (cached) {
+      inMemoryMessages = cached.messages
+      for (const key of cached.uncertainMessageKeys ?? []) uncertainKeys.add(key)
+      if (uncertainKeys.size > 0) setPageState({ uncertainMirrors: true })
+      onOfflineNotice?.('正在确认最新消息，当前显示本机缓存。')
+    }
+  }
+
+  function mergeVisible(incoming: readonly HostSessionMessageRecord[], prepend: boolean): boolean {
+    const old = inMemoryMessages
+    const preferredById = new Map((prepend ? old : incoming).map((message) => [message.key, message]))
+    const combined = prepend ? [...incoming, ...old] : [...old, ...incoming]
+    const seen = new Set<string>()
+    inMemoryMessages = combined.filter((message) => {
+      if (!message.key || seen.has(message.key)) return false
+      seen.add(message.key)
+      return true
+    }).map((message) => preferredById.get(message.key) ?? message)
+    return old.length !== inMemoryMessages.length || old.some((message, index) => {
+      const current = inMemoryMessages[index]
+      return !current || current.key !== message.key || current.content !== message.content
+        || current.role !== message.role || current.createdAt !== message.createdAt || current.senderName !== message.senderName
+    })
+  }
+
+  function rememberUncertain(messages: readonly HostSessionMessageRecord[], uncertain: boolean | undefined): void {
+    if (uncertain) for (const message of messages) uncertainKeys.add(message.key)
+  }
+
+  function persistVisible(): void {
+    writeCachedHostSessionMessages(cacheKey, inMemoryMessages, newestCursor, undefined, [...uncertainKeys])
+  }
+
+  function setPageState(update: Partial<HostHistoryPageState>): boolean {
+    const next = { ...pageState, ...update }
+    if (next.hasOlder === pageState.hasOlder && next.isLoadingOlder === pageState.isLoadingOlder && next.error === pageState.error && next.isLatestVerified === pageState.isLatestVerified && next.uncertainMirrors === pageState.uncertainMirrors) return false
+    pageState = next
+    notifySubscribers()
+    return true
   }
 
   function toLoadedConversation(requestedThreadId: string, messages: readonly HostSessionMessageRecord[]) {
@@ -730,98 +795,176 @@ export function createHostHarnessConversation(
     for (const listener of listeners) listener()
   }
 
+  function abortReads(): void {
+    for (const controller of controllers) controller.abort()
+    controllers.clear()
+    initialRead = null
+    olderRead = null
+    pollRead = null
+    if (pageState.isLoadingOlder) setPageState({ isLoadingOlder: false })
+  }
+
   function stopPolling(): void {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer)
-      pollTimer = null
-    }
-    if (activePollController) {
-      activePollController.abort()
-      activePollController = null
-    }
+    if (pollTimer !== null) clearInterval(pollTimer)
+    pollTimer = null
+    abortReads()
     if (visibilityListener && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityListener)
       visibilityListener = null
     }
   }
 
-  async function pollIncrementalOnce(): Promise<boolean> {
-    if (legacyPodOnly) return false
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false
-    hydrateFromCache()
-    let gatewayOrigin: string
-    try {
-      gatewayOrigin = resolveGatewayOrigin({
-        gatewayOrigin: options.gatewayOrigin,
-        podBaseUrl,
-        webId: session.info?.webId,
-        matrixAccess: options.matrixAccess,
-      })
-    } catch {
-      return false
-    }
-    activePollController?.abort()
+  async function readPage(page: { mode: 'latest' } | { mode: 'before' | 'after'; cursor: string }, signal: AbortSignal) {
+    const gatewayOrigin = resolveGatewayOrigin({ gatewayOrigin: options.gatewayOrigin, podBaseUrl,
+      webId: session.info?.webId, matrixAccess: options.matrixAccess })
+    return readHostSessionMessages(gatewayOrigin, session, podBaseUrl, effectiveSessionKey, {
+      page, limit: 50, signal, deviceId: options.deviceId?.trim() || undefined,
+      harnessId: options.harnessId?.trim() || undefined, nativeSessionId: options.nativeSessionId?.trim() || undefined,
+      webrtcSupported: options.webrtcSupported === true, directBaseUrl: options.directBaseUrl?.trim() || undefined,
+      transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
+      onTransportMode: (mode) => { if (!signal.aborted) options.onTransportModeChange?.(mode) },
+    })
+  }
+
+  function ensureLatest(): Promise<void> {
+    if (initialRead) return initialRead
     const controller = new AbortController()
-    activePollController = controller
-    try {
-      const response = await readHostSessionMessages(
-        gatewayOrigin,
-        session,
-        podBaseUrl,
-        effectiveSessionKey,
-        {
-          after: inMemoryCursor,
-          limit: 50,
-          signal: controller.signal,
-          deviceId: options.deviceId?.trim() || undefined,
-          harnessId: options.harnessId?.trim() || undefined,
-          nativeSessionId: options.nativeSessionId?.trim() || undefined,
-          webrtcSupported: options.webrtcSupported === true,
-          directBaseUrl: options.directBaseUrl?.trim() || undefined,
-          transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
-          onTransportMode: (mode) => options.onTransportModeChange?.(mode),
-        },
-      )
-      if (controller.signal.aborted) return false
-      const { messages, changed } = mergeHostSessionMessages(inMemoryMessages, response.messages)
-      const cursorChanged = response.nextCursor !== null && response.nextCursor !== inMemoryCursor
-      inMemoryMessages = messages
-      if (response.nextCursor !== null) inMemoryCursor = response.nextCursor
-      hasSyncedLive = true
-      onOfflineNotice?.(response.deviceOnline ? null : HOST_SESSION_OFFLINE_CACHE_NOTICE)
-      if (changed || cursorChanged) {
-        writeCachedHostSessionMessages(effectiveSessionKey, inMemoryMessages, inMemoryCursor)
+    controllers.add(controller)
+    const read = (async () => {
+      try {
+        const response = await readPage({ mode: 'latest' }, controller.signal)
+        if (controller.signal.aborted) return
+        const info = response.pageInfo!
+        const hadPreview = inMemoryMessages.length > 0
+        inMemoryMessages = []
+        uncertainKeys.clear()
+        rememberUncertain(response.messages, info.uncertainMirrors)
+        const changed = mergeVisible(response.messages, false) || hadPreview
+        oldestCursor = info.oldestCursor
+        newestCursor = info.newestCursor
+        olderCursors.clear()
+        if (oldestCursor) olderCursors.add(oldestCursor)
+        initialized = true
+        unsupported = false
+        persistVisible()
+        onOfflineNotice?.(response.deviceOnline ? null : '宿主机当前离线，已显示的消息可能未更新。')
+        const stateChanged = setPageState({ hasOlder: info.hasOlder, error: null, isLatestVerified: true, uncertainMirrors: uncertainKeys.size > 0 || info.uncertainMirrors === true })
+        if (changed && !stateChanged) notifySubscribers()
+      } catch (error) {
+        if (controller.signal.aborted) return
+        retryMode = 'latest'
+        if (error instanceof HostSessionPaginationUnsupportedError) {
+          unsupported = true
+          initialized = true
+          // A legacy response uses a different key space. Never mix it with
+          // a previously persisted v1 snapshot.
+          if (inMemoryMessages.length === 0) mergeVisible(error.legacyMessages.slice(-HOST_SESSION_CACHE_MAX_MESSAGES_PER_SESSION), false)
+          onOfflineNotice?.(error.message)
+          setPageState({ hasOlder: false, error: error.message, isLatestVerified: false })
+        } else {
+          if (error instanceof HostSessionNotFoundError) legacyPodOnly = true
+          if (error instanceof HostSessionHistoryPageError) unsupported = true
+          const message = error instanceof HostSessionHistoryPageError ? error.message : error instanceof HostSessionNotFoundError ? '宿主机会话暂不可用，已有记录可能不完整。' : inMemoryMessages.length > 0 && !pageState.isLatestVerified ? '读取最新消息失败，显示未验证的本机缓存，请重试。' : inMemoryMessages.length > 0 ? '读取最新消息失败，已显示的消息仍保留，请重试。' : '读取最新消息失败，暂无可验证的本机缓存，请重试。'
+          onOfflineNotice?.(message)
+          setPageState({ error: message })
+          if (!legacyPodOnly && inMemoryMessages.length === 0) throw error
+        }
+      } finally {
+        controllers.delete(controller)
       }
-      if (changed) notifySubscribers()
-      return changed
-    } catch (error) {
-      if (controller.signal.aborted) return false
-      if (error instanceof HostSessionNotFoundError) {
-        legacyPodOnly = true
-        stopPolling()
-        onOfflineNotice?.(null)
+    })()
+    initialRead = read
+    void read.finally(() => { if (initialRead === read) initialRead = null }).catch(() => undefined)
+    return read
+  }
+
+  function loadOlder(): Promise<void> {
+    if (olderRead) return olderRead
+    if (!initialized || unsupported || !pageState.hasOlder || !oldestCursor) return Promise.resolve()
+    const cursor = oldestCursor
+    const controller = new AbortController()
+    controllers.add(controller)
+    setPageState({ isLoadingOlder: true, error: null })
+    const read = (async () => {
+      try {
+        const response = await readPage({ mode: 'before', cursor }, controller.signal)
+        if (controller.signal.aborted) return
+        const info = response.pageInfo!
+        const next = info.oldestCursor
+        if ((info.hasOlder && (!next || olderCursors.has(next))) || (response.messages.length > 0 && next === cursor)) throw new Error('更早消息游标无进展，请重试。')
+        if (next && next !== cursor && olderCursors.has(next)) throw new Error('更早消息游标无进展，请重试。')
+        mergeVisible(response.messages, true)
+        rememberUncertain(response.messages, info.uncertainMirrors)
+        if (next) { oldestCursor = next; olderCursors.add(next) }
+        persistVisible()
+        setPageState({ hasOlder: info.hasOlder, error: null, uncertainMirrors: uncertainKeys.size > 0 || info.uncertainMirrors === true })
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          retryMode = 'older'
+          setPageState({ error: error instanceof HostSessionHistoryPageError || error instanceof HostSessionPaginationUnsupportedError || (error instanceof Error && error.message.startsWith('更早消息游标')) ? error.message : '读取更早消息失败，已显示的消息仍保留，请重试。' })
+        }
+      } finally {
+        controllers.delete(controller)
+        if (!controller.signal.aborted) setPageState({ isLoadingOlder: false })
+      }
+    })()
+    olderRead = read
+    void read.finally(() => { if (olderRead === read) olderRead = null })
+    return read
+  }
+
+  function pollIncrementalOnce(): Promise<boolean> {
+    if (pollRead) return pollRead
+    if (draftSession || unsupported || legacyPodOnly || tailStalled || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return Promise.resolve(false)
+    if (!initialized || !newestCursor) return ensureLatest().then(() => false, () => false)
+    const cursor = newestCursor
+    const controller = new AbortController()
+    controllers.add(controller)
+    const read = (async () => {
+      try {
+        const response = await readPage({ mode: 'after', cursor }, controller.signal)
+        if (controller.signal.aborted) return false
+        const info = response.pageInfo!
+        const next = info.newestCursor ?? cursor
+        if (((info.hasNewer || response.messages.length > 0) && next === cursor) || (info.hasNewer && tailCursors.size >= 256) || (next !== cursor && tailCursors.has(next))) {
+          tailStalled = true
+          throw new Error('新消息游标无进展，请稍后重试。')
+        }
+        const changed = mergeVisible(response.messages, false)
+        rememberUncertain(response.messages, info.uncertainMirrors)
+        newestCursor = next
+        if (info.hasNewer) { tailCursors.add(cursor); tailCursors.add(next) }
+        else tailCursors.clear()
+        if (changed || next !== cursor || info.uncertainMirrors) persistVisible()
+        onOfflineNotice?.(response.deviceOnline ? null : '宿主机当前离线，已显示的消息可能未更新。')
+        const stateChanged = info.uncertainMirrors === true && !pageState.uncertainMirrors
+          ? setPageState({ uncertainMirrors: true }) : false
+        if (changed && !stateChanged) notifySubscribers()
+        return changed
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          retryMode = 'tail'
+          if (error instanceof HostSessionPaginationUnsupportedError) unsupported = true
+          if (error instanceof HostSessionHistoryPageError || error instanceof HostSessionNotFoundError) tailStalled = true
+          const message = error instanceof HostSessionPaginationUnsupportedError || error instanceof HostSessionHistoryPageError ? error.message : error instanceof HostSessionNotFoundError ? '宿主机会话暂不可用，显示已有记录。' : '读取新消息失败，已显示的消息仍保留，稍后将重试。'
+          onOfflineNotice?.(message)
+          if (tailStalled || error instanceof HostSessionPaginationUnsupportedError) setPageState({ error: error instanceof HostSessionHistoryPageError || error instanceof HostSessionPaginationUnsupportedError || error instanceof HostSessionNotFoundError ? message : '新消息游标无进展，请稍后重试。' })
+        }
         return false
-      }
-      if (error instanceof HostSessionOfflineError) {
-        onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
-        return false
-      }
-      return false
-    } finally {
-      if (activePollController === controller) activePollController = null
-    }
+      } finally { controllers.delete(controller) }
+    })()
+    pollRead = read
+    void read.finally(() => { if (pollRead === read) pollRead = null })
+    return read
   }
 
   function startPollingIfNeeded(): void {
-    if (legacyPodOnly || pollTimer !== null || listeners.size === 0 || messagesPollIntervalMs <= 0) return
-    pollTimer = setInterval(() => {
-      void pollIncrementalOnce()
-    }, messagesPollIntervalMs)
+    if (draftSession || pollTimer !== null || listeners.size === 0 || messagesPollIntervalMs <= 0) return
+    pollTimer = setInterval(() => { void pollIncrementalOnce() }, messagesPollIntervalMs)
     if (typeof document !== 'undefined' && !visibilityListener) {
       visibilityListener = () => {
-        if (document.visibilityState === 'visible') {
-          void pollIncrementalOnce()
-        }
+        if (document.visibilityState === 'visible') void pollIncrementalOnce()
+        else abortReads()
       }
       document.addEventListener('visibilitychange', visibilityListener)
     }
@@ -967,7 +1110,7 @@ export function createHostHarnessConversation(
 
       if (finalSessionKey) {
         const nowIso = new Date().toISOString()
-        writeCachedHostSessionMessages(finalSessionKey, [
+        writeCachedHostSessionMessages(accountWebId && podBaseUrl && draftSession.deviceId && draftSession.harnessId && finalNativeSessionId ? JSON.stringify([accountWebId, podBaseUrl, draftSession.deviceId, draftSession.harnessId, finalNativeSessionId, finalSessionKey]) : '', [
           { key: `draft-user-${Date.now()}`, role: 'user', content: prompt, createdAt: nowIso },
           ...(finalReplyText
             ? [{ key: `draft-assistant-${Date.now()}`, role: 'assistant' as const, content: finalReplyText, createdAt: nowIso, senderName: draftSession.harnessName }]
@@ -1198,66 +1341,34 @@ export function createHostHarnessConversation(
         if (listeners.size === 0) stopPolling()
       }
     },
+    loadOlder,
+    getHistoryPageState: () => pageState,
+    async retryHistory() {
+      if (retryMode === 'older') return loadOlder()
+      tailStalled = false
+      tailCursors.clear()
+      if (retryMode === 'latest' || !initialized) {
+        legacyPodOnly = false
+        unsupported = false
+        initialized = false
+        await ensureLatest()
+      } else {
+        unsupported = false
+        await pollIncrementalOnce()
+      }
+    },
     async load(requestedThreadId, chatId) {
       if (draftSession) return toLoadedConversation(requestedThreadId, [])
       if (legacyPodOnly) return baseConversation.load(requestedThreadId, chatId)
       hydrateFromCache()
-      let gatewayOrigin: string
-      try {
-        gatewayOrigin = resolveGatewayOrigin({
-          gatewayOrigin: options.gatewayOrigin,
-          podBaseUrl,
-          webId: session.info?.webId,
-          matrixAccess: options.matrixAccess,
-        })
-      } catch {
-        return inMemoryMessages.length > 0
-          ? toLoadedConversation(requestedThreadId, inMemoryMessages)
-          : baseConversation.load(requestedThreadId, chatId)
+      if (!initialized && !unsupported) {
+        if (inMemoryMessages.length > 0) void ensureLatest()
+        else await ensureLatest()
       }
-      try {
-        const after = hasSyncedLive ? inMemoryCursor : (inMemoryCursor ?? undefined)
-        const response = await readHostSessionMessages(
-          gatewayOrigin,
-          session,
-          podBaseUrl,
-          effectiveSessionKey,
-          {
-            after,
-            limit: 50,
-            deviceId: options.deviceId?.trim() || undefined,
-            harnessId: options.harnessId?.trim() || undefined,
-            nativeSessionId: options.nativeSessionId?.trim() || undefined,
-            webrtcSupported: options.webrtcSupported === true,
-            directBaseUrl: options.directBaseUrl?.trim() || undefined,
-            transportRouter: options.transportRouter ?? defaultHostSessionTransportRouter,
-            onTransportMode: (mode) => options.onTransportModeChange?.(mode),
-          },
-        )
-        const { messages } = mergeHostSessionMessages(inMemoryMessages, response.messages)
-        inMemoryMessages = messages
-        if (response.nextCursor !== null) inMemoryCursor = response.nextCursor
-        hasSyncedLive = true
-        writeCachedHostSessionMessages(effectiveSessionKey, inMemoryMessages, inMemoryCursor)
-        onOfflineNotice?.(response.deviceOnline ? null : HOST_SESSION_OFFLINE_CACHE_NOTICE)
-        return toLoadedConversation(requestedThreadId, inMemoryMessages)
-      } catch (error) {
-        if (error instanceof HostSessionNotFoundError) {
-          legacyPodOnly = true
-          stopPolling()
-          onOfflineNotice?.(null)
-          return baseConversation.load(requestedThreadId, chatId)
-        }
-        if (error instanceof HostSessionOfflineError) {
-          onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
-          return toLoadedConversation(requestedThreadId, inMemoryMessages)
-        }
-        if (inMemoryMessages.length > 0) {
-          onOfflineNotice?.(HOST_SESSION_OFFLINE_CACHE_NOTICE)
-          return toLoadedConversation(requestedThreadId, inMemoryMessages)
-        }
+      if (legacyPodOnly || (unsupported && inMemoryMessages.length === 0) || (!initialized && inMemoryMessages.length === 0 && !initialRead)) {
         return baseConversation.load(requestedThreadId, chatId)
       }
+      return toLoadedConversation(requestedThreadId, inMemoryMessages)
     },
     resolveItemUri: (itemId) => baseConversation.resolveItemUri(itemId),
     uploadAttachment: async () => {

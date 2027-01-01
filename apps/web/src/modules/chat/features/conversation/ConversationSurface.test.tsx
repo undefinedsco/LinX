@@ -134,6 +134,8 @@ const conversationBackend = {
 
 import {
   HostHarnessContinuationError,
+  createHostHarnessConversation,
+  type HostHarnessConversationApi,
   type HostHarnessContinuationMode,
   type HostHarnessControlCapabilities,
 } from './host-harness-conversation'
@@ -150,6 +152,7 @@ const localRuntimeMock = {
   db: {},
   localFetch: { conversation: conversationBackend },
   conversation: conversationBackend,
+  hostHistory: null as HostHarnessConversationApi | null,
   isSharedRoom: false,
   isHostHarness: false,
   refreshHostHistory: vi.fn(async () => undefined),
@@ -208,6 +211,8 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     readChatHistoryCacheMock.mockClear()
     writeChatHistoryCacheMock.mockClear()
     localRuntimeMock.isHostHarness = false
+    localRuntimeMock.hostHistory = null
+    localRuntimeMock.conversation = conversationBackend
     localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
     localRuntimeMock.hostSessionOfflineNotice = null
@@ -777,6 +782,82 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       readChatHistoryCacheMock.mockImplementation(() => null)
       writeChatHistoryCacheMock.mockImplementation(() => undefined)
       localStorage.clear()
+    }
+  })
+
+  it('shows only the fully scoped host cache while latest is stalled', async () => {
+    const { clearHostSessionMessagesCacheForTests, writeCachedHostSessionMessages } = await import('../../data/host-session-api')
+    clearHostSessionMessagesCacheForTests()
+    const key = JSON.stringify([fakeSession.info.webId, 'https://fixture.invalid/', 'device', 'codex', 'native', 'cache-fixture'])
+    writeCachedHostSessionMessages(key, [{ key: 'scoped', role: 'assistant', content: 'cached phone reply', createdAt: '2026-01-01T00:00:00Z' }], null)
+    const unscoped = { threadUri: 'thread-1', loaded: { messages: [{ id: 'wrong', role: 'assistant', content: 'unscoped reply' }],
+      itemIdByUri: new Map(), makerByUri: new Map(), failedByUri: new Map(), cancelledUris: new Set(), feedbackByUri: new Map(), createdAtByUri: new Map(), alternates: [] } }
+    readChatHistoryCacheMock.mockImplementation((() => unscoped) as never)
+    const request = vi.fn(() => new Promise(() => undefined))
+    const history = createHostHarnessConversation({ baseConversation: conversationBackend as never, session: fakeSession,
+      threadId: 'thread-1', sessionKey: 'cache-fixture', deviceId: 'device', harnessId: 'codex', nativeSessionId: 'native', podBaseUrl: 'https://fixture.invalid/', gatewayOrigin: 'https://fixture.invalid',
+      transportRouter: { request } as never, messagesPollIntervalMs: 0 })
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.conversation = history as typeof conversationBackend
+    localRuntimeMock.hostHistory = history
+    const view = render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    try {
+      expect(await screen.findByText('cached phone reply')).toBeInTheDocument()
+      expect(screen.queryByText('unscoped reply')).not.toBeInTheDocument()
+      expect(screen.getByText('正在确认最新消息…')).toBeInTheDocument()
+      expect(runRequests).toHaveLength(0)
+    } finally {
+      view.unmount()
+      localRuntimeMock.conversation = conversationBackend
+      localRuntimeMock.hostHistory = null
+      readChatHistoryCacheMock.mockImplementation(() => null)
+      clearHostSessionMessagesCacheForTests()
+    }
+  })
+
+  it('shows the latest host page and loads an earlier page only on upward user input', async () => {
+    const { clearHostSessionMessagesCacheForTests } = await import('../../data/host-session-api')
+    clearHostSessionMessagesCacheForTests()
+    const makeMessages = (first: number, count: number) => Array.from({ length: count }, (_, n) => ({
+      key: `message-${first + n}`, role: 'assistant', content: `reply ${first + n}`,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, first + n)).toISOString(),
+    }))
+    const request = vi.fn(async (_target, input) => {
+      const isLatest = input.query.page === 'latest'
+      const body = isLatest
+        ? { messages: makeMessages(71, 50), pageInfo: { version: 1, oldestCursor: 'older-71', newestCursor: 'tail-120', hasOlder: true, hasNewer: false } }
+        : { messages: makeMessages(21, 50), pageInfo: { version: 1, oldestCursor: 'older-21', newestCursor: 'older-70', hasOlder: false, hasNewer: false } }
+      return { response: { status: 200, ok: true, body }, mode: 'relay', transportId: 'fixture' }
+    })
+    const history = createHostHarnessConversation({
+      baseConversation: conversationBackend as never, session: fakeSession, threadId: 'thread-1', sessionKey: 'phone-fixture',
+      podBaseUrl: 'https://fixture.invalid/', gatewayOrigin: 'https://fixture.invalid', transportRouter: { request } as never, messagesPollIntervalMs: 0,
+    })
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.conversation = history as typeof conversationBackend
+    localRuntimeMock.hostHistory = history
+    const view = render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    try {
+      expect(await screen.findByText('reply 120')).toBeInTheDocument()
+      expect(screen.getByText('reply 71')).toBeInTheDocument()
+      expect(screen.queryByText('reply 70')).not.toBeInTheDocument()
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(0)
+      const viewport = screen.getByTestId('history-viewport')
+      fireEvent.scroll(viewport)
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(0)
+      fireEvent.wheel(viewport, { deltaY: -40 })
+      expect(await screen.findByText('reply 70')).toBeInTheDocument()
+      expect(screen.getByText('reply 120')).toBeInTheDocument()
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(1)
+      expect(request.mock.calls.every(([, input]) => input.method === 'GET')).toBe(true)
+      expect(runRequests).toHaveLength(0)
+    } finally {
+      view.unmount()
+      localRuntimeMock.conversation = conversationBackend
+      localRuntimeMock.hostHistory = null
+      clearHostSessionMessagesCacheForTests()
     }
   })
 
