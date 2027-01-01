@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { approvalResource, type SolidDatabase } from '@undefineds.co/models'
 const state = vi.hoisted(() => ({ db: null as unknown, webId: 'https://owner.example/profile#me' }))
@@ -26,16 +26,31 @@ function makeDb() {
 }
 function row(id: string) { return { id, '@id': `https://owner.example/.data/approvals/${id}.ttl#${id}`, status:'pending', risk:'low',toolName:id,action:'synthetic.approve',target:'https://owner.example/resource',createdAt:new Date() } }
 function open() { return renderHook(()=>({ ...useInboxItems('pending'), ...useInboxVisibility() }), {wrapper: ({children}: any) => createElement(QueryClientProvider, {client:queryClient}, children)}) }
-const settle = async () => { await act(async () => { await new Promise(r=>setTimeout(r,50)) }) }
+const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(50) }) }
 async function warm(f: ReturnType<typeof makeDb>) { state.db=f.db; setInboxDatabaseGetter(()=>f.db); queryClient.setDefaultOptions({queries:{staleTime:300_000,retry:false}}); await approvalCollection.fetch(); }
-afterEach(()=>cleanup())
+afterEach(()=>{ cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 it('reads again by itself after a failed live subscription instead of keeping an old empty state', async()=>{
   vi.spyOn(console,'error').mockImplementation(()=>{})
   const f=makeDb(); await warm(f); f.failSubscription()
-  const view=open(); await settle()
-  expect(view.result.current.liveUnavailable).toBe(true)
-  f.rows.push(row('never-delivered'))
-  await waitFor(()=>expect(view.result.current.data.length).toBe(1),{timeout:8_000})
-  expect(f.channels.size).toBe(0)
+  vi.useFakeTimers()
+  let view: ReturnType<typeof open> | undefined
+  try {
+    view=open(); await settle()
+    expect(view.result.current.liveUnavailable).toBe(true)
+    const readsBefore=f.reads.length
+    f.rows.push(row('never-delivered'))
+    await act(async()=>{ await vi.advanceTimersByTimeAsync(3_900) })
+    expect(view.result.current.data.length).toBe(0)
+    expect(f.reads.length).toBe(readsBefore)
+    expect(f.channels.size).toBe(0)
+    await act(async()=>{ await vi.advanceTimersByTimeAsync(100); await vi.advanceTimersByTimeAsync(0) })
+    expect(f.reads.length).toBeGreaterThan(readsBefore)
+    expect(view.result.current.data.length).toBe(1)
+    expect(view.result.current.data[0]).toMatchObject({ id: 'approval:never-delivered' })
+    expect(f.channels.size).toBe(0)
+  } finally {
+    view?.unmount()
+    vi.useRealTimers()
+  }
 })
