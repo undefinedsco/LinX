@@ -149,3 +149,47 @@ export function sharedRoomTitleFromChat(chat: {
 }): string | null {
   return sharedRoomIndexFromChat({ id: '', metadata: chat.metadata }) ? (chat.title?.trim() || '群聊') : null
 }
+
+const PENDING_SHARED_ROOM_JOIN_KEY = 'linx:pending-shared-room-join:v1'
+
+/** Hand off a joined shared-room reference from `/invite/$token` when Pod collections are not yet hydrated. */
+export function setPendingSharedRoomJoin(reference: SharedRoomReference): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(PENDING_SHARED_ROOM_JOIN_KEY, JSON.stringify(reference))
+  } catch {
+    // Best-effort session handoff.
+  }
+}
+
+export function readPendingSharedRoomJoin(): SharedRoomReference | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_SHARED_ROOM_JOIN_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SharedRoomReference> | null
+    if (
+      !parsed
+      || typeof parsed.roomId !== 'string'
+      || typeof parsed.storageBinding !== 'string'
+      || typeof parsed.roomContainer !== 'string'
+      || typeof parsed.chatIri !== 'string'
+      || typeof parsed.threadIri !== 'string'
+      || typeof parsed.name !== 'string'
+    ) {
+      return null
+    }
+    return parsed as SharedRoomReference
+  } catch {
+    return null
+  }
+}
+
+export function clearPendingSharedRoomJoin(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(PENDING_SHARED_ROOM_JOIN_KEY)
+  } catch {
+    // Best-effort session handoff.
+  }
+}

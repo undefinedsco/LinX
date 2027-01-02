@@ -19,13 +19,42 @@ type PodResource = PodResourceSchema<any>
 
 export interface UseEntityOptions<T> {
   /** 数据更新时的回调（除了更新内部 state，还可以做额外操作如更新缓存） */
-  onUpdate?: (data: T) => void
+  onUpdate?: (data: T, iri: string) => void
   /** 实体被删除时的回调 */
   onDelete?: () => void
   /** 发生错误时的回调 */
   onError?: (error: Error) => void
   /** 是否启用（默认 true，设为 false 可暂停查询/订阅） */
   enabled?: boolean
+}
+
+interface EntityTarget {
+  db: unknown
+  resource: PodResource
+  iri: string
+}
+
+interface EntityState<T> {
+  data: T | null
+  isLoading: boolean
+  error: Error | null
+  target: EntityTarget | null
+}
+
+function matchesEntityTarget(
+  target: EntityTarget | null,
+  db: unknown,
+  resource: PodResource,
+  iri: string | null | undefined,
+): boolean {
+  return Boolean(
+    target &&
+    db &&
+    iri &&
+    target.db === db &&
+    target.resource === resource &&
+    target.iri === iri
+  )
 }
 
 export interface UseEntityResult<T> {
@@ -82,33 +111,82 @@ export function useEntity<TResource extends PodResource>(
   // 用 ref 保存 callbacks，避免 effect 依赖变化导致重复请求
   const callbacksRef = useRef({ onUpdate, onDelete, onError })
   callbacksRef.current = { onUpdate, onDelete, onError }
-  
-  const [data, setData] = useState<InferTableData<TResource> | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<Error | null>(null)
+
+  const requestIdRef = useRef(0)
+  const activeTargetRef = useRef<{
+    db: typeof db
+    resource: TResource
+    iri: string | null | undefined
+    enabled: boolean
+  }>({ db, resource, iri, enabled })
+  activeTargetRef.current = { db, resource, iri, enabled }
+
+  const [state, setState] = useState<EntityState<InferTableData<TResource>>>({
+    data: null,
+    isLoading: false,
+    error: null,
+    target: null,
+  })
 
   // Fetch 数据
   const fetchData = useCallback(async () => {
     if (!db || !iri || !enabled) return
-    
-    setIsLoading(true)
-    setError(null)
-    
+
+    const active = activeTargetRef.current
+    if (
+      active.db !== db ||
+      active.resource !== resource ||
+      active.iri !== iri ||
+      active.enabled !== true
+    ) {
+      return
+    }
+
+    const currentRequestId = ++requestIdRef.current
+    const target: EntityTarget = { db, resource, iri }
+    const isCurrentRequest = () => {
+      const currentActive = activeTargetRef.current
+      return (
+        requestIdRef.current === currentRequestId &&
+        currentActive.db === target.db &&
+        currentActive.resource === target.resource &&
+        currentActive.iri === target.iri &&
+        currentActive.enabled === true
+      )
+    }
+
+    setState((prev) => ({
+      data: matchesEntityTarget(prev.target, db, resource, iri) ? prev.data : null,
+      isLoading: true,
+      error: null,
+      target,
+    }))
+
     try {
       if (typeof (db as any).findByIri !== 'function') {
         throw new Error('Solid database is missing findByIri support.')
       }
       const result = await (db as any).findByIri(resource as any, iri)
-      setData(result)
+      if (!isCurrentRequest()) return
+      setState({
+        data: result,
+        isLoading: false,
+        error: null,
+        target,
+      })
       if (result) {
-        callbacksRef.current.onUpdate?.(result)
+        callbacksRef.current.onUpdate?.(result, iri)
       }
     } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err))
-      setError(error)
-      callbacksRef.current.onError?.(error)
-    } finally {
-      setIsLoading(false)
+      if (!isCurrentRequest()) return
+      const nextError = err instanceof Error ? err : new Error(String(err))
+      setState({
+        data: null,
+        isLoading: false,
+        error: nextError,
+        target,
+      })
+      callbacksRef.current.onError?.(nextError)
     }
   }, [db, resource, iri, enabled])
 
@@ -120,8 +198,13 @@ export function useEntity<TResource extends PodResource>(
   // 自动 fetch + 订阅
   useEffect(() => {
     if (!db || !iri || !enabled) {
-      setData(null)
-      setError(null)
+      requestIdRef.current += 1
+      setState({
+        data: null,
+        isLoading: false,
+        error: null,
+        target: null,
+      })
       return
     }
 
@@ -144,11 +227,17 @@ export function useEntity<TResource extends PodResource>(
     //   },
     // })
     // return () => unsubscribe()
-    
+
     return () => {
-      // cleanup placeholder
+      requestIdRef.current += 1
     }
   }, [db, resource, iri, enabled, fetchData])
 
-  return { data, isLoading, error, refresh }
+  const isTargetCurrent = enabled && matchesEntityTarget(state.target, db, resource, iri)
+  return {
+    data: isTargetCurrent ? state.data : null,
+    isLoading: isTargetCurrent ? state.isLoading : false,
+    error: isTargetCurrent ? state.error : null,
+    refresh,
+  }
 }

@@ -215,7 +215,7 @@ beforeEach(() => {
 const defaultProps = { paneId: 'list', appId: 'files' }
 
 describe('FilesListPane', () => {
-  it('renders folder back navigation and the current path', () => {
+  it('renders folder back navigation and clickable breadcrumbs below the fixed search bar', () => {
     useFilesStore.setState({
       selectedTreeNodeId: createContainerNodeId('https://pod.example/public/docs/'),
       selectedFileId: 'https://pod.example/public/docs/',
@@ -232,12 +232,49 @@ describe('FilesListPane', () => {
 
     render(<FilesListPane {...defaultProps} />)
 
-    expect(screen.getByLabelText('当前文件夹路径')).toHaveTextContent('/public/docs')
-    expect(screen.getByRole('button', { name: '返回上一级文件夹' })).toBeInTheDocument()
+    const toolbar = screen.getByLabelText('资源工具栏')
+    expect(toolbar).toHaveClass('h-12')
+    expect(within(toolbar).queryByRole('button', { name: '返回上一级文件夹' })).not.toBeInTheDocument()
+
+    const breadcrumbs = screen.getByRole('navigation', { name: '文件夹路径' })
+    expect(breadcrumbs).toBeInTheDocument()
+    expect(within(breadcrumbs).getByRole('button', { name: '返回上一级文件夹' })).toBeInTheDocument()
+    expect(within(breadcrumbs).getByRole('button', { name: '全部文件' })).toBeInTheDocument()
+    expect(within(breadcrumbs).getByRole('button', { name: 'public' })).toBeInTheDocument()
+    expect(within(breadcrumbs).getByText('docs')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('tree', { name: '文件资源树' })).toBeInTheDocument()
   })
 
-  it('returns to the previous folder from the list head', () => {
+  it('jumps directly to an ancestor breadcrumb, clears selectedFileId, and trims folderHistory', () => {
+    const publicNode = createContainerNodeId('https://pod.example/public/')
+    const docsNode = createContainerNodeId('https://pod.example/public/docs/')
+    const deepNode = createContainerNodeId('https://pod.example/public/docs/deep/')
+    useFilesStore.setState({
+      selectedTreeNodeId: deepNode,
+      selectedFileId: 'https://pod.example/public/docs/deep/note.md',
+      folderHistory: [
+        { treeNodeId: 'all', selectedFileId: null, scrollKey: null },
+        { treeNodeId: publicNode, selectedFileId: null, scrollKey: null },
+        { treeNodeId: docsNode, selectedFileId: null, scrollKey: null },
+      ],
+    })
+    mockUseSelectedFilesLocation.mockReturnValue({
+      kind: 'container',
+      containerUri: 'https://pod.example/public/docs/deep/',
+    })
+
+    render(<FilesListPane {...defaultProps} />)
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: '文件夹路径' })).getByRole('button', { name: 'public' }))
+
+    expect(useFilesStore.getState()).toMatchObject({
+      selectedTreeNodeId: publicNode,
+      selectedFileId: null,
+      folderHistory: [{ treeNodeId: 'all', selectedFileId: null, scrollKey: null }],
+    })
+  })
+
+  it('returns to the previous folder from the breadcrumb back button', () => {
     useFilesStore.setState({
       selectedTreeNodeId: createContainerNodeId('https://pod.example/public/docs/'),
       selectedFileId: 'https://pod.example/public/docs/',
@@ -282,7 +319,7 @@ describe('FilesListPane', () => {
     expect(screen.queryByText('/public/')).not.toBeInTheDocument()
   })
 
-  it('renders a compact tree explorer with folder navigation in the head', () => {
+  it('renders a compact tree explorer with folder navigation below the search bar', () => {
     useFilesStore.setState({
       selectedTreeNodeId: createContainerNodeId('https://pod.example/public/docs/'),
       selectedFileId: 'https://pod.example/public/docs/',
@@ -300,10 +337,47 @@ describe('FilesListPane', () => {
     render(<FilesListPane {...defaultProps} />)
 
     expect(screen.getByRole('button', { name: '返回上一级文件夹' })).toBeInTheDocument()
-    expect(screen.getByLabelText('当前文件夹路径')).toHaveTextContent('/public/docs')
+    expect(screen.getByRole('navigation', { name: '文件夹路径' })).toHaveTextContent('全部文件publicdocs')
     expect(screen.getByRole('tree', { name: '文件资源树' })).toBeInTheDocument()
     expect(screen.getByRole('treeitem', { name: 'public' })).toHaveAttribute('aria-level', '1')
     expect(screen.getByRole('treeitem', { name: 'README' }).className).toContain('h-7')
+  })
+
+  it('drills into a folder on single tap in compact mode without opening detail, while files open detail', async () => {
+    const onOpenCompactTree = vi.fn()
+    render(
+      <FilesListPane
+        {...defaultProps}
+        compact
+        onOpenCompactTree={onOpenCompactTree}
+        compactNavigation={<button type="button">切换</button>}
+      />,
+    )
+
+    const toolbar = screen.getByLabelText('资源工具栏')
+    // Search input must be the first child (no stray left icon button).
+    expect(toolbar.firstElementChild?.querySelector('input')).not.toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '浏览文件夹' })).not.toBeInTheDocument()
+    const addButton = within(toolbar).getByRole('button', { name: '添加' })
+    const moreButton = within(toolbar).getByRole('button', { name: '筛选和排序' })
+    // Unified ListPaneShell order: + button comes before trailing ⋯ menu.
+    expect(addButton.compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(toolbar).getByRole('button', { name: '切换' })).toBeInTheDocument()
+
+    // Compact folder tree entry lives inside the ⋯ menu.
+    fireEvent.pointerDown(moreButton)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '浏览文件夹' }))
+    expect(onOpenCompactTree).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('treeitem', { name: 'public' }))
+    expect(useFilesStore.getState()).toMatchObject({
+      selectedTreeNodeId: createContainerNodeId('https://pod.example/public/'),
+      selectedFileId: null,
+    })
+    expect(useFilesStore.getState().folderHistory).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('treeitem', { name: 'README' }))
+    expect(useFilesStore.getState().selectedFileId).toBe('https://pod.example/public/README.md')
   })
 
   it('expands folders inline and lazily without changing current detail', async () => {
@@ -354,7 +428,7 @@ describe('FilesListPane', () => {
 
     const toolbar = screen.getByLabelText('资源工具栏')
     expect(toolbar).toHaveClass('h-12')
-    expect(screen.queryByLabelText('当前文件夹路径')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '文件夹路径' })).not.toBeInTheDocument()
     expect(screen.queryByText('全部文件')).not.toBeInTheDocument()
 
     fireEvent.pointerDown(within(toolbar).getByRole('button', { name: '筛选和排序' }))

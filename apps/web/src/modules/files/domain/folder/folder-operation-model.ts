@@ -1,4 +1,10 @@
 import type { FilesEntry } from '../resource/resource-model'
+import {
+  WHITEBOARD_CANVAS_MIME_TYPE,
+  createEmptyWhiteboardCanvas,
+  normalizeWhiteboardCanvasFileName,
+  serializeWhiteboardCanvas,
+} from '../structured/structured-whiteboard-canvas'
 import { normalizeMarkdownFileName } from './folder-detail-model'
 import {
   buildFolderChildCopyName,
@@ -10,7 +16,7 @@ export type FolderChildOperation =
   | { type: 'rename'; child: FilesEntry; containerUri?: string; siblingEntries?: FilesEntry[] }
   | { type: 'copy' | 'move'; child: FilesEntry; containerUri?: string; siblingEntries?: FilesEntry[] }
   | { type: 'delete'; children: FilesEntry[]; containerUri?: string; siblingEntries?: FilesEntry[] }
-  | { type: 'create-folder' | 'create-markdown' }
+  | { type: 'create-folder' | 'create-markdown' | 'create-whiteboard' }
   | null
 
 export type FolderChildOperationState = {
@@ -39,6 +45,14 @@ export type FolderChildCreateMarkdownPlan = {
   resource: {
     uri: string
     mimeType: 'text/markdown'
+  }
+  content: string
+}
+
+export type FolderChildCreateWhiteboardPlan = {
+  resource: {
+    uri: string
+    mimeType: typeof WHITEBOARD_CANVAS_MIME_TYPE
   }
   content: string
 }
@@ -84,6 +98,12 @@ export type FolderChildOperationSubmitPlan =
     successMessage: string
     failureActionLabel: '创建'
   }
+  | {
+    type: 'create-whiteboard'
+    input: FolderChildCreateWhiteboardPlan
+    successMessage: string
+    failureActionLabel: '创建'
+  }
 
 export function projectFolderChildOperationSheetModel(
   operation: FolderChildOperation,
@@ -94,7 +114,7 @@ export function projectFolderChildOperationSheetModel(
     case 'rename':
       return {
         title: '重命名',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '新名称',
         confirmLabel: '重命名',
         confirmTone: 'primary',
@@ -103,7 +123,7 @@ export function projectFolderChildOperationSheetModel(
     case 'copy':
       return {
         title: '复制到',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '目标路径',
         confirmLabel: '复制',
         confirmTone: 'primary',
@@ -112,7 +132,7 @@ export function projectFolderChildOperationSheetModel(
     case 'move':
       return {
         title: '移动到',
-        description: `${operation.child.name} · ${operation.child.uri}`,
+        description: operation.child.name,
         inputLabel: '目标路径',
         confirmLabel: '移动',
         confirmTone: 'primary',
@@ -143,6 +163,15 @@ export function projectFolderChildOperationSheetModel(
         title: '新建文档',
         description: '在当前文件夹中创建一个可编辑的文档。',
         inputLabel: '标题',
+        confirmLabel: '创建',
+        confirmTone: 'primary',
+        requiresInput: true,
+      }
+    case 'create-whiteboard':
+      return {
+        title: '新建白板',
+        description: '在当前文件夹中创建一个 `.canvas` 白板文件。',
+        inputLabel: '名称',
         confirmLabel: '创建',
         confirmTone: 'primary',
         requiresInput: true,
@@ -200,6 +229,7 @@ export function getFolderChildOperationInitialValue({
   }
   if (operation.type === 'create-folder') return uniqueDefaultName('未命名文件夹', visibleChildren)
   if (operation.type === 'create-markdown') return uniqueDefaultName('未命名文档', visibleChildren, '.md')
+  if (operation.type === 'create-whiteboard') return uniqueDefaultName('未命名白板', visibleChildren, '.canvas')
   return ''
 }
 
@@ -256,7 +286,7 @@ export function projectFolderChildOperationDestination({
   containerUri: string
   visibleChildren: FilesEntry[]
 }): FolderChildOperationDestinationModel {
-  if (!operation || operation.type === 'delete' || operation.type === 'create-folder' || operation.type === 'create-markdown') {
+  if (!operation || operation.type === 'delete' || operation.type === 'create-folder' || operation.type === 'create-markdown' || operation.type === 'create-whiteboard') {
     return { destinationUri: null }
   }
 
@@ -306,6 +336,34 @@ export function planFolderChildCreateMarkdownResource({
       mimeType: 'text/markdown',
     },
     content: `# ${title}\n`,
+  }
+}
+
+export function planFolderChildCreateWhiteboardResource({
+  value,
+  containerUri,
+  children,
+}: {
+  value: string
+  containerUri: string
+  children: FilesEntry[]
+}): FolderChildCreateWhiteboardPlan | null {
+  const trimmedValue = value.trim()
+  if (!trimmedValue) return null
+  if (/^(?:https?:)?\/\//i.test(trimmedValue) || trimmedValue.includes('/') || trimmedValue.includes('..')) return null
+
+  const normalizedContainer = containerUri.endsWith('/') ? containerUri : `${containerUri}/`
+  const fileName = normalizeWhiteboardCanvasFileName(trimmedValue)
+  if (!fileName) return null
+  const resourceUri = new URL(encodeURIComponent(fileName), normalizedContainer).toString()
+  if (children.some((child) => child.name === fileName || child.uri === resourceUri)) return null
+
+  return {
+    resource: {
+      uri: resourceUri,
+      mimeType: WHITEBOARD_CANVAS_MIME_TYPE,
+    },
+    content: serializeWhiteboardCanvas(createEmptyWhiteboardCanvas(), { viewOf: normalizedContainer }),
   }
 }
 
@@ -390,6 +448,21 @@ export function planFolderChildOperationSubmit({
     }
   }
 
+  if (operation.type === 'create-whiteboard') {
+    const whiteboardPlan = planFolderChildCreateWhiteboardResource({
+      value: trimmedValue,
+      containerUri,
+      children,
+    })
+    if (!whiteboardPlan) return null
+    return {
+      type: 'create-whiteboard',
+      input: whiteboardPlan,
+      successMessage: '白板已创建',
+      failureActionLabel: '创建',
+    }
+  }
+
   const markdownPlan = planFolderChildCreateMarkdownResource({
     value: trimmedValue,
     containerUri,
@@ -457,6 +530,13 @@ export function getFolderChildOperationValidationMessage({
   if (operation.type === 'create-markdown') {
     const fileName = normalizeMarkdownFileName(trimmedValue)
     const resourceUri = new URL(fileName, containerUri).toString()
+    if (visibleChildren.some((child) => child.name === fileName || child.uri === resourceUri)) return '同名项目已存在'
+    return null
+  }
+  if (operation.type === 'create-whiteboard') {
+    const normalizedContainer = containerUri.endsWith('/') ? containerUri : `${containerUri}/`
+    const fileName = normalizeWhiteboardCanvasFileName(trimmedValue)
+    const resourceUri = new URL(encodeURIComponent(fileName), normalizedContainer).toString()
     if (visibleChildren.some((child) => child.name === fileName || child.uri === resourceUri)) return '同名项目已存在'
     return null
   }

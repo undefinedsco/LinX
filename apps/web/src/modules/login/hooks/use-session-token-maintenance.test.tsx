@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EVENTS } from '@inrupt/solid-client-authn-browser'
 import { useLoginStore } from '@linx/stores/login'
 
-import { requestSessionRecovery, setPendingLoginAttempt } from '../login-utils'
+import {
+  notifySolidSessionExpired,
+  requestSessionRecovery,
+  setPendingLoginAttempt,
+} from '../login-utils'
 import { useSessionTokenMaintenance } from './use-session-token-maintenance'
 
 const connectMock = vi.fn()
@@ -47,6 +51,7 @@ describe('useSessionTokenMaintenance', () => {
     sessionInfo.isLoggedIn = true
     sessionInfo.expirationDate = Date.now() + 3600_000
     useLoginStore.setState({
+      state: 'authenticated',
       storedAccount: {
         displayName: 'gcloud',
         issuerUrl: 'https://id.undefineds.co',
@@ -59,7 +64,7 @@ describe('useSessionTokenMaintenance', () => {
     vi.useRealTimers()
   })
 
-  it('re-authenticates interactively when the SDK reports the session expired', async () => {
+  it('defers EVENTS.SESSION_EXPIRED to useLoginController instead of redirecting immediately', async () => {
     renderHook(() => useSessionTokenMaintenance())
 
     await act(async () => {
@@ -67,10 +72,41 @@ describe('useSessionTokenMaintenance', () => {
       await Promise.resolve()
     })
 
+    expect(connectMock).not.toHaveBeenCalled()
+  })
+
+  it('suppresses recovery requests and expiry probes after SOLID_SESSION_EXPIRED_EVENT until re-login', async () => {
+    sessionInfo.expirationDate = Date.now() - 1000
+    sessionFetchMock.mockResolvedValue(new Response('', { status: 401 }))
+    renderHook(() => useSessionTokenMaintenance())
+
+    await act(async () => {
+      notifySolidSessionExpired({ reason: 'session-expired' })
+      requestSessionRecovery()
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(5000)
+      await Promise.resolve()
+    })
+    expect(connectMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      sessionEvents.emit(EVENTS.LOGIN)
+      requestSessionRecovery()
+      await Promise.resolve()
+    })
     expect(connectMock).toHaveBeenCalledTimes(1)
-    expect(connectMock).toHaveBeenCalledWith('https://id.undefineds.co', expect.objectContaining({
-      authorizationSurface: 'window',
-    }))
+  })
+
+  it('does not recover when the login store is no longer authenticated', async () => {
+    useLoginStore.setState({ state: 'idle' })
+    renderHook(() => useSessionTokenMaintenance())
+
+    await act(async () => {
+      requestSessionRecovery()
+      await Promise.resolve()
+    })
+
+    expect(connectMock).not.toHaveBeenCalled()
   })
 
   it('re-authenticates immediately when an authenticated request reports a stale session', async () => {
@@ -96,7 +132,7 @@ describe('useSessionTokenMaintenance', () => {
     renderHook(() => useSessionTokenMaintenance())
 
     await act(async () => {
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
+      requestSessionRecovery()
       await Promise.resolve()
     })
 
@@ -110,15 +146,15 @@ describe('useSessionTokenMaintenance', () => {
     renderHook(() => useSessionTokenMaintenance())
 
     await act(async () => {
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
+      requestSessionRecovery()
+      requestSessionRecovery()
       await Promise.resolve()
     })
     expect(connectMock).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       sessionEvents.emit(EVENTS.LOGIN)
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
+      requestSessionRecovery()
       await Promise.resolve()
     })
     expect(connectMock).toHaveBeenCalledTimes(2)
@@ -129,7 +165,7 @@ describe('useSessionTokenMaintenance', () => {
     renderHook(() => useSessionTokenMaintenance())
 
     await act(async () => {
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
+      requestSessionRecovery()
       await Promise.resolve()
     })
 
@@ -190,7 +226,7 @@ describe('useSessionTokenMaintenance', () => {
     renderHook(() => useSessionTokenMaintenance())
 
     await act(async () => {
-      sessionEvents.emit(EVENTS.SESSION_EXPIRED)
+      requestSessionRecovery()
       await Promise.resolve()
     })
 

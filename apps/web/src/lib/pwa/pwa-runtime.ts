@@ -127,7 +127,10 @@ export function registerLinxServiceWorker(): void {
   })
 
   const swUrl = `${import.meta.env.BASE_URL}sw.js`
-  void navigator.serviceWorker.register(swUrl, { scope: import.meta.env.BASE_URL }).catch((error) => {
+  void navigator.serviceWorker.register(swUrl, {
+    scope: import.meta.env.BASE_URL,
+    updateViaCache: 'none',
+  }).catch((error) => {
     console.warn('[PWA] Service Worker registration skipped:', error)
   })
 }

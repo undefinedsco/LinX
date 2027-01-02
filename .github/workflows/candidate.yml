@@ -79,7 +79,7 @@ jobs:
           npx tsc -p .
           node --test test/*.test.cjs
       - name: Release script tests
-        run: node --test scripts/release-candidate.test.mjs scripts/rc-provider-seed.test.mjs scripts/xpod-rc-provider-patch.test.mjs scripts/rc-shared-group-contract.test.mjs scripts/rc-provider-runtime.test.mjs scripts/rc-public-evidence-cleanup.test.mjs scripts/rc-browser-results.test.mjs
+        run: node --test scripts/release-candidate.test.mjs scripts/kubectl-retry.test.mjs scripts/rc-provider-seed.test.mjs scripts/xpod-rc-provider-patch.test.mjs scripts/rc-shared-group-contract.test.mjs scripts/rc-provider-runtime.test.mjs scripts/rc-public-evidence-cleanup.test.mjs scripts/rc-browser-results.test.mjs
 
   # LinX against a real (seeded, SQLite) xpod started from its npm package: sign-in, chat,
   # files, citations, withdrawal, every main surface. Covers the local/standalone space mode
@@ -280,6 +280,11 @@ jobs:
           mkdir -p ~/.kube
           printf '%s' "$KUBE_CONFIG_DATA" | base64 -d > ~/.kube/config
           chmod 600 ~/.kube/config
+          # A slow cluster API drops connections now and then; see scripts/kubectl-retry.sh.
+          mkdir -p "$RUNNER_TEMP/bin"
+          echo "KUBECTL_REAL=$(command -v kubectl)" >> "$GITHUB_ENV"
+          install -m 755 scripts/kubectl-retry.sh "$RUNNER_TEMP/bin/kubectl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           kubectl version --client
       - name: Deploy RC image by digest (single apply)
         run: |

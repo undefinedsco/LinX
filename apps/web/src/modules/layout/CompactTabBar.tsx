@@ -1,11 +1,12 @@
-import { FolderOpen, Inbox, MessageCircle } from 'lucide-react'
+import { Bell, FolderOpen, MessageCircle, UserRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { preloadMicroApp, type MicroAppId } from './micro-app-registry'
 
 const TABS: Array<{ id: MicroAppId; label: string; icon: typeof MessageCircle }> = [
   { id: 'chat', label: '对话', icon: MessageCircle },
   { id: 'files', label: '文件', icon: FolderOpen },
-  { id: 'inbox', label: '收件箱', icon: Inbox },
+  { id: 'inbox', label: '收件箱', icon: Bell },
+  { id: 'me', label: '我', icon: UserRound },
 ]
 
 export function compactTabFor(id: MicroAppId): MicroAppId | null {
@@ -19,8 +20,8 @@ export interface CompactTabBarProps {
 }
 
 /**
- * Narrow windows (< 700): unified 3-tab mobile PWA bar — 对话 / 文件 / 收件箱.
- * Secondary and demoted items live in the top-right ⋯ utility menu.
+ * Narrow windows (< 700): unified 4-tab mobile PWA bar — 对话 / 文件 / 收件箱 / 我.
+ * Secondary entries (项目 / 联系人 / 收藏 / 设置) live in 我 and the top-right ⋯ menu.
  */
 export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: CompactTabBarProps) {
   const activeTab = compactTabFor(activeId)
@@ -57,7 +58,7 @@ export function CompactTabBar({ activeId, onNavigate, inboxPendingCount = 0 }: C
                 <span
                   aria-hidden="true"
                   data-testid="compact-inbox-badge"
-                  className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground"
+                  className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground"
                 >
                   {badgeCount > 99 ? '99+' : badgeCount}
                 </span>

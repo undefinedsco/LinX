@@ -57,6 +57,13 @@ test('cloud login goes to the configured provider', async ({ page, request }) =>
   expect(new URL((await discovery.json()).issuer).origin).toBe(new URL(identityUrl).origin)
 
   await page.goto('/')
+  const dialog = page.getByRole('dialog', { name: '登录 LinX' })
+  await expect(dialog).toBeVisible({ timeout: 30_000 })
+  const trigger = dialog.getByRole('button', { name: '选择空间服务' })
+  const triggerText = (await trigger.textContent()) ?? ''
+  if (triggerText.includes('中国站') || triggerText.includes('国际站')) {
+    await expect(trigger).toContainText(new URL(identityUrl).host)
+  }
   await selectLoginSpace(page, 'cloud')
   await page.waitForURL((url) => url.origin === new URL(identityUrl).origin, { timeout: 30_000 })
   expect(new URL(page.url()).origin).toBe(new URL(identityUrl).origin)

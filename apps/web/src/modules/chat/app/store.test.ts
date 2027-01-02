@@ -32,4 +32,16 @@ describe('chat selection persistence', () => {
 
     expect(useChatStore.getState().selectedThreadId).toBe('thread-1')
   })
+
+  it('clears selectedThreadId when selectChat is called with resetThread: true', async () => {
+    const { useChatStore } = await import('./store')
+
+    useChatStore.getState().selectChat('worker-chat')
+    useChatStore.getState().selectThread('hs_1')
+    useChatStore.getState().selectChat('other-chat')
+    useChatStore.getState().selectChat('worker-chat', { resetThread: true })
+
+    expect(useChatStore.getState().selectedChatId).toBe('worker-chat')
+    expect(useChatStore.getState().selectedThreadId).toBeNull()
+  })
 })

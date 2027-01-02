@@ -997,4 +997,587 @@ describe('LocalChatKitStore storage routing', () => {
       }),
     ])
   })
+
+  it('batch-loads a multi-thread chat in one chat-scoped query and marks empty threads complete', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_batch_25'
+    const threadIds = Array.from({ length: 25 }, (_, i) => `chat/${chatId}/index.ttl#t-${i + 1}`)
+    const rows = [
+      // Message with `chat` omitted (only `thread` IRI carries chat id)
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#m-1`,
+        thread: `${root}.data/${threadIds[0]}`,
+        role: 'user',
+        content: 'first',
+        richContent: null,
+        metadata: { chatkitItemId: 'item-1' },
+        status: 'completed',
+        createdAt: new Date('2026-12-01T00:00:01.000Z'),
+      },
+      // Message with legacy thread IRI and only `parent` carrying chat id
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#m-2`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/index.ttl#t-2`,
+        role: 'assistant',
+        content: 'second',
+        richContent: null,
+        metadata: { chatkitItemId: 'item-2' },
+        status: 'completed',
+        createdAt: new Date('2026-12-01T00:00:02.000Z'),
+      },
+      // Hidden Matrix protocol event must be filtered out
+      {
+        id: `chat/${chatId}/2026/12/01/messages.ttl#m-hidden`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadIds[2]}`,
+        role: 'system',
+        content: 'typing',
+        richContent: null,
+        metadata: { protocol: 'matrix', eventType: 'm.typing' },
+        status: 'completed',
+        createdAt: new Date('2026-12-01T00:00:03.000Z'),
+      },
+      // Row belonging to another chat must be excluded
+      {
+        id: `chat/other_chat/2026/12/01/messages.ttl#m-other`,
+        chat: `${root}.data/chat/other_chat/index.ttl#this`,
+        thread: `${root}.data/chat/other_chat/index.ttl#t-1`,
+        role: 'user',
+        content: 'wrong chat',
+        richContent: null,
+        metadata: { chatkitItemId: 'item-other' },
+        status: 'completed',
+        createdAt: new Date('2026-12-01T00:00:04.000Z'),
+      },
+    ]
+
+    const endpoints: string[] = []
+    const whereCalls: unknown[] = []
+    const selectedColumns: Array<Record<string, unknown>> = []
+    const execute = vi.fn(async () => rows)
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn((cols: Record<string, unknown>) => {
+        selectedColumns.push(cols)
+        return {
+          from: vi.fn((table: any) => {
+            endpoints.push(typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown')
+            const query = {
+              where: vi.fn((condition: unknown) => {
+                whereCalls.push(condition)
+                return query
+              }),
+              orderBy: vi.fn().mockReturnThis(),
+              whereCursor: vi.fn().mockReturnThis(),
+              limit: vi.fn().mockReturnThis(),
+              execute,
+            }
+            return query
+          }),
+        }
+      }),
+    }
+    const onThreadItemsChange = vi.fn()
+    const store = new LocalChatKitStore(
+      db as any,
+      `${root}profile/card#me`,
+      successfulAuthFetch(),
+      undefined,
+      undefined,
+      undefined,
+      onThreadItemsChange,
+    )
+    store.seedKnownThreads(chatId, threadIds.map((id, i) => ({
+      id,
+      title: `Thread ${i + 1}`,
+      status: 'active',
+      createdAt: new Date(1000 + i * 1000),
+      updatedAt: new Date(1000 + i * 1000),
+    })))
+
+    // Concurrent calls coalesce onto one single query.
+    await Promise.all([
+      store.prefetchChatThreadItems(chatId, threadIds, {}),
+      store.prefetchChatThreadItems(chatId, threadIds, {}),
+    ])
+
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(endpoints).toEqual([`/.data/chat/${chatId}/-/sparql`])
+    // Never filter by optional inverse `chat` or per-thread `thread` on the scoped endpoint.
+    expect(whereCalls).toEqual([])
+    expect(selectedColumns[0]).toHaveProperty('parent')
+    expect(onThreadItemsChange).not.toHaveBeenCalled()
+
+    // Every thread (including empty ones) is now served from memory with 0 extra queries.
+    const pages = await Promise.all(threadIds.map((id) => store.loadThreadItems(id, undefined, 250, 'asc', {})))
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(pages[0]?.data.map((item) => item.id)).toEqual(['item-1'])
+    expect(pages[1]?.data.map((item) => item.id)).toEqual(['item-2'])
+    expect(pages[2]?.data).toEqual([])
+    for (let i = 3; i < 25; i += 1) {
+      expect(pages[i]?.data).toEqual([])
+      expect(pages[i]?.has_more).toBe(false)
+    }
+  })
+
+  it('skips batch prefetch when at most one uncached thread remains', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const select = vi.fn()
+    const store = new LocalChatKitStore(
+      { getDialect: () => ({ getPodUrl: () => root }), select } as any,
+      `${root}profile/card#me`,
+      successfulAuthFetch(),
+    )
+
+    await store.prefetchChatThreadItems('single_chat', ['chat/single_chat/index.ttl#t-1'], {})
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('paginates chat batch prefetch across multiple 250-row pages and avoids marking truncated fetches complete', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_paged'
+    const threadIds = [`chat/${chatId}/index.ttl#t-1`, `chat/${chatId}/index.ttl#t-2`]
+    const allRows = Array.from({ length: 260 }, (_, idx) => ({
+      id: `chat/${chatId}/2026/12/01/messages.ttl#row-${String(idx + 1).padStart(4, '0')}`,
+      thread: `${root}.data/${threadIds[idx % 2]}`,
+      role: 'user',
+      content: `msg ${idx + 1}`,
+      richContent: null,
+      metadata: { chatkitItemId: `item-${idx + 1}` },
+      status: 'completed',
+      createdAt: new Date(1_700_000_000_000 + idx * 1000),
+    }))
+    let call = 0
+    const execute = vi.fn(async () => {
+      call += 1
+      if (call === 1) return allRows.slice(0, 250)
+      if (call === 2) return [] // tie-break query at row 250
+      return allRows.slice(250) // range query > row 250
+    })
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute,
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+
+    await store.prefetchChatThreadItems(chatId, threadIds, {})
+    expect(execute).toHaveBeenCalledTimes(3)
+
+    const p1 = await store.loadThreadItems(threadIds[0]!, undefined, 250, 'asc', {})
+    const p2 = await store.loadThreadItems(threadIds[1]!, undefined, 250, 'asc', {})
+    expect(p1.data).toHaveLength(130)
+    expect(p2.data).toHaveLength(130)
+    // Served from cache after batch prefetch completed.
+    expect(execute).toHaveBeenCalledTimes(3)
+  })
+
+  it('scopes Pod-wide fallback batch queries by required parent when container endpoint fails', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_fallback'
+    const threadIds = [`chat/${chatId}/index.ttl#t-1`, `chat/${chatId}/index.ttl#t-2`]
+    const endpoints: string[] = []
+    const whereCalls: unknown[] = []
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn((table: any) => {
+          const endpoint = typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown'
+          endpoints.push(endpoint)
+          const query = {
+            where: vi.fn((condition: unknown) => {
+              whereCalls.push(condition)
+              return query
+            }),
+            orderBy: vi.fn().mockReturnThis(),
+            whereCursor: vi.fn().mockReturnThis(),
+            limit: vi.fn().mockReturnThis(),
+            execute: vi.fn(async () => {
+              if (endpoint !== '/.data/-/sparql') throw new Error('404 container sparql unavailable')
+              return [{
+                id: `chat/${chatId}/2026/12/01/messages.ttl#row-1`,
+                parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+                thread: `${root}.data/${threadIds[0]}`,
+                role: 'user',
+                content: 'fallback ok',
+                richContent: null,
+                metadata: { chatkitItemId: 'fb-1' },
+                status: 'completed',
+                createdAt: new Date('2026-12-01T00:00:01.000Z'),
+              }]
+            }),
+          }
+          return query
+        }),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+
+    await store.prefetchChatThreadItems(chatId, threadIds, {})
+    expect(endpoints).toEqual([`/.data/chat/${chatId}/-/sparql`, '/.data/-/sparql'])
+    expect(whereCalls).toEqual([{ parent: `${root}.data/chat/${chatId}/index.ttl#this` }])
+
+    const p1 = await store.loadThreadItems(threadIds[0]!, undefined, 250, 'asc', {})
+    const p2 = await store.loadThreadItems(threadIds[1]!, undefined, 250, 'asc', {})
+    expect(p1.data.map((i) => i.id)).toEqual(['fb-1'])
+    expect(p2.data).toEqual([])
+  })
+
+  it('preserves required parent filter across tie-break and range cursor pages on Pod-wide fallback', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_fallback_paged'
+    const expectedParent = `${root}.data/chat/${chatId}/index.ttl#this`
+    const threadIds = [`chat/${chatId}/index.ttl#t-1`, `chat/${chatId}/index.ttl#t-2`]
+    const allRows = Array.from({ length: 260 }, (_, idx) => ({
+      id: `chat/${chatId}/2026/12/01/messages.ttl#row-${String(idx + 1).padStart(4, '0')}`,
+      parent: expectedParent,
+      thread: `${root}.data/${threadIds[idx % 2]}`,
+      role: 'user',
+      content: `msg ${idx + 1}`,
+      richContent: null,
+      metadata: { chatkitItemId: `fbp-${idx + 1}` },
+      status: 'completed',
+      createdAt: new Date(1_700_000_000_000 + idx * 1000),
+    }))
+    const fallbackWhereCalls: unknown[] = []
+    const fallbackWhereCursorCalls: unknown[] = []
+    let fallbackCall = 0
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn((table: any) => {
+          const endpoint = typeof table?.getSparqlEndpoint === 'function' ? table.getSparqlEndpoint() : 'unknown'
+          const isFallback = endpoint === '/.data/-/sparql'
+          const query = {
+            where: vi.fn((condition: unknown) => {
+              if (isFallback) fallbackWhereCalls.push(condition)
+              return query
+            }),
+            whereCursor: vi.fn((condition: unknown) => {
+              if (isFallback) fallbackWhereCursorCalls.push(condition)
+              return query
+            }),
+            orderBy: vi.fn().mockReturnThis(),
+            limit: vi.fn().mockReturnThis(),
+            execute: vi.fn(async () => {
+              if (!isFallback) throw new Error('404 container sparql unavailable')
+              fallbackCall += 1
+              if (fallbackCall === 1) return allRows.slice(0, 250)
+              if (fallbackCall === 2) return [] // tie-break query
+              return allRows.slice(250) // range query
+            }),
+          }
+          return query
+        }),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+
+    await store.prefetchChatThreadItems(chatId, threadIds, {})
+
+    const containsParentEq = (node: any): boolean => {
+      if (!node || typeof node !== 'object') return false
+      if (node.type === 'binary_expr' && node.operator === '=' && node.left?.name === 'parent' && node.right === expectedParent) {
+        return true
+      }
+      return Array.isArray(node.expressions) && node.expressions.some(containsParentEq)
+    }
+
+    // Fallback page 1 calls where({ parent }); page 2 tie-break calls where({ parent })
+    // then whereCursor(and(eq(parent), eq(createdAt), gt(id))); page 2 range calls
+    // where({ parent }) then where(and(eq(parent), gt(createdAt))).
+    expect(fallbackWhereCalls).toHaveLength(4)
+    expect(fallbackWhereCalls[0]).toEqual({ parent: expectedParent })
+    expect(fallbackWhereCalls[1]).toEqual({ parent: expectedParent })
+    expect(fallbackWhereCalls[2]).toEqual({ parent: expectedParent })
+    expect(containsParentEq(fallbackWhereCalls[3])).toBe(true)
+    expect(fallbackWhereCursorCalls).toHaveLength(1)
+    expect(containsParentEq(fallbackWhereCursorCalls[0])).toBe(true)
+
+    const p1 = await store.loadThreadItems(threadIds[0]!, undefined, 250, 'asc', {})
+    const p2 = await store.loadThreadItems(threadIds[1]!, undefined, 250, 'asc', {})
+    expect(p1.data).toHaveLength(130)
+    expect(p2.data).toHaveLength(130)
+  })
+
+  it('refuses unfiltered Pod-wide batch prefetch when Pod base URL cannot be resolved', async () => {
+    const select = vi.fn()
+    const store = new LocalChatKitStore(
+      { getDialect: () => ({ getPodUrl: () => undefined }), select } as any,
+      'https://id.undefineds.co/alice/profile/card#me',
+      successfulAuthFetch(),
+    )
+    const threadIds = ['chat/hch_no_pod/index.ttl#t-1', 'chat/hch_no_pod/index.ttl#t-2']
+
+    await store.prefetchChatThreadItems('hch_no_pod', threadIds, {})
+    expect(select).not.toHaveBeenCalled()
+    expect((store as any).completeThreadItemCaches.has(threadIds[0])).toBe(false)
+    expect((store as any).completeThreadItemCaches.has(threadIds[1])).toBe(false)
+  })
+
+  it('does not mark threads complete when batch pagination hits the safety cap', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'hch_capped'
+    const threadIds = [`chat/${chatId}/index.ttl#t-1`, `chat/${chatId}/index.ttl#t-2`]
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      let nextSeq = 0
+      const makePage = (size: number) => Array.from({ length: size }, () => {
+        const seq = nextSeq++
+        return {
+          id: `chat/${chatId}/2026/12/01/messages.ttl#row-${String(seq).padStart(6, '0')}`,
+          thread: `${root}.data/${threadIds[seq % 2]}`,
+          role: 'user',
+          content: `msg ${seq}`,
+          richContent: null,
+          metadata: { chatkitItemId: `cap-${seq}` },
+          status: 'completed',
+          createdAt: new Date(1_700_000_000_000 + seq * 1000),
+        }
+      })
+      let call = 0
+      const db = {
+        getDialect: () => ({ getPodUrl: () => root }),
+        select: vi.fn(() => ({
+          from: vi.fn(() => ({
+            where: vi.fn().mockReturnThis(),
+            orderBy: vi.fn().mockReturnThis(),
+            whereCursor: vi.fn().mockReturnThis(),
+            limit: vi.fn().mockReturnThis(),
+            // Alternate empty tie-break query and full 250-row range page.
+            execute: vi.fn(async () => {
+              call += 1
+              return call > 1 && call % 2 === 0 ? [] : makePage(250)
+            }),
+          })),
+        })),
+      }
+      const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+
+      await store.prefetchChatThreadItems(chatId, threadIds, {})
+      expect((store as any).completeThreadItemCaches.has(threadIds[0])).toBe(false)
+      expect((store as any).completeThreadItemCaches.has(threadIds[1])).toBe(false)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('safety cap'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('hides canonical PodMatrixStore state events while keeping real m.room.message rows and force-refreshing', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'matrix_group_1'
+    const threadId = `chat/${chatId}/index.ttl#thread`
+    const baseRows = [
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-create`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"creator":"@alice:localhost","room_version":"11"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.create', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:01.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-member`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"join"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.member', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:02.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-name`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"name":"群聊验收"}',
+        richContent: null,
+        metadata: {
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.name', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:03.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-1`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Alice M1',
+        richContent: null,
+        metadata: {
+          chatkitItemId: 'item-m1',
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.message', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:04.000Z'),
+      },
+    ]
+    let rows = baseRows
+    const execute = vi.fn(async () => rows)
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute,
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+    store.seedKnownThreads(chatId, [{
+      id: threadId,
+      title: '群聊验收',
+      status: 'active',
+      createdAt: new Date('2026-12-30T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-30T10:00:00.000Z'),
+    }])
+
+    const initial = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(initial.data.map((item) => item.id)).toEqual(['item-m1'])
+
+    // Simulate Bob's incoming reply arriving immediately inside the 5s dedup window.
+    rows = [
+      ...baseRows,
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-2`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Bob M2',
+        richContent: null,
+        metadata: {
+          chatkitItemId: 'item-m2',
+          protocol: 'matrix',
+          protocols: { matrix: { eventType: 'm.room.message', roomId: '!r1:localhost' } },
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:05.000Z'),
+      },
+    ]
+
+    // Non-forced refresh hits the 5s dedup window.
+    await store.refreshThreadItems(threadId, {})
+    expect(execute).toHaveBeenCalledTimes(1)
+
+    // Forced refresh (used by owner Matrix group polling) bypasses cache + dedup window.
+    await store.refreshThreadItems(threadId, {}, { force: true })
+    expect(execute).toHaveBeenCalledTimes(2)
+    const afterPoll = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(afterPoll.data.map((item) => item.id)).toEqual(['item-m1', 'item-m2'])
+  })
+
+  it('hides raw Matrix state events when xpod SPARQL returns metadata as an unexpanded /metadata URI', async () => {
+    const root = 'https://node-0000.undefineds.co/alice/'
+    const chatId = 'matrix_group_uri_meta'
+    const threadId = `chat/${chatId}/index.ttl#thread`
+    const rows = [
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-member-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"join","displayname":"u_bob"}',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-member-uri/metadata`,
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:01.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '{"membership":"invite","displayname":"u_bob"}',
+        richContent: null,
+        metadata: {
+          '@id': `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri/metadata`,
+          protocol: 'matrix',
+          protocols: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-invite-uri/metadata/protocols`,
+        },
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:02.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-notice`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'system',
+        content: '已切换到远程设备',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-notice/metadata`,
+        status: 'completed',
+        createdAt: new Date('2026-12-30T10:00:03.000Z'),
+      },
+      {
+        id: `chat/${chatId}/2026/12/30/messages.ttl#ev-msg-uri`,
+        parent: `${root}.data/chat/${chatId}/index.ttl#this`,
+        chat: `${root}.data/chat/${chatId}/index.ttl#this`,
+        thread: `${root}.data/${threadId}`,
+        role: 'user',
+        content: 'Hello from Alice',
+        richContent: null,
+        metadata: `${root}.data/chat/${chatId}/2026/12/30/messages.ttl#ev-msg-uri/metadata`,
+        status: 'sent',
+        createdAt: new Date('2026-12-30T10:00:04.000Z'),
+      },
+    ]
+    const db = {
+      getDialect: () => ({ getPodUrl: () => root }),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockReturnThis(),
+          orderBy: vi.fn().mockReturnThis(),
+          whereCursor: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          execute: vi.fn(async () => rows),
+        })),
+      })),
+    }
+    const store = new LocalChatKitStore(db as any, `${root}profile/card#me`, successfulAuthFetch())
+    store.seedKnownThreads(chatId, [{
+      id: threadId,
+      title: '群聊验收',
+      status: 'active',
+      createdAt: new Date('2026-12-30T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-30T10:00:00.000Z'),
+    }])
+
+    const page = await store.loadThreadItems(threadId, undefined, 100, 'asc', {})
+    expect(page.data.map((item) => item.type)).toEqual(['system_notice', 'user_message'])
+    expect((page.data[0] as any).content).toBe('已切换到远程设备')
+    expect((page.data[1] as any).content[0].text).toBe('Hello from Alice')
+  })
 })

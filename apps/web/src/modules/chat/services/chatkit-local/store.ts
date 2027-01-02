@@ -22,6 +22,7 @@ import {
   contactResource,
   extractChatIdFromChatRef,
   extractThreadIdFromThreadRef,
+  getProtocolMetadata,
   messageResource,
   threadRepository,
   type SolidDatabase,
@@ -51,17 +52,20 @@ const CHATKIT_ITEM_ID_METADATA_KEY = 'chatkitItemId'
 const THREAD_ITEM_CURSOR_PREFIX = 'linx-chat-cursor:'
 const MAX_CACHED_THREAD_ITEMS = 500
 const MAX_CACHED_MESSAGE_ROW_IDS = 1000
+const CHAT_BATCH_PAGE_SIZE = 250
+const CHAT_BATCH_MAX_PAGES = 40
 const THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS = 5_000
 const ABSOLUTE_IRI = /^[a-zA-Z][a-zA-Z\d+.-]*:/
 const SINGLE_SEGMENT_CHAT_ID_RE = /^[A-Za-z0-9._-]+$/u
 
 /**
- * Only the 10 columns read by `messageRecordToItem` and visibility filtering.
- * Omitting the 13 unused OPTIONAL columns eliminates ~60-70% of per-row OPTIONAL
+ * Only the 11 columns read by `messageRecordToItem` and visibility filtering.
+ * Omitting the 12 unused OPTIONAL columns eliminates ~60-70% of per-row OPTIONAL
  * triple lookups in Xpod's SPARQL engine.
  */
 const MESSAGE_QUERY_COLUMNS = {
   id: (Message as any).id,
+  parent: (Message as any).parent,
   chat: (Message as any).chat,
   thread: (Message as any).thread,
   maker: (Message as any).maker,
@@ -155,7 +159,10 @@ function stringToStatus(s: string): ThreadMetadata['status'] {
 }
 
 function extractChatId(chatIdOrUri: string | null | undefined): string {
-  return extractChatIdFromChatRef(chatIdOrUri) ?? DEFAULT_CHAT_ID
+  const trimmed = typeof chatIdOrUri === 'string' ? chatIdOrUri.trim() : ''
+  if (!trimmed) return DEFAULT_CHAT_ID
+  if (!trimmed.includes('/') && !trimmed.includes('#')) return trimmed
+  return extractChatIdFromChatRef(trimmed) ?? DEFAULT_CHAT_ID
 }
 
 function extractThreadId(threadIdOrUri: string | null | undefined): string | undefined {
@@ -164,9 +171,7 @@ function extractThreadId(threadIdOrUri: string | null | undefined): string | und
 
 function getChatIdFromMetadata(metadata?: Record<string, unknown>): string {
   if (metadata && typeof metadata.chat_id === 'string') {
-    const chatId = metadata.chat_id.trim()
-    if (chatId && !chatId.includes('/') && !chatId.includes('#')) return chatId
-    return extractChatId(chatId)
+    return extractChatId(metadata.chat_id)
   }
   return DEFAULT_CHAT_ID
 }
@@ -330,11 +335,55 @@ function messageRecordMatchesItem(record: Record<string, unknown>, itemId: strin
   return storedItem?.id === itemId
 }
 
+function isJsonObjectLiteral(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed)
+  } catch {
+    return false
+  }
+}
+
 function isHiddenMatrixProtocolEvent(record: Record<string, unknown> | null | undefined): boolean {
   const metadata = parseRecordMetadata(record?.metadata)
-  return metadata.protocol === 'matrix'
-    && typeof metadata.eventType === 'string'
-    && metadata.eventType !== 'm.room.message'
+  const matrixMetadata = getProtocolMetadata(metadata, 'matrix')
+  const eventType = typeof matrixMetadata?.eventType === 'string'
+    ? matrixMetadata.eventType
+    : (typeof metadata.eventType === 'string' ? metadata.eventType : undefined)
+  const isMatrixProtocol = metadata.protocol === 'matrix' || matrixMetadata !== undefined
+  if (isMatrixProtocol && typeof eventType === 'string' && eventType !== 'm.room.message') {
+    return true
+  }
+  // drizzle-solid's hydrateInlineColumns() only expands 1 hop of `udfs:metadata`,
+  // so `metadata.protocols` arrives as a child URI (or `metadata` itself stays an
+  // unexpanded `/metadata` URI) without `protocols.matrix.eventType`.
+  // PodMatrixStore writes non-`m.room.message` state events with `role: 'system'`,
+  // no `richContent`, and `content: JSON.stringify(stateContent)`.
+  const metadataId = typeof record?.metadata === 'string'
+    ? record.metadata
+    : (typeof metadata['@id'] === 'string' ? metadata['@id'] : undefined)
+  const hasUnexpandedMetadata = (isMatrixProtocol && eventType === undefined)
+    || (typeof metadataId === 'string' && metadataId.endsWith('/metadata'))
+  return record?.role === MessageRole.SYSTEM
+    && !record?.richContent
+    && hasUnexpandedMetadata
+    && isJsonObjectLiteral(record?.content)
+}
+
+function isVisibleMessageForChatThread(
+  chatId: string,
+  normalizedThreadId: string | null,
+  message: any,
+): boolean {
+  const messageChatId = extractChatIdFromChatRef(message.chat)
+    ?? threadRepository.chatIdFromRef(message.thread)
+    ?? extractChatIdFromChatRef(message.parent)
+  if (messageChatId !== chatId || isHiddenMatrixProtocolEvent(message)) return false
+  if (normalizedThreadId === null) return true
+  return extractThreadId(message.thread) === normalizedThreadId
 }
 
 function requireRecordId(record: Record<string, unknown> | null | undefined, label: string): string {
@@ -686,6 +735,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   private completeThreadItemCaches: Set<string>
   private locallyMutatedThreadIds: Set<string>
   private completeThreadItemLoadPromises: Map<string, Promise<void>>
+  private chatThreadItemsPrefetchPromises: Map<string, Promise<void>>
   private messageRowIdByItemId: Map<string, string>
   private threadItemsLoadedAt: Map<string, number>
   private seededThreadIdsByChat = new Map<string, string[]>()
@@ -727,6 +777,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     this.completeThreadItemCaches = cache.completeThreadItemCaches
     this.locallyMutatedThreadIds = cache.locallyMutatedThreadIds
     this.completeThreadItemLoadPromises = cache.completeThreadItemLoadPromises
+    this.chatThreadItemsPrefetchPromises = cache.chatThreadItemsPrefetchPromises
     this.messageRowIdByItemId = cache.messageRowIdByItemId
     this.threadItemsLoadedAt = cache.threadItemsLoadedAt
     this.onAttachmentsChange = onAttachmentsChange
@@ -893,34 +944,55 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       : null
   }
 
-  private async queryMessageRowsForThread(
-    threadId: string,
-    limit: number,
-    order: string,
-    cursor?: ThreadItemCursor | null,
-  ): Promise<any[]> {
-    const chatId = await this.getThreadChatId(threadId)
-    const normalizedThreadId = extractThreadId(threadId) ?? threadId
-    const thread = this.buildThreadUri(chatId, normalizedThreadId)
+  private createOrderedMessageQuery(
+    table: typeof Message,
+    chatId: string,
+    where: Record<string, unknown> | undefined,
+    order: 'asc' | 'desc',
+  ): any {
+    const columns = chatId === '__secretary__' ? RELAY_QUERY_COLUMNS : MESSAGE_QUERY_COLUMNS
+    let query: any = this.db.select(columns).from(table as any)
+    if (where && typeof query.where === 'function') {
+      query = query.where(where)
+    }
+    if (typeof query.orderBy === 'function') {
+      query = query.orderBy(
+        order === 'desc' ? desc((Message as any).createdAt) : asc((Message as any).createdAt),
+        asc((Message as any).id),
+      )
+    }
+    return query
+  }
+
+  private async executeMessageQueryWithCursor(options: {
+    chatId: string
+    where?: Record<string, unknown>
+    fallbackParentUri?: string
+    limit: number
+    order: string
+    cursor?: ThreadItemCursor | null
+    timeoutMessage: string
+  }): Promise<any[]> {
+    const { chatId, where, fallbackParentUri, limit, order, cursor, timeoutMessage } = options
     const normalizedOrder = normalizeThreadItemOrder(order)
     const scopedTable = scopedMessageTableForChat(chatId)
     const createOrderedQuery = (table: typeof Message) => {
-      const columns = chatId === '__secretary__' ? RELAY_QUERY_COLUMNS : MESSAGE_QUERY_COLUMNS
-      let query: any = this.db.select(columns).from(table as any).where({ thread })
-      if (typeof query.orderBy === 'function') {
-        query = query.orderBy(
-          normalizedOrder === 'desc' ? desc((Message as any).createdAt) : asc((Message as any).createdAt),
-          asc((Message as any).id),
-        )
-      }
-      return query
+      const effectiveWhere = table === Message && fallbackParentUri
+        ? { parent: fallbackParentUri }
+        : where
+      return this.createOrderedMessageQuery(table, chatId, effectiveWhere, normalizedOrder)
     }
     const executeQuery = async (buildQuery: (table: typeof Message) => any, queryLimit: number): Promise<any[]> => {
-      const runOnTable = (table: typeof Message) => withTimeout<any[]>(
-        buildQuery(table).limit(queryLimit).execute(),
-        POD_MESSAGE_QUERY_TIMEOUT_MS,
-        `Timed out loading messages for thread ${threadId}`,
-      )
+      const runOnTable = (table: typeof Message) => {
+        if (table === Message && !where && !fallbackParentUri) {
+          throw new Error('Refusing unfiltered Pod-wide message query.')
+        }
+        return withTimeout<any[]>(
+          buildQuery(table).limit(queryLimit).execute(),
+          POD_MESSAGE_QUERY_TIMEOUT_MS,
+          timeoutMessage,
+        )
+      }
       if (scopedTable === Message) {
         return runOnTable(Message)
       }
@@ -942,10 +1014,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const buildTieQuery = (table: typeof Message) => {
       let tieQuery = createOrderedQuery(table)
       if (typeof tieQuery.whereCursor === 'function') {
-        tieQuery = tieQuery.whereCursor(and(
-          eq((Message as any).createdAt, cursor.createdAt),
-          gt((Message as any).id, cursor.rowId),
-        ))
+        tieQuery = tieQuery.whereCursor(
+          table === Message && fallbackParentUri
+            ? and(
+                eq((Message as any).parent, fallbackParentUri),
+                eq((Message as any).createdAt, cursor.createdAt),
+                gt((Message as any).id, cursor.rowId),
+              )
+            : and(
+                eq((Message as any).createdAt, cursor.createdAt),
+                gt((Message as any).id, cursor.rowId),
+              ),
+        )
       }
       return tieQuery
     }
@@ -959,9 +1039,14 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     const buildRangeQuery = (table: typeof Message) => {
       let rangeQuery = createOrderedQuery(table)
       if (typeof rangeQuery.where === 'function') {
-        rangeQuery = rangeQuery.where(normalizedOrder === 'desc'
+        const rangeCondition = normalizedOrder === 'desc'
           ? lt((Message as any).createdAt, cursor.createdAt)
-          : gt((Message as any).createdAt, cursor.createdAt))
+          : gt((Message as any).createdAt, cursor.createdAt)
+        rangeQuery = rangeQuery.where(
+          table === Message && fallbackParentUri
+            ? and(eq((Message as any).parent, fallbackParentUri), rangeCondition)
+            : rangeCondition,
+        )
       }
       return rangeQuery
     }
@@ -974,16 +1059,90 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     return [...tieRows, ...rangeRows]
   }
 
+  private async queryMessageRowsForThread(
+    threadId: string,
+    limit: number,
+    order: string,
+    cursor?: ThreadItemCursor | null,
+  ): Promise<any[]> {
+    const chatId = await this.getThreadChatId(threadId)
+    const normalizedThreadId = extractThreadId(threadId) ?? threadId
+    const thread = this.buildThreadUri(chatId, normalizedThreadId)
+    return this.executeMessageQueryWithCursor({
+      chatId,
+      where: { thread },
+      limit,
+      order,
+      cursor,
+      timeoutMessage: `Timed out loading messages for thread ${threadId}`,
+    })
+  }
+
+  private async selectMessagesForChat(chatId: string): Promise<{ rows: any[]; complete: boolean }> {
+    if (!resolveCurrentPodBaseUrl(this.db) || !chatId.trim()) {
+      return { rows: [], complete: false }
+    }
+    let fallbackParentUri: string | undefined
+    try {
+      fallbackParentUri = this.buildChatUri(chatId)
+    } catch {
+      return { rows: [], complete: false }
+    }
+    if (!fallbackParentUri) {
+      return { rows: [], complete: false }
+    }
+    const collected: any[] = []
+    const seenRowIds = new Set<string>()
+    let cursor: ThreadItemCursor | null = null
+
+    for (let page = 0; page < CHAT_BATCH_MAX_PAGES; page += 1) {
+      const rows = await this.executeMessageQueryWithCursor({
+        chatId,
+        // On the chat-scoped SPARQL endpoint (`/.data/chat/<chatId>/-/sparql`)
+        // omit any `where({ chat })` filter because `wf:message` is an optional
+        // inverse triple that may not be persisted on message documents. When
+        // falling back to the Pod-wide endpoint, scope via required `parent`.
+        fallbackParentUri,
+        limit: CHAT_BATCH_PAGE_SIZE,
+        order: 'asc',
+        cursor,
+        timeoutMessage: `Timed out loading messages for chat ${chatId}`,
+      })
+      for (const row of rows) {
+        const rowId = typeof row?.id === 'string' ? row.id : null
+        if (rowId) {
+          if (seenRowIds.has(rowId)) continue
+          seenRowIds.add(rowId)
+        }
+        collected.push(row)
+      }
+      if (rows.length < CHAT_BATCH_PAGE_SIZE) {
+        return { rows: collected, complete: true }
+      }
+      const lastRow = rows[rows.length - 1]
+      if (!lastRow) {
+        return { rows: collected, complete: true }
+      }
+      const nextCursor = cursorFromMessageRow(lastRow, 'asc')
+      if (
+        cursor
+        && nextCursor.createdAt.getTime() === cursor.createdAt.getTime()
+        && nextCursor.rowId === cursor.rowId
+      ) {
+        console.warn(`[LocalStore] Chat batch pagination did not advance for chat ${chatId}`)
+        return { rows: collected, complete: false }
+      }
+      cursor = nextCursor
+    }
+
+    console.warn(`[LocalStore] Chat batch prefetch reached safety cap (${CHAT_BATCH_MAX_PAGES} pages) for chat ${chatId}`)
+    return { rows: collected, complete: false }
+  }
+
   private async filterVisibleMessagesForThread(threadId: string, messages: any[]): Promise<any[]> {
     const chatId = await this.getThreadChatId(threadId)
     const normalizedThreadId = extractThreadId(threadId) ?? threadId
-    return messages.filter((message: any) => {
-      const messageChatId = extractChatIdFromChatRef(message.chat)
-        ?? threadRepository.chatIdFromRef(message.thread)
-      return messageChatId === chatId
-        && extractThreadId(message.thread) === normalizedThreadId
-        && !isHiddenMatrixProtocolEvent(message)
-    })
+    return messages.filter((message: any) => isVisibleMessageForChatThread(chatId, normalizedThreadId, message))
   }
 
   private async selectMessagePageForThread(
@@ -1117,14 +1276,18 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     this.onThreadItemsChange?.([...bounded])
   }
 
-  private mergeCachedThreadItems(threadId: string, items: ThreadItem[]): void {
+  private mergeCachedThreadItems(threadId: string, items: ThreadItem[], notify = true): number {
     const merged = new Map((this.threadItemsCache.get(threadId) ?? []).map((item) => [item.id, item]))
     for (const item of items) merged.set(item.id, item)
+    const totalCount = merged.size
     const next = [...merged.values()]
       .sort((left, right) => left.created_at - right.created_at)
       .slice(-MAX_CACHED_THREAD_ITEMS)
     this.threadItemsCache.set(threadId, next)
-    this.onThreadItemsChange?.([...next])
+    if (notify) {
+      this.onThreadItemsChange?.([...next])
+    }
+    return totalCount
   }
 
   private removeCachedThreadItem(threadId: string, itemId: string): void {
@@ -1493,6 +1656,92 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   // Item (Message) operations
   // -----------------------------------------------------------------------
 
+  /**
+   * Batch-load all messages for a multi-thread chat in one chat-scoped
+   * drizzle-solid query (paginated) so subsequent per-thread `loadThreadItems`
+   * calls resolve from memory instead of triggering an N+1 SPARQL storm.
+   */
+  async prefetchChatThreadItems(
+    chatId: string,
+    threadIds: readonly string[],
+    _context?: StoreContext,
+  ): Promise<void> {
+    const normalizedChatId = extractChatId(chatId)
+    const existingPrefetch = this.chatThreadItemsPrefetchPromises.get(normalizedChatId)
+    if (existingPrefetch) {
+      await existingPrefetch
+    }
+
+    const uniqueThreadIds = [...new Set(threadIds.filter((id) => typeof id === 'string' && id.length > 0))]
+    const uncachedThreadIds = uniqueThreadIds.filter((id) => !this.completeThreadItemCaches.has(id))
+    if (uncachedThreadIds.length <= 1) return
+
+    const targetThreadIdsByNormalized = new Map<string, string[]>()
+    for (const threadId of uncachedThreadIds) {
+      const normalizedThreadId = extractThreadId(threadId) ?? threadId
+      const list = targetThreadIdsByNormalized.get(normalizedThreadId)
+      if (list) list.push(threadId)
+      else targetThreadIdsByNormalized.set(normalizedThreadId, [threadId])
+    }
+
+    const prefetchPromise = (async () => {
+      try {
+        const { rows, complete } = await this.selectMessagesForChat(normalizedChatId)
+        if (!complete) return
+
+        const rowsByThreadId = new Map<string, any[]>()
+        for (const threadId of uncachedThreadIds) {
+          rowsByThreadId.set(threadId, [])
+        }
+
+        for (const row of rows) {
+          if (!isVisibleMessageForChatThread(normalizedChatId, null, row)) continue
+          const rowThreadId = extractThreadId(row.thread)
+          if (!rowThreadId) continue
+          const matchingIds = targetThreadIdsByNormalized.get(rowThreadId)
+          if (!matchingIds) continue
+          for (const threadId of matchingIds) {
+            rowsByThreadId.get(threadId)!.push(row)
+          }
+        }
+
+        const loadedAt = Date.now()
+        for (const threadId of uncachedThreadIds) {
+          const threadRows = rowsByThreadId.get(threadId) ?? []
+          const data = threadRows.map((message: any) => {
+            const item = messageRecordToItem(message, threadId)
+            this.cacheMessageRow(item.id, message)
+            return item
+          })
+          const hydratedItems = (await Promise.all(data.map(async (item) => {
+            const hydratedItem = await this.hydrateItemAttachments(item)
+            const generatedImage = this.generatedImageFromAssistant(hydratedItem)
+            return generatedImage
+              ? [hydratedItem, await this.hydrateItemAttachments(generatedImage)]
+              : [hydratedItem]
+          }))).flat()
+
+          const mergedCount = this.mergeCachedThreadItems(threadId, hydratedItems, false)
+          this.threadItemsLoadedAt.set(threadId, loadedAt)
+          if (mergedCount <= MAX_CACHED_THREAD_ITEMS) {
+            this.completeThreadItemCaches.add(threadId)
+          }
+        }
+      } catch (error) {
+        console.warn('[LocalStore] Batch chat thread prefetch failed; falling back to per-thread loads:', error)
+      }
+    })()
+
+    this.chatThreadItemsPrefetchPromises.set(normalizedChatId, prefetchPromise)
+    try {
+      await prefetchPromise
+    } finally {
+      if (this.chatThreadItemsPrefetchPromises.get(normalizedChatId) === prefetchPromise) {
+        this.chatThreadItemsPrefetchPromises.delete(normalizedChatId)
+      }
+    }
+  }
+
   async loadThreadItems(
     threadId: string,
     after: string | undefined,
@@ -1588,19 +1837,24 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     return true
   }
 
-  async refreshThreadItems(threadId: string, context: StoreContext): Promise<void> {
+  async refreshThreadItems(
+    threadId: string,
+    context: StoreContext,
+    options?: { force?: boolean },
+  ): Promise<void> {
     await this.completeThreadItemLoadPromises.get(threadId)
+    const force = options?.force === true
     // Every local write updates the in-memory item cache synchronously. ChatKit
     // requests an immediate refresh after those writes; querying the whole RDF
     // graph again here adds no freshness and can exceed a minute on managed
     // Pods. Reserve the expensive reload for external/explicit refreshes.
-    if (this.locallyMutatedThreadIds.delete(threadId)) {
+    if (!force && this.locallyMutatedThreadIds.delete(threadId)) {
       const cached = this.threadItemsCache.get(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return
     }
     const loadedAt = this.threadItemsLoadedAt.get(threadId)
-    if (loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
+    if (!force && loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
       const cached = this.threadItemsCache.get(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return

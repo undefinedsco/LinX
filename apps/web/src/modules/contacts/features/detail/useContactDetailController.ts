@@ -93,6 +93,11 @@ export function useContactDetailController() {
     notify,
   })
   const isGroup = !!persistedContact && isGroupContact(persistedContact)
+  const contactIri = useMemo(() => (
+    persistedContact && !isGroup
+      ? contactOps.resolveContactIri(persistedContact)
+      : null
+  ), [isGroup, persistedContact])
   const rawAddress = persistedContact && !isGroup && /^https?:\/\//i.test(persistedContact.about ?? '')
     ? persistedContact.about as string
     : null
@@ -172,6 +177,7 @@ export function useContactDetailController() {
       commonGroups,
       address: formatAccountAddress(rawAddress),
       fullAddress: rawAddress,
+      contactIri,
     },
     space,
     sync: {

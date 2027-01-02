@@ -30,8 +30,10 @@ describe('selectConversationBanner', () => {
     expect(selectConversationBanner({ ...all, matrixAuthorizationRequired: false, serviceAccessRequired: false })).toBe('offline')
   })
 
-  it('shows offline before load error, and load error before reconnect', () => {
+  it('shows offline before load error, and load error before continuation, readonly, and reconnect', () => {
     expect(selectConversationBanner({ ...calm, online: false, loadError: true, reconnectStatus: 'syncing' })).toBe('offline')
-    expect(selectConversationBanner({ ...calm, loadError: true, reconnectStatus: 'syncing' })).toBe('load-error')
+    expect(selectConversationBanner({ ...calm, loadError: true, hostSessionContinuationError: true, hostSessionReadOnly: true, reconnectStatus: 'syncing' })).toBe('load-error')
+    expect(selectConversationBanner({ ...calm, hostSessionContinuationError: true, hostSessionReadOnly: true, reconnectStatus: 'error' })).toBe('host-session-continuation')
+    expect(selectConversationBanner({ ...calm, hostSessionReadOnly: true, reconnectStatus: 'error' })).toBe('host-session-readonly')
   })
 })

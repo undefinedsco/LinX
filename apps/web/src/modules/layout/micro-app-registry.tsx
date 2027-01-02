@@ -1,6 +1,8 @@
-import { lazy, type ComponentType, type PropsWithChildren, type ReactNode } from 'react'
+import { lazy, useCallback, type ComponentType, type PropsWithChildren, type ReactNode } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 import {
+  FolderKanban,
   MessageSquare,
   Bell,
   Users,
@@ -15,6 +17,7 @@ import {
 
 export const microAppIds = [
   'chat',
+  'projects',
   'inbox',
   'contacts',
   'files',
@@ -62,6 +65,7 @@ export interface MicroAppLayoutConfig {
   }
   hideIcon?: boolean
   hideHeader?: boolean
+  hideHeaderOnCompact?: boolean
 }
 
 export interface MicroAppLayoutConfigBridgeProps {
@@ -104,6 +108,38 @@ const ChatListPane = lazyPane(() =>
 const ChatContentPane = lazyPane(() =>
   import('@/modules/chat/components/ChatContentPane').then((mod) => ({ default: mod.ChatContentPane })),
 )
+const OverviewListPane = lazyPane(() =>
+  import('@/modules/overview/components/OverviewListPane').then((mod) => ({ default: mod.OverviewListPane })),
+)
+const OverviewContentPane = lazyPane(() =>
+  import('@/modules/overview/components/OverviewContentPane').then((mod) => ({
+    default: function OverviewContentPaneRoute(props: MicroAppPaneProps) {
+      const navigate = useNavigate()
+      const handleOpenInFiles = useCallback((workspaceUri: string) => {
+        void import('@/modules/files/app/store').then(({ useFilesStore }) => {
+          const normalized = workspaceUri.endsWith('/') ? workspaceUri : `${workspaceUri}/`
+          const store = useFilesStore.getState()
+          store.openAllFilesScope()
+          store.selectTreeNode(`container:${normalized}`, normalized)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'files' } })
+        })
+      }, [navigate])
+      const handleOpenChat = useCallback((sessionRef: string) => {
+        void import('@/modules/chat/store').then(({ useChatStore }) => {
+          useChatStore.getState().selectChat(sessionRef)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'chat' } })
+        })
+      }, [navigate])
+      return (
+        <mod.OverviewContentPane
+          {...props}
+          onOpenInFiles={handleOpenInFiles}
+          onOpenChat={handleOpenChat}
+        />
+      )
+    },
+  })),
+)
 const InboxListPane = lazyPane(() =>
   import('@/modules/inbox/components/InboxListPane').then((mod) => ({ default: mod.InboxListPane })),
 )
@@ -131,7 +167,23 @@ const FilesListPane = lazyPane(() =>
   import('@/modules/files/features/tree/FilesTreePane').then((mod) => ({ default: mod.FilesTreePane })),
 )
 const FilesWorkspacePane = lazyPane(() =>
-  loadFilesWorkspacePane().then((mod) => ({ default: mod.FilesWorkspacePane })),
+  loadFilesWorkspacePane().then((mod) => ({
+    default: function FilesWorkspacePaneRoute(props: MicroAppPaneProps) {
+      const navigate = useNavigate()
+      const handleOpenProjectOverview = useCallback((workspaceUri: string) => {
+        void import('@/modules/overview/app/store').then(({ useOverviewStore }) => {
+          useOverviewStore.getState().selectProject(workspaceUri)
+          void navigate({ to: '/$microAppId', params: { microAppId: 'projects' } })
+        })
+      }, [navigate])
+      return (
+        <mod.FilesWorkspacePane
+          {...props}
+          onOpenProjectOverview={handleOpenProjectOverview}
+        />
+      )
+    },
+  })),
 )
 const ModelServicesListPane = lazyPane(() =>
   import('@/modules/model-services/features/list/ModelServicesListPane').then((mod) => ({ default: mod.ModelServicesListPane })),
@@ -142,8 +194,12 @@ const ModelServicesContentPane = lazyPane(() =>
 const TasksWorkspacePane = lazyPane(() =>
   import('@/modules/tasks/TasksWorkspacePage').then((mod) => ({ default: mod.TasksWorkspacePage })),
 )
-const MePane = lazyPane(() =>
-  import('./MePage').then((mod) => ({ default: mod.MePage })),
+const loadMePage = () => import('@/modules/layout/MePage')
+const MeListPane = lazyPane(() =>
+  loadMePage().then((mod) => ({ default: mod.MeListPane })),
+)
+const MeContentPane = lazyPane(() =>
+  loadMePage().then((mod) => ({ default: mod.MeContentPane })),
 )
 const ProfileEditorPane = lazyPane(() =>
   import('@/modules/profile/ProfileEditorPage').then((mod) => ({ default: mod.ProfileEditorPage })),
@@ -178,6 +234,17 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     ListPane: ChatListPane,
     ContentPane: ChatContentPane,
     LayoutConfigBridge: ChatLayoutConfigBridge,
+  },
+  projects: {
+    id: 'projects',
+    label: '项目',
+    icon: FolderKanban,
+    header: {
+      moduleTitle: '项目',
+    },
+    ListPane: OverviewListPane,
+    ContentPane: OverviewContentPane,
+    hideContentHeaderOnCompact: true,
   },
   inbox: {
     id: 'inbox',
@@ -235,7 +302,7 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     hideContentHeader: true,
   },
   // R6: 我的 AI 这一轮不做；做事的方法改从聊天信息和联系人里用弹窗打开。
-  // 我: the narrow-window tab (收藏、设置 live inside it).
+  // 我: desktop embeds 个人资料 beside MeListPane; compact shows the flat icon menu.
   me: {
     id: 'me',
     label: '我',
@@ -243,7 +310,9 @@ export const microAppRegistry: Record<MicroAppId, MicroAppDefinition> = {
     header: {
       moduleTitle: '我',
     },
-    ContentPane: MePane,
+    ListPane: MeListPane,
+    ContentPane: MeContentPane,
+    hideContentHeader: true,
   },
   profile: {
     id: 'profile',

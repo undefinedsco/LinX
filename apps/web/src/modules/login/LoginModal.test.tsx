@@ -122,10 +122,10 @@ describe('LoginModal', () => {
     expect(screen.getByRole('dialog', { name: '登录 LinX' })).toHaveAttribute('aria-modal', 'true')
   })
 
-  it('shows restoring view with spinner', () => {
+  it('shows restoring view with spinner after flicker-suppression delay', async () => {
     const props = createProps({ state: 'restoring' })
     render(<LoginModal {...props} />)
-    expect(screen.getByText('正在回到上次的位置…')).toBeTruthy()
+    expect(await screen.findByText('正在回到上次的位置…')).toBeTruthy()
   })
 
   it('shows the storage conflict view when the current space does not match the profile binding', () => {
@@ -193,7 +193,7 @@ describe('LoginModal', () => {
     expect(props.onOpenCurrentSpacePodSetup).toHaveBeenCalledTimes(1)
   })
 
-  it('shows restoring view with account avatar when stored account exists', () => {
+  it('shows restoring view with account avatar when stored account exists', async () => {
     const props = createProps({
       state: 'restoring',
       storedAccount: {
@@ -202,7 +202,7 @@ describe('LoginModal', () => {
       },
     })
     render(<LoginModal {...props} />)
-    expect(screen.getByText('Ganlu')).toBeTruthy()
+    expect(await screen.findByText('Ganlu')).toBeTruthy()
     expect(screen.getByText('正在回到上次的位置…')).toBeTruthy()
   })
 
@@ -250,7 +250,7 @@ describe('LoginModal', () => {
     render(<LoginModal {...props} />)
 
     expect(screen.getByText('登录已过期')).toBeTruthy()
-    expect(screen.getByText('没发出的草稿还在这台电脑，重新登录后继续。')).toBeTruthy()
+    expect(screen.getByText('没发出的草稿还在这台设备上，重新登录后继续。')).toBeTruthy()
     expect(screen.queryByText('登录状态已失效。请重新登录。')).toBeNull()
     expect(screen.queryByRole('button', { name: '关闭错误提示' })).toBeNull()
 
@@ -302,56 +302,67 @@ describe('LoginModal', () => {
     expect(container.querySelector('.bg-muted')).toBeTruthy()
   })
 
-  it('asks where the data should live with three plain choices (S6)', () => {
+  it('renders unified PodSignIn choose-service dropdown with cloud, local, and standalone on desktop', () => {
     const props = createProps()
 
     const { container } = render(<LoginModal {...props} />)
 
     expect(screen.getByRole('heading', { name: '登录 LinX' })).toBeTruthy()
-    expect(screen.getByText('先选你的数据放在哪里。以后可以在 设置 › 空间与服务 里查看。')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /云端空间.*换设备也能用/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /本机空间.*保存在这台电脑/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /独立空间.*不需要网络账号/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '使用其他空间…' })).toBeTruthy()
-    expect(screen.getByText('登录不会自动创建空间；需要创建时会先问你。')).toBeTruthy()
-    const loginCard = container.querySelector('[data-login-card-size="auto"]')
-    expect(loginCard?.classList.contains('bg-card')).toBe(true)
-    expect(loginCard?.classList.contains('border')).toBe(true)
+    expect(container.querySelector('[data-pod-sign-in-frame="dialog"]')).toBeTruthy()
+    expect(container.querySelector('[data-pod-sign-in-state="choose-service"]')).toBeTruthy()
+
+    const trigger = screen.getByRole('button', { name: '选择空间服务' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'listbox')
+    fireEvent.click(trigger)
+
+    expect(screen.getByRole('option', { name: '云端空间' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /本机空间/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /独立空间/ })).toBeTruthy()
+    expect(screen.getByLabelText('输入其他 Pod 空间地址…')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '继续' })).toHaveAttribute('data-pod-sign-in-primary', 'true')
+    expect(container.querySelector('[data-login-card-size="auto"]')).toBeTruthy()
 
     expect(screen.queryByText('IDP')).toBeNull()
     expect(screen.queryByText('SP')).toBeNull()
     expect(screen.queryByText('provisionCode')).toBeNull()
   })
 
-  it('opens the login window straight from the chosen space', () => {
+  it('connects to the selected provider from the dropdown when clicking primary action', () => {
     const props = createProps()
     render(<LoginModal {...props} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /^云端空间/ }))
+    // Default selected is cloud
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
     expect(props.onSelectSpace).toHaveBeenLastCalledWith('cloud')
     expect(props.onConnect).toHaveBeenLastCalledWith('cloud')
 
-    fireEvent.click(screen.getByRole('button', { name: /^本机空间/ }))
+    // Select local
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.click(screen.getByRole('option', { name: /本机空间/ }))
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
     expect(props.onSelectSpace).toHaveBeenLastCalledWith('local')
     expect(props.onConnect).toHaveBeenLastCalledWith('local')
 
-    fireEvent.click(screen.getByRole('button', { name: /^独立空间/ }))
+    // Select standalone
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.click(screen.getByRole('option', { name: /独立空间/ }))
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
     expect(props.onConnect).toHaveBeenLastCalledWith('standalone')
   })
 
-  it('disables a space that this device cannot offer, and says why', () => {
+  it('omits local and standalone options from the dropdown when unavailable', () => {
     const props = createProps({
       providers: createProps().providers.filter((provider) => provider.id === 'cloud'),
     })
     render(<LoginModal {...props} />)
 
-    expect(screen.getByRole('button', { name: /^本机空间/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /^独立空间/ })).toBeDisabled()
-    expect(screen.getAllByText('没找到这台电脑上的 LinX 服务')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: /^云端空间/ })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    expect(screen.getByRole('option', { name: '云端空间' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /本机空间/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /独立空间/ })).toBeNull()
   })
 
-  it('shows Local startup status inline without leaving the compact login state', () => {
+  it('shows Local startup status inline and disables controls while busy', () => {
     const props = createProps({
       localLoginStatus: {
         active: true,
@@ -362,7 +373,8 @@ describe('LoginModal', () => {
     render(<LoginModal {...props} />)
 
     expect(screen.getByText('正在启动本机空间…')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /^云端空间/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '选择空间服务' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '继续' })).toBeDisabled()
   })
 
   it('shows compact Local preparation copy without raw progress detail', () => {
@@ -442,6 +454,7 @@ describe('LoginModal', () => {
   it('shows remembered Local account with avatar and binding label without storage switch', () => {
     const props = createProps({
       state: 'idle',
+      onForgetRemembered: vi.fn(),
       storedAccount: {
         displayName: 'Alice',
         issuerUrl: 'https://id.undefineds.co',
@@ -459,9 +472,10 @@ describe('LoginModal', () => {
     expect(screen.getByRole('button', { name: '进入' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '换个账号' })).toBeTruthy()
     expect(screen.queryByText('数据保存位置')).toBeNull()
-    expect(screen.queryByRole('button', { name: /云端/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /本机/ })).toBeNull()
-    expect(container.querySelector('[data-account-local-marker]')).toBeTruthy()
+    expect(container.querySelector('[data-storage-kind="edge"]')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '忘记' }))
+    expect(props.onForgetRemembered).toHaveBeenCalledTimes(1)
   })
 
   it('shows remembered Cloud account with cloud binding label', () => {
@@ -484,7 +498,7 @@ describe('LoginModal', () => {
     expect(screen.getByRole('button', { name: '进入' })).toBeTruthy()
   })
 
-  it('marks remembered Standalone accounts with the standalone avatar badge', () => {
+  it('marks remembered Standalone accounts with the edge storage badge', () => {
     const props = createProps({
       state: 'idle',
       storedAccount: {
@@ -498,13 +512,12 @@ describe('LoginModal', () => {
 
     const { container } = render(<LoginModal {...props} />)
 
-    expect(container.querySelector('[data-account-standalone-marker]')).toBeTruthy()
-    expect(container.querySelector('[data-account-local-marker]')).toBeNull()
+    expect(container.querySelector('[data-storage-kind="edge"]')).toBeTruthy()
     expect(container.textContent).not.toContain('Standalone')
     expect(container.textContent).toContain('独立空间')
   })
 
-  it('treats localhost fallback accounts as Standalone instead of Local', () => {
+  it('treats localhost fallback accounts as Standalone edge storage', () => {
     const props = createProps({
       state: 'idle',
       storedAccount: {
@@ -516,11 +529,11 @@ describe('LoginModal', () => {
 
     const { container } = render(<LoginModal {...props} />)
 
-    expect(container.querySelector('[data-account-standalone-marker]')).toBeTruthy()
-    expect(container.querySelector('[data-account-local-marker]')).toBeNull()
+    expect(container.querySelector('[data-storage-kind="edge"]')).toBeTruthy()
+    expect(container.textContent).toContain('独立空间')
   })
 
-  it('treats LAN fallback accounts as Standalone instead of Local', () => {
+  it('treats LAN fallback accounts as Standalone edge storage', () => {
     const props = createProps({
       state: 'idle',
       storedAccount: {
@@ -532,31 +545,36 @@ describe('LoginModal', () => {
 
     const { container } = render(<LoginModal {...props} />)
 
-    expect(container.querySelector('[data-account-standalone-marker]')).toBeTruthy()
-    expect(container.querySelector('[data-account-local-marker]')).toBeNull()
+    expect(container.querySelector('[data-storage-kind="edge"]')).toBeTruthy()
+    expect(container.textContent).toContain('独立空间')
   })
 
-  it('keeps other Solid spaces behind 使用其他空间… and ships no third-party catalog', () => {
-    render(<LoginModal {...createProps()} />)
+  it('supports adding custom Pod spaces inline inside the dropdown with zero layout shift', async () => {
+    const props = createProps()
+    render(<LoginModal {...props} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '使用其他空间…' }))
-
-    expect(screen.getByText('使用其他空间')).toBeTruthy()
-    expect(screen.getByRole('textbox', { name: '空间地址' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
     expect(screen.queryByText('Google')).toBeNull()
     expect(screen.queryByText('GitHub')).toBeNull()
     expect(screen.queryByText('企业 SSO')).toBeNull()
-    // No configured providers: no empty flex-1 list, so the card fits its content.
-    const otherView = document.querySelector('[data-login-view="other"]') as HTMLElement
-    expect(otherView.className).not.toContain('h-full')
-    expect(otherView.querySelector('.flex-1')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '返回' }))
-    expect(screen.getByRole('button', { name: /^云端空间/ })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('输入其他 Pod 空间地址…'), {
+      target: { value: 'https://pod.custom.example' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+
+    await waitFor(() => {
+      expect(props.onAddProvider).toHaveBeenCalledWith('https://pod.custom.example')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    expect(props.onConnect).toHaveBeenCalledWith('https://pod.custom.example')
   })
 
-  it('lists only configured third-party providers and connects them directly', () => {
+  it('lists configured third-party providers in the dropdown, connects them, and supports removal', () => {
+    const onRemoveProvider = vi.fn()
     const props = createProps({
+      onRemoveProvider,
       providers: [
         ...createProps().providers,
         {
@@ -579,26 +597,37 @@ describe('LoginModal', () => {
     })
     render(<LoginModal {...props} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '使用其他空间…' }))
-    fireEvent.click(screen.getByRole('button', { name: /Acme SSO/ }))
-
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Acme SSO' }))
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
     expect(props.onConnect).toHaveBeenCalledWith('acme-sso')
+
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.click(screen.getByRole('button', { name: '移除 Acme SSO' }))
+    expect(onRemoveProvider).toHaveBeenCalledWith('https://sso.acme.example')
   })
 
-  it('keeps an invalid custom space address in place and explains how to fix it', () => {
+  it('validates custom provider URLs inline and keeps invalid input in place', async () => {
     const props = createProps()
     render(<LoginModal {...props} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '使用其他空间…' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '空间地址' }), {
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.change(screen.getByLabelText('输入其他 Pod 空间地址…'), {
       target: { value: 'https://' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
 
-    expect(screen.getByRole('alert')).toHaveTextContent('连不上这个地址。确认它在运行，再试一次。')
-    expect(screen.getByRole('textbox', { name: '空间地址' })).toHaveValue('https://')
+    expect(await screen.findByRole('alert')).toHaveTextContent('地址格式不对，请检查后再试')
+    expect(screen.getByLabelText('输入其他 Pod 空间地址…')).toHaveValue('https://')
     expect(props.onAddProvider).not.toHaveBeenCalled()
     expect(props.onConnect).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('输入其他 Pod 空间地址…'), {
+      target: { value: 'ftp://example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('仅支持 https:// 或本机 http:// 地址')
+    expect(props.onAddProvider).not.toHaveBeenCalled()
   })
 
   it('waits for an explicit click before continuing from the ready Local view', () => {
@@ -830,17 +859,18 @@ describe('LoginModal', () => {
     expect(screen.getByText('正在验证身份')).toBeTruthy()
   })
 
-  it('shows error banner and allows dismissal', () => {
+  it('shows warning notice line and clears it when changing provider', () => {
     const props = createProps({ error: '连接失败' })
     render(<LoginModal {...props} />)
 
-    expect(screen.getByText('连接失败')).toBeTruthy()
+    expect(screen.getByRole('alert')).toHaveTextContent('连接失败')
 
-    fireEvent.click(screen.getByRole('button', { name: '关闭错误提示' }))
+    fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+    fireEvent.click(screen.getByRole('option', { name: /本机空间/ }))
     expect(props.onClearError).toHaveBeenCalledTimes(1)
   })
 
-  it('renders Xpod PodSignIn-style single-CTA login without Local/Standalone options on mobile clients (HarmonyOS / iOS / Android)', () => {
+  it('hides Local/Standalone options in the dropdown on mobile clients (HarmonyOS / iOS / Android)', () => {
     const originalUserAgent = navigator.userAgent
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
@@ -850,12 +880,12 @@ describe('LoginModal', () => {
       const props = createProps()
       render(<LoginModal {...props} />)
 
-      expect(screen.getByRole('button', { name: '使用 Xpod 登录' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: '使用其他 Solid 空间' })).toBeTruthy()
-      expect(screen.queryByRole('button', { name: /本机空间/ })).toBeNull()
-      expect(screen.queryByRole('button', { name: /独立空间/ })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+      expect(screen.getByRole('option', { name: '云端空间' })).toBeTruthy()
+      expect(screen.queryByRole('option', { name: /本机空间/ })).toBeNull()
+      expect(screen.queryByRole('option', { name: /独立空间/ })).toBeNull()
 
-      fireEvent.click(screen.getByRole('button', { name: '使用 Xpod 登录' }))
+      fireEvent.click(screen.getByRole('button', { name: '继续' }))
       expect(props.onSelectSpace).toHaveBeenCalledWith('cloud')
       expect(props.onConnect).toHaveBeenCalledWith('cloud')
     } finally {
@@ -866,7 +896,7 @@ describe('LoginModal', () => {
     }
   })
 
-  it('lets users switch Cloud region between .cn and .co and connects to the selected authority', () => {
+  it('lets users switch Cloud region between .cn and .co inside the dropdown and connects to the selected authority', () => {
     window.localStorage.removeItem('linx-cloud-region')
     try {
       const props = createProps({
@@ -892,17 +922,19 @@ describe('LoginModal', () => {
       })
       render(<LoginModal {...props} />)
 
-      const cnRadio = screen.getByRole('radio', { name: '中国站' })
-      const coRadio = screen.getByRole('radio', { name: '国际站' })
-      expect(coRadio.getAttribute('aria-checked')).toBe('true')
-      expect(cnRadio.getAttribute('aria-checked')).toBe('false')
+      expect(screen.getByRole('button', { name: '选择空间服务' })).toHaveTextContent('国际站（id.undefineds.co）')
 
-      fireEvent.click(cnRadio)
-      expect(cnRadio.getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(screen.getByRole('button', { name: '选择空间服务' }))
+      const cnOption = screen.getByRole('option', { name: /中国站/ })
+      const coOption = screen.getByRole('option', { name: /国际站/ })
+      expect(coOption.getAttribute('aria-selected')).toBe('true')
+      expect(cnOption.getAttribute('aria-selected')).toBe('false')
+
+      fireEvent.click(cnOption)
       expect(window.localStorage.getItem('linx-cloud-region')).toBe('cn')
-      expect(screen.getByRole('button', { name: /云端空间.*id\.undefineds\.cn/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '选择空间服务' })).toHaveTextContent('中国站（id.undefineds.cn）')
 
-      fireEvent.click(screen.getByRole('button', { name: /^云端空间/ }))
+      fireEvent.click(screen.getByRole('button', { name: '继续' }))
       expect(props.onSelectSpace).toHaveBeenCalledWith('cloud')
       expect(props.onConnect).toHaveBeenCalledWith('https://id.undefineds.cn')
     } finally {

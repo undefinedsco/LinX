@@ -8,12 +8,36 @@ const mockMutateAsync = vi.fn()
 const mockUseCreateSourceIngest = vi.fn()
 const mockUseSelectedFilesLocation = vi.fn()
 
+const mockUseSolidDatabase = vi.fn(() => ({ db: null }))
+
 vi.mock('@/providers/solid-session-provider', () => ({
   useSession: () => ({ session: { info: { isLoggedIn: false } } }),
 }))
 
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => mockUseSolidDatabase(),
+}))
+
+vi.mock('@/lib/data/current-pod-base', () => ({
+  resolveCurrentPodBaseUrl: (db: { podBaseUrl?: string } | null) => db?.podBaseUrl ?? null,
+}))
+
 vi.mock('../features/list/FilesListPane', () => ({
-  FilesListPane: () => <div>files list</div>,
+  FilesListPane: ({
+    compactNavigation,
+    onOpenCompactTree,
+  }: {
+    compactNavigation?: React.ReactNode
+    onOpenCompactTree?: () => void
+  }) => (
+    <div>
+      {onOpenCompactTree ? (
+        <button type="button" onClick={onOpenCompactTree} aria-label="浏览文件夹">树</button>
+      ) : null}
+      <span>files list</span>
+      {compactNavigation}
+    </div>
+  ),
 }))
 
 vi.mock('../features/detail/FileDetailPane', () => ({
@@ -221,12 +245,13 @@ describe('FilesWorkspacePane', () => {
     expect(screen.getByText('files list')).toBeInTheDocument()
   })
 
-  it('shows the file list first and defers mounting the detail pane in compact Files when no file is selected', () => {
+  it('shows the file list first without an extra h-11 header and defers mounting the detail pane in compact Files', () => {
     useFilesStore.setState({ selectedFileId: null })
 
     render(<FilesWorkspacePane theme="light" compact />)
 
     expect(screen.getByLabelText('文件列表').className).toContain('max-md:flex')
+    expect(screen.queryByRole('button', { name: '返回文件列表' })).toBeNull()
     expect(screen.queryByLabelText('文件工作区')).toBeNull()
   })
 
@@ -254,4 +279,156 @@ describe('FilesWorkspacePane', () => {
     expect(screen.queryByText('当前范围来自聊天关联文件；目录仍按 Pod 原始位置打开。')).not.toBeInTheDocument()
   })
 
+  it('offers a shortcut back to project overview when viewing a /projects/<name>/ directory', () => {
+    const onOpenProjectOverview = vi.fn()
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/projects/home/quotes/',
+      selectedFileId: 'https://pod.example/projects/home/quotes/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={onOpenProjectOverview} />)
+
+    expect(screen.getByTestId('files-project-overview-banner')).toHaveTextContent('项目文件夹：home')
+    fireEvent.click(screen.getByRole('button', { name: '查看此项目的进度与跟进 →' }))
+    expect(onOpenProjectOverview).toHaveBeenCalledWith('https://pod.example/projects/home/')
+  })
+
+  it('hides the project overview shortcut outside /projects/<name>/ directories', () => {
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/documents/',
+      selectedFileId: 'https://pod.example/documents/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
+  })
+
+  it('ignores nested /backup/projects/<name>/ directories outside the current Pod root projects folder', () => {
+    mockUseSolidDatabase.mockReturnValueOnce({ db: { podBaseUrl: 'https://pod.example/' } as any })
+    useFilesStore.setState({
+      selectedTreeNodeId: 'container:https://pod.example/backup/projects/home/',
+      selectedFileId: 'https://pod.example/backup/projects/home/',
+    })
+
+    render(<FilesWorkspacePane theme="light" onOpenProjectOverview={vi.fn()} />)
+
+    expect(screen.queryByTestId('files-project-overview-banner')).toBeNull()
+  })
+
+  it('syncs compact file detail navigation with browser history pushState and popstate', async () => {
+    const pushStateSpy = vi.spyOn(window.history, 'pushState')
+    render(<FilesWorkspacePane theme="light" compact />)
+
+    act(() => {
+      useFilesStore.getState().selectFile('https://pod.example/.data/workspaces/ws-1/cards/note.md')
+    })
+
+    await waitFor(() => {
+      expect(pushStateSpy).toHaveBeenCalled()
+    })
+    expect(window.history.state?.__linxFilesNav).toEqual({
+      selectedFileId: 'https://pod.example/.data/workspaces/ws-1/cards/note.md',
+      selectedTreeNodeId: 'container:https://pod.example/.data/workspaces/ws-1/cards/',
+      depth: 1,
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))
+    })
+
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+    })
+    pushStateSpy.mockRestore()
+  })
+
+  it('steps up folder navigation on popstate in compact mode', async () => {
+    const rootNode = 'container:https://pod.example/.data/workspaces/ws-1/cards/'
+    const subUri = 'https://pod.example/.data/workspaces/ws-1/cards/sub/'
+    const subNode = `container:${subUri}`
+    useFilesStore.setState({ selectedTreeNodeId: rootNode, selectedFileId: null, folderHistory: [] })
+
+    render(<FilesWorkspacePane theme="light" compact />)
+
+    act(() => {
+      useFilesStore.getState().enterFolder({ treeNodeId: subNode, containerUri: subUri })
+    })
+
+    await waitFor(() => {
+      expect(window.history.state?.__linxFilesNav).toEqual({
+        selectedFileId: subUri,
+        selectedTreeNodeId: subNode,
+        depth: 2,
+      })
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', {
+        state: { __linxFilesNav: { selectedFileId: null, selectedTreeNodeId: rootNode, depth: 0 } },
+      }))
+    })
+
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedTreeNodeId).toBe(rootNode)
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+    })
+  })
+
+  it('steps back one level at a time (file detail -> subfolder -> root) on popstate in compact mode', async () => {
+    const rootNode = 'container:https://pod.example/.data/workspaces/ws-1/cards/'
+    const subUri = 'https://pod.example/.data/workspaces/ws-1/cards/sub/'
+    const subNode = `container:${subUri}`
+    const fileUri = `${subUri}note.md`
+    useFilesStore.setState({ selectedTreeNodeId: rootNode, selectedFileId: null, folderHistory: [] })
+
+    render(<FilesWorkspacePane theme="light" compact />)
+
+    act(() => {
+      useFilesStore.getState().enterFolder({
+        treeNodeId: subNode,
+        containerUri: subUri,
+        selectContainerDetail: false,
+      })
+    })
+    await waitFor(() => {
+      expect(window.history.state?.__linxFilesNav).toEqual({
+        selectedFileId: null,
+        selectedTreeNodeId: subNode,
+        depth: 1,
+      })
+    })
+
+    act(() => {
+      useFilesStore.getState().selectFile(fileUri)
+    })
+    await waitFor(() => {
+      expect(window.history.state?.__linxFilesNav).toEqual({
+        selectedFileId: fileUri,
+        selectedTreeNodeId: subNode,
+        depth: 2,
+      })
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', {
+        state: { __linxFilesNav: { selectedFileId: null, selectedTreeNodeId: subNode, depth: 1 } },
+      }))
+    })
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+      expect(useFilesStore.getState().selectedTreeNodeId).toBe(subNode)
+    })
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', {
+        state: { __linxFilesNav: { selectedFileId: null, selectedTreeNodeId: rootNode, depth: 0 } },
+      }))
+    })
+    await waitFor(() => {
+      expect(useFilesStore.getState().selectedTreeNodeId).toBe(rootNode)
+      expect(useFilesStore.getState().selectedFileId).toBeNull()
+      expect(useFilesStore.getState().folderHistory).toEqual([])
+    })
+  })
 })

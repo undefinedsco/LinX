@@ -17,6 +17,7 @@ describe('Files add menu model', () => {
     expect(model.actions.map(({ id, label }) => ({ id, label }))).toEqual([
       { id: 'create-document', label: '新建文档' },
       { id: 'create-table', label: '新建表格' },
+      { id: 'create-whiteboard', label: '新建白板' },
       { id: 'create-folder', label: '新建文件夹' },
       { id: 'upload-files', label: '上传文件' },
       { id: 'upload-folder', label: '上传文件夹' },

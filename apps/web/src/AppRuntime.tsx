@@ -6,6 +6,7 @@ import { PodCollectionsBootstrap } from './providers/pod-collections-bootstrap'
 import { TelemetryProvider } from './lib/telemetry/telemetry-provider'
 import { useCapacitorRuntimeBridge } from './lib/pwa/capacitor-bridge'
 import { useMobileViewportSync } from './lib/pwa/use-mobile-viewport'
+import { NativeVoiceGatewayAutoConfig } from './modules/voice/app/use-native-voice-gateway-autoconfig'
 import { useSessionTokenMaintenance } from './modules/login/hooks/use-session-token-maintenance'
 import {
   cleanupExpiredLoginTransaction,
@@ -43,8 +44,8 @@ export function AppRuntime() {
   if (!isAuthCallback) {
     reconcileLoginClientSchema()
     cleanupExpiredLoginTransaction()
-    // Capture headless `/device?code=...` synchronously before Inrupt's session restore
-    // can touch browser history or trigger OIDC redirect.
+    // Capture headless `/device?code=...` and `/invite/...` synchronously before
+    // Inrupt's session restore can trigger a silent OIDC redirect to `/auth/callback`.
     if (typeof window !== 'undefined' && window.location.pathname === '/device') {
       const params = new URLSearchParams(window.location.search)
       const rawCode = (params.get('code') ?? params.get('user_code') ?? '').trim()
@@ -53,6 +54,8 @@ export function AppRuntime() {
         const formatted = cleaned.length > 4 ? `${cleaned.slice(0, 4)}-${cleaned.slice(4)}` : cleaned
         setPendingPostLoginPath(formatted ? `/device?code=${encodeURIComponent(formatted)}` : '/device')
       }
+    } else if (typeof window !== 'undefined' && window.location.pathname.startsWith('/invite/')) {
+      setPendingPostLoginPath(`${window.location.pathname}${window.location.search}`)
     }
   }
 
@@ -74,6 +77,7 @@ export function AppRuntime() {
     >
       <SolidDatabaseProvider>
         <SessionTokenMaintenance />
+        <NativeVoiceGatewayAutoConfig />
         <PodCollectionsBootstrap>
           <TelemetryProvider>
             <RouterProvider router={router} />

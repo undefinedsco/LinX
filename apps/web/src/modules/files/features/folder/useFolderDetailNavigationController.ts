@@ -40,8 +40,12 @@ export function useFolderDetailNavigationController({
     setDetailTab('preview')
   }
 
-  function openChild(child: FilesEntry, trigger: FolderChildOpenTrigger) {
-    const effect = planFolderChildOpenEffect(child, trigger)
+  function openChild(
+    child: FilesEntry,
+    trigger: FolderChildOpenTrigger,
+    options?: { singleTapOpen?: boolean },
+  ) {
+    const effect = planFolderChildOpenEffect(child, trigger, options)
     switch (effect.type) {
       case 'browse-container':
         selectTreeNode(effect.treeNodeId, child.uri)

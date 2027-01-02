@@ -475,7 +475,7 @@ describe('folder detail model helpers', () => {
     })).toEqual({
       kind: 'empty',
       emptyState: {
-        message: '当前容器没有可浏览子项。',
+        message: '这里还没有文件，点下方新建或上传',
       },
     })
     expect(model.projectFolderDetailContentState({

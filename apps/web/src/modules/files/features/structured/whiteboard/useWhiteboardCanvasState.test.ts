@@ -2,8 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  legacyWhiteboardCanvasResourceUri,
   parseWhiteboardCanvas,
   serializeWhiteboardCanvas,
+  whiteboardCanvasResourceUri,
   type WhiteboardCanvas,
 } from '../../../domain/structured/structured-whiteboard-canvas'
 import {
@@ -91,5 +93,49 @@ describe('useWhiteboardCanvasState', () => {
     act(() => result.current.takeLatest())
     expect(result.current.canvas.nodes[0].x).toBe(300)
     expect(result.current.status).toBe('saved')
+  })
+
+  it('read-falls back to a legacy hidden .canvas for a project board and promotes non-destructively on save', async () => {
+    const projectUri = `${POD}projects/linx-pod/`
+    const canonicalUri = whiteboardCanvasResourceUri(POD, projectUri)
+    const legacyUri = legacyWhiteboardCanvasResourceUri(POD, projectUri)
+    expect(canonicalUri).toBe(`${POD}projects/linx-pod/whiteboard.canvas`)
+    expect(legacyUri).toContain('/.data/views/whiteboard/')
+
+    const legacyBoard: WhiteboardCanvas = { nodes: [card('legacy-1', 42)], edges: [] }
+    const access = makeAccess({
+      read: vi.fn(async (uri: string) => {
+        if (uri === legacyUri) {
+          return { uri, state: 'exists', content: serializeWhiteboardCanvas(legacyBoard, { viewOf: projectUri }), etag: '"legacy-1"' } as const
+        }
+        return { uri, state: 'missing', content: null, etag: null } as const
+      }),
+    })
+
+    const { result } = renderHook(() => useWhiteboardCanvasState({
+      documentUri: projectUri,
+      legacy: { selectedSubjects: [] },
+      access,
+      saveDelayMs: 5,
+    }))
+
+    await waitFor(() => expect(result.current.status).toBe('saved'))
+    expect(result.current.canvas.nodes).toMatchObject([{ id: 'legacy-1', x: 42 }])
+    expect(access.read).toHaveBeenCalledWith(canonicalUri)
+    expect(access.read).toHaveBeenCalledWith(legacyUri)
+
+    // Saving/editing promotes to canonical /projects/linx-pod/whiteboard.canvas with If-None-Match: *
+    act(() => result.current.updateCanvas((c) => ({ ...c, nodes: [{ ...c.nodes[0], x: 120 }] })))
+    await waitFor(() => expect(access.write).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(access.write).mock.calls[0]?.[0]).toMatchObject({
+      uri: canonicalUri,
+      expect: { kind: 'absent' },
+    })
+    expect(parseWhiteboardCanvas(vi.mocked(access.write).mock.calls[0]?.[0].content)?.canvas.nodes[0]).toMatchObject({
+      id: 'legacy-1',
+      x: 120,
+    })
+    // Never writes to or overwrites the legacy hidden file.
+    expect(vi.mocked(access.write).mock.calls.every(([call]) => call.uri === canonicalUri)).toBe(true)
   })
 })

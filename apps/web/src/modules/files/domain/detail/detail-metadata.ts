@@ -151,6 +151,7 @@ export function getFilesEntrySemanticPolicy(semanticKind: FilesEntrySemanticKind
   if (semanticKind === 'access-policy-sidecar') return '这是文件级 ACL/ACR sidecar。'
   if (isLockedVocabRegistry(semanticKind)) return '这是 locked vocabulary registry，写入应通过 proposal/approval。'
   if (semanticKind === 'source-linked-card') return '这是 source-linked card，原始来源和 Ingest 输出通过 proposal 审批后再写入。'
+  if (semanticKind === 'whiteboard-canvas') return '这是 JSON Canvas 1.0 白板文件，直接打开画布编辑并按 ETag 条件保存。'
   if (semanticKind === 'structured-data') return '这是个人 `.data` 结构化数据，schema 变更应提升到 `/.vocab/`。'
   if (semanticKind === 'meta-sidecar') return '这是文件级 `.meta` sidecar。'
   return '按 Pod resource 路径浏览。'

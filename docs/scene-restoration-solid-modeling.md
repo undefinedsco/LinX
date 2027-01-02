@@ -372,7 +372,7 @@ linx://{device-id}/path/to/directory
 - 方法、知识确认、训练授权、模型启用不是上述授权的别名，不能互相推断。
 - 恢复与审计引用真实请求、决定来源、适用 grant/policy 依据和运行结果，不把 UI 里的选择档位存成新权限真相。
 
-`docs/approval-grant-design.md` 当前缺失，是 R6 DEP05 的领域依赖。反应窗口、强制人审类别、撤回/过期及并发 apply 合同由原 owner 补齐；不能用此文档的通用 `policy` 字段承诺已经具备完整授权能力。
+原缺失的 `docs/approval-grant-design.md`（R6 DEP05）现已收口为：跨仓权威合同 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）、现行交互规范 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md) 与实现契约 [`packages/agent-runtime/src/auto-judge.ts`](../packages/agent-runtime/src/auto-judge.ts)。反应窗口、强制人审类别、撤回/过期及并发 apply 语义以这些权威文档为准，不能用此文档的通用 `policy` 字段替代完整授权能力。
 
 ## 9. 有权限的恢复与失败分流
 

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
+import { EVENTS } from '@inrupt/solid-client-authn-browser'
 import { useSession } from '@/providers/solid-session-context'
 import { useNavigate } from '@tanstack/react-router'
 import { defaultMicroAppId } from '@/modules/layout/micro-app-registry'
 import { isLocalAccessUrl } from '@/lib/local-access-url'
+import { SESSION_EXPIRED_USER_MESSAGE } from '@/lib/user-facing-errors'
 import { getRememberedAccount, useLoginStore, type StoredAccount } from '@linx/stores/login'
 import { useSessionRestore } from './hooks/use-session-restore'
 import { useOidcConnect } from './hooks/use-oidc-connect'
@@ -14,6 +16,8 @@ import {
   clearPendingPostLoginMicroAppId,
   clearSolidClientRegistrationForAccount,
   clearSolidSessionForAccount,
+  clearSolidSessionPreservingClient,
+  clearStoredSolidRefreshState,
   clearStoredSolidSession,
   clearUnrestorableSolidAuthState,
   ensurePendingPostLoginMicroAppId,
@@ -24,10 +28,17 @@ import {
   isInvalidClientError,
   isInvalidClientErrorCode,
   markLoginClientSchemaCurrent,
+  rememberSolidClientRegistration,
   resolveAndConsumePostLoginTarget,
   resolvePostLoginMicroAppId,
   SIGN_OUT_EVENT,
+  SOLID_SESSION_EXPIRED_EVENT,
+  getPendingPostLoginPath,
+  normalizeSafeRelativePath,
+  setPendingPostLoginPath,
+  type SwitchAccountOptions,
   SWITCH_ACCOUNT_EVENT,
+  type SolidSessionExpiredDetail,
 } from './login-utils'
 import {
   getLoginTransactionRetryEntryUrl,
@@ -90,6 +101,9 @@ export function useLoginController() {
   }, [setLegacyState])
   const loginSuccess = useCallback((account: StoredAccount) => {
     markLoginClientSchemaCurrent()
+    sessionExpiryHandledRef.current = false
+    sessionExpiredRef.current = false
+    explicitSignOutRef.current = false
     dispatchFlow({ type: 'set-phase', phase: 'authenticated' })
     legacyLoginSuccess(account)
   }, [legacyLoginSuccess])
@@ -122,6 +136,12 @@ export function useLoginController() {
   const desktopRememberedAccountHydratedRef = useRef(false)
   const loginFinalizeGenerationRef = useRef(0)
   const isMountedRef = useRef(true)
+  const phaseRef = useRef(state)
+  phaseRef.current = state
+  const sessionExpiryHandledRef = useRef(false)
+  const sessionExpiredRef = useRef(false)
+  const explicitSignOutRef = useRef(false)
+  const wasSessionLoggedInWhileAuthenticatedRef = useRef(false)
 
   useEffect(() => {
     isMountedRef.current = true
@@ -169,11 +189,12 @@ export function useLoginController() {
   const connectReadyLocalSnapshot = useCallback(async (
     snapshot: LocalOnboardingSnapshot,
     source: LocalLoginProviderSource,
-    options?: { restoreAccount?: StoredAccount | null; isInvalidClientRetry?: boolean },
+    options?: { restoreAccount?: StoredAccount | null; isInvalidClientRetry?: boolean; forceInteractive?: boolean },
   ) => {
     const storedSolidSession = getStoredSolidSession()
     const accountForReuse = options?.restoreAccount ?? storedAccount
     const shouldTrySilentDesktopAuth = isDesktop
+      && !options?.forceInteractive
       && session.info.isLoggedIn !== true
       && canReuseSessionForLocalSpace({
         account: accountForReuse,
@@ -344,7 +365,7 @@ export function useLoginController() {
       setConnectingProvider(null)
       setError(formatLoginErrorForUser(
         callbackError.description ?? callbackError.error,
-        '登录凭据已失效（OIDC 客户端未注册），请重新登录。',
+        '登录状态已过期，请重新登录。',
       ))
       navigate({
         to: '/$microAppId',
@@ -433,6 +454,9 @@ export function useLoginController() {
     resetDesktopAuthState()
 
     if (embeddedAuthorization.reason === 'completed') {
+      sessionExpiryHandledRef.current = false
+      sessionExpiredRef.current = false
+      explicitSignOutRef.current = false
       setError(null)
       setState('restoring')
       return
@@ -479,6 +503,7 @@ export function useLoginController() {
     if (state === 'authenticated') return
     if (storageConflict) return
     if (suppressAutoLoginRef.current) return
+    if (sessionExpiredRef.current) return
 
     const resolvedAccountContext = resolveAccountContext(storedAccount, providers)
     const storageProviderLabel = resolvedAccountContext.storageProviderLabel
@@ -689,10 +714,11 @@ export function useLoginController() {
 
   const startLocalLogin = useCallback(async (
     source: LocalLoginProviderSource,
-    options?: { restoreAccount?: StoredAccount | null },
+    options?: { restoreAccount?: StoredAccount | null; forceInteractive?: boolean },
   ) => {
     loginFinalizeGenerationRef.current += 1
     suppressAutoLoginRef.current = false
+    explicitSignOutRef.current = false
     setStorageConflict(null)
     setError(null)
     setState('idle')
@@ -707,7 +733,8 @@ export function useLoginController() {
 
     try {
       const canRestoreLocalSession = Boolean(
-        options?.restoreAccount
+        !options?.forceInteractive
+        && options?.restoreAccount
         && canReuseSessionForLocalSpace({
           account: options.restoreAccount,
           providers,
@@ -719,9 +746,11 @@ export function useLoginController() {
       if (!canRestoreLocalSession && session.info.isLoggedIn) {
         try {
           suppressAutoLoginRef.current = true
-          await logout()
+          explicitSignOutRef.current = true
+          await logout({ logoutType: 'app' })
         } finally {
           suppressAutoLoginRef.current = false
+          explicitSignOutRef.current = false
         }
       }
 
@@ -772,6 +801,7 @@ export function useLoginController() {
       if (snapshot.state === 'ready') {
         await connectReadyLocalSnapshot(snapshot, source, {
           restoreAccount: options?.restoreAccount ?? storedAccount,
+          forceInteractive: options?.forceInteractive,
         })
         return
       }
@@ -802,6 +832,9 @@ export function useLoginController() {
   const connect = useCallback(async (providerKey: string, options?: { prompt?: 'none' | 'consent' | 'login'; isInvalidClientRetry?: boolean }) => {
     loginFinalizeGenerationRef.current += 1
     suppressAutoLoginRef.current = false
+    explicitSignOutRef.current = false
+    sessionExpiryHandledRef.current = false
+    sessionExpiredRef.current = false
     lastConnectKeyRef.current = providerKey
     setStorageConflict(null)
     const normalizedProviderKeyUrl = normalizeUrl(providerKey)
@@ -893,7 +926,9 @@ export function useLoginController() {
   ])
 
   const continueStoredAccount = useCallback(async () => {
+    const forceInteractiveRelogin = sessionExpiredRef.current
     suppressAutoLoginRef.current = false
+    explicitSignOutRef.current = false
     setStorageConflict(null)
     setError(null)
     ensurePendingPostLoginMicroAppId(resolvePostLoginMicroAppId())
@@ -903,6 +938,8 @@ export function useLoginController() {
       ?? normalizeRememberedUrl(storedAccount?.issuerUrl)
       ?? (storedAccount?.webId && isLocalAccessUrl(storedAccount.webId) ? 'http://localhost:5737' : null)
     if (!targetStorageProviderUrl) {
+      sessionExpiredRef.current = false
+      sessionExpiryHandledRef.current = false
       setState('idle')
       return
     }
@@ -916,7 +953,50 @@ export function useLoginController() {
       || storedAccount?.issuerLabel === 'Local'
       || storedAccount?.issuerLabel === 'Standalone'
     if (isRememberedLocal) {
-      void startLocalLogin(resolveLocalSourceForStoredAccount(storedAccount, matched), { restoreAccount: storedAccount })
+      sessionExpiredRef.current = false
+      sessionExpiryHandledRef.current = false
+      void startLocalLogin(resolveLocalSourceForStoredAccount(storedAccount, matched), {
+        restoreAccount: forceInteractiveRelogin ? null : storedAccount,
+        forceInteractive: forceInteractiveRelogin,
+      })
+      return
+    }
+
+    if (forceInteractiveRelogin) {
+      if (session.info.isLoggedIn) {
+        try {
+          suppressAutoLoginRef.current = true
+          explicitSignOutRef.current = true
+          await logout({ logoutType: 'app' })
+        } catch {
+          // ignore logout failures; local cleanup still runs below.
+        } finally {
+          suppressAutoLoginRef.current = false
+          explicitSignOutRef.current = false
+        }
+      }
+      clearSolidSessionForAccount({
+        issuerUrl: storedAccount?.issuerUrl ?? targetStorageProviderUrl,
+        webId: session.info.webId ?? storedAccount?.webId,
+        storageProviderUrl: storedAccount?.storageProviderUrl,
+      })
+      clearStoredSolidRefreshState()
+      sessionExpiredRef.current = false
+      sessionExpiryHandledRef.current = false
+      if (matched) {
+        const matchedSource = resolveLoginProviderSource(matched)
+        if (isLocalLoginProviderSource(matchedSource)) {
+          void startLocalLogin(matchedSource, { forceInteractive: true })
+          return
+        }
+        void connect(matched.id)
+        return
+      }
+      if (isLocalAccessUrl(targetStorageProviderUrl)) {
+        void startLocalLogin('standalone', { forceInteractive: true })
+        return
+      }
+      void connect(targetStorageProviderUrl)
       return
     }
 
@@ -989,7 +1069,7 @@ export function useLoginController() {
         if (isInvalidClientError(restoreError)) {
           clearSolidClientRegistrationForAccount({ issuerUrl: storedSolidSession?.issuerUrl ?? targetStorageProviderUrl })
           clearSolidSessionForAccount({ issuerUrl: storedSolidSession?.issuerUrl ?? targetStorageProviderUrl })
-          setError(formatLoginErrorForUser(restoreError, '登录凭据已失效（OIDC 客户端未注册），请重新登录。'))
+          setError(formatLoginErrorForUser(restoreError, '登录状态已过期，请重新登录。'))
         }
         setState('idle')
       })
@@ -1012,7 +1092,7 @@ export function useLoginController() {
     }
 
     void connect(targetStorageProviderUrl, connectOptions)
-  }, [connect, isDesktop, providers, session, setError, setState, setStorageConflict, startLocalLogin, storedAccount])
+  }, [connect, isDesktop, logout, providers, session, setError, setState, setStorageConflict, startLocalLogin, storedAccount])
 
   // Desktop cannot rely on the SessionProvider iframe restore path because
   // the identity provider callback must return through Electron's loopback
@@ -1022,6 +1102,7 @@ export function useLoginController() {
     if (!isDesktop || desktopAutoRestoreAttemptedRef.current) return
     if (!desktopRememberedAccountHydratedRef.current) return
     if (!storedAccount || session.info.isLoggedIn || sessionRequestInProgress) return
+    if (sessionExpiredRef.current || suppressAutoLoginRef.current) return
 
     desktopAutoRestoreAttemptedRef.current = true
     continueStoredAccount()
@@ -1035,6 +1116,7 @@ export function useLoginController() {
   useEffect(() => {
     if (isDesktop || !restore.restoreFailed || webSilentRestoreAttemptedRef.current) return
     if (!storedAccount || session.info.isLoggedIn || sessionRequestInProgress) return
+    if (sessionExpiredRef.current || suppressAutoLoginRef.current) return
     if (window.location.pathname.startsWith('/auth/callback')) return
     if (
       storedAccount.issuerLabel === 'Local'
@@ -1198,10 +1280,19 @@ export function useLoginController() {
     state,
   ])
 
-  const switchAccount = useCallback(async () => {
+  const switchAccount = useCallback(async (options?: SwitchAccountOptions) => {
+    const preservedPostLoginPath = options?.returnPath
+      ? normalizeSafeRelativePath(options.returnPath)
+      : options?.preservePostLoginPath
+        ? getPendingPostLoginPath()
+        : null
     loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     suppressAutoLoginRef.current = true
+    explicitSignOutRef.current = true
+    sessionExpiredRef.current = false
+    sessionExpiryHandledRef.current = false
+    wasSessionLoggedInWhileAuthenticatedRef.current = false
     try {
       await logout()
     } catch {
@@ -1210,6 +1301,9 @@ export function useLoginController() {
     clearPendingLoginAttempt()
     clearPendingPostLoginMicroAppId()
     clearStoredSolidSession()
+    if (preservedPostLoginPath) {
+      setPendingPostLoginPath(preservedPostLoginPath)
+    }
     setError(null)
     setStorageConflict(null)
     setStoredAccount(null)
@@ -1240,6 +1334,10 @@ export function useLoginController() {
     loginFinalizeGenerationRef.current += 1
     oidc.cancel()
     suppressAutoLoginRef.current = true
+    explicitSignOutRef.current = true
+    sessionExpiredRef.current = false
+    sessionExpiryHandledRef.current = false
+    wasSessionLoggedInWhileAuthenticatedRef.current = false
     try {
       await logout()
     } catch {
@@ -1270,6 +1368,117 @@ export function useLoginController() {
     setView,
   ])
 
+  const handleSessionExpired = useCallback((detail?: SolidSessionExpiredDetail) => {
+    if (sessionExpiryHandledRef.current) return
+    if (explicitSignOutRef.current) return
+    if (suppressAutoLoginRef.current) return
+    if (phaseRef.current !== 'authenticated') return
+
+    sessionExpiryHandledRef.current = true
+    sessionExpiredRef.current = true
+    suppressAutoLoginRef.current = true
+    desktopAutoRestoreAttemptedRef.current = true
+    webSilentRestoreAttemptedRef.current = true
+    wasSessionLoggedInWhileAuthenticatedRef.current = false
+    loginFinalizeGenerationRef.current += 1
+
+    rememberSolidClientRegistration()
+    const clearedAccountSession = clearSolidSessionForAccount({
+      issuerUrl: detail?.issuerUrl ?? storedAccount?.issuerUrl,
+      webId: detail?.webId ?? session.info.webId ?? storedAccount?.webId,
+      storageProviderUrl: detail?.storageProviderUrl ?? storedAccount?.storageProviderUrl,
+    })
+    if (!clearedAccountSession) {
+      clearSolidSessionPreservingClient()
+    }
+    clearStoredSolidRefreshState()
+    clearPendingLoginAttempt()
+    clearPendingCallbackError()
+
+    setStorageConflict(null)
+    setView('default')
+    setActiveLocalProviderSource('local')
+    setLocalLoginActive(false)
+    setConnectingProvider(null)
+    localConnectKeyRef.current = null
+    silentLocalFallbackStartedRef.current = false
+    resetDesktopAuthState()
+    setState('idle')
+    setError(SESSION_EXPIRED_USER_MESSAGE)
+
+    if (session.info.isLoggedIn) {
+      void logout({ logoutType: 'app' }).catch(() => undefined)
+    }
+  }, [
+    logout,
+    resetDesktopAuthState,
+    session.info.isLoggedIn,
+    session.info.webId,
+    setActiveLocalProviderSource,
+    setConnectingProvider,
+    setError,
+    setLocalLoginActive,
+    setState,
+    setStorageConflict,
+    setView,
+    storedAccount,
+  ])
+
+  const handleSessionExpiredRef = useRef(handleSessionExpired)
+  handleSessionExpiredRef.current = handleSessionExpired
+
+  useEffect(() => {
+    const onWindowSessionExpired = (event: Event) => {
+      const detail = event instanceof CustomEvent
+        ? (event.detail as SolidSessionExpiredDetail | undefined)
+        : undefined
+      handleSessionExpiredRef.current(detail)
+    }
+    const onSdkSessionExpired = () => {
+      handleSessionExpiredRef.current({
+        reason: 'session-expired',
+        webId: session.info.webId ?? null,
+      })
+    }
+    const onSdkSessionAuthenticated = () => {
+      sessionExpiryHandledRef.current = false
+      sessionExpiredRef.current = false
+      explicitSignOutRef.current = false
+    }
+
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onWindowSessionExpired)
+    session.events?.on?.(EVENTS.SESSION_EXPIRED, onSdkSessionExpired)
+    session.events?.on?.(EVENTS.LOGIN, onSdkSessionAuthenticated)
+    session.events?.on?.(EVENTS.SESSION_RESTORED, onSdkSessionAuthenticated)
+
+    return () => {
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onWindowSessionExpired)
+      session.events?.off?.(EVENTS.SESSION_EXPIRED, onSdkSessionExpired)
+      session.events?.off?.(EVENTS.LOGIN, onSdkSessionAuthenticated)
+      session.events?.off?.(EVENTS.SESSION_RESTORED, onSdkSessionAuthenticated)
+    }
+  }, [session.events, session.info])
+
+  useEffect(() => {
+    if (state === 'authenticated' && session.info.isLoggedIn) {
+      wasSessionLoggedInWhileAuthenticatedRef.current = true
+      sessionExpiryHandledRef.current = false
+      sessionExpiredRef.current = false
+      return
+    }
+    if (state !== 'authenticated') {
+      wasSessionLoggedInWhileAuthenticatedRef.current = false
+      return
+    }
+    if (wasSessionLoggedInWhileAuthenticatedRef.current) {
+      wasSessionLoggedInWhileAuthenticatedRef.current = false
+      handleSessionExpiredRef.current({
+        reason: 'session-logged-out',
+        webId: storedAccount?.webId ?? null,
+      })
+    }
+  }, [session.info.isLoggedIn, state, storedAccount?.webId])
+
   // Listen for sign-out events from other components (e.g. PrimaryLayout)
   useEffect(() => {
     const handler = () => void signOut()
@@ -1278,7 +1487,10 @@ export function useLoginController() {
   }, [signOut])
 
   useEffect(() => {
-    const handler = () => void switchAccount()
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<SwitchAccountOptions | undefined>).detail
+      void switchAccount(detail)
+    }
     window.addEventListener(SWITCH_ACCOUNT_EVENT, handler)
     return () => window.removeEventListener(SWITCH_ACCOUNT_EVENT, handler)
   }, [switchAccount])

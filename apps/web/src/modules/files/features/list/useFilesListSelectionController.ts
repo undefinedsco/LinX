@@ -18,9 +18,11 @@ import {
 export function useFilesListSelectionController({
   files,
   openFile,
+  compact = false,
 }: {
   files: FilesEntry[]
   openFile: (file: FilesEntry, trigger: FilesListOpenTrigger) => void
+  compact?: boolean
 }) {
   const selectedFileId = useFilesStore((state) => state.selectedFileId)
   const selectedFileIds = useFilesStore((state) => state.selectedFileIds)
@@ -87,13 +89,17 @@ export function useFilesListSelectionController({
       openFile(file, 'modifier-click')
       return
     }
+    if (compact && file.kind === 'container') {
+      openFile(file, 'explicit-open')
+      return
+    }
     replaceFileSelection([file.uri])
     setInteractionState((current) => projectFilesListInteractionAnchor({
       current,
       selectionAnchorId: file.uri,
     }))
     openFile(file, 'click')
-  }, [files, openFile, replaceFileSelection, selectFile, selectionAnchorId])
+  }, [compact, files, openFile, replaceFileSelection, selectFile, selectionAnchorId])
 
   const applyContextMenuSelection = useCallback((file: FilesEntry) => {
     if (contextMenuSelectionTimerRef.current !== null) {

@@ -1,3 +1,4 @@
+import linxLogoUrl from '@/assets/linx-logo.png'
 import { formatListTime, listTimeValue } from './list-time'
 import type { TopicStatus } from './topic-status'
 
@@ -21,6 +22,8 @@ export interface ChatListEntrySource {
   isProtected: boolean
   /** Explicitly marked in metadata as a hideable worker surface. */
   hideableAsWorker?: boolean
+  /** Multi-session host-harness worker chat that opens on its secondary session list. */
+  isMultiSessionWorker?: boolean
   headlineTopic?: { title: string; status: TopicStatus } | null
 }
 
@@ -40,12 +43,15 @@ export interface ChatListEntry {
   starred: boolean
   isProtected: boolean
   hideableAsWorker: boolean
+  isMultiSessionWorker?: boolean
   canDelete: boolean
   canLeave: boolean
   sortTime: number
 }
 
 export { LINX_ASSISTANT_DISPLAY_NAME, displayAssistantName } from '@/lib/assistant-name'
+
+export const LINX_ASSISTANT_DEFAULT_AVATAR_URL = linxLogoUrl
 
 export function avatarTextFor(kind: ChatIdentityKind, title: string): string {
   if (kind === 'assistant') return 'AI'
@@ -73,7 +79,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     id: source.id,
     title: source.title,
     kind: source.kind,
-    avatarUrl: source.avatarUrl ?? null,
+    avatarUrl: source.avatarUrl?.trim() || (source.isProtected ? LINX_ASSISTANT_DEFAULT_AVATAR_URL : null),
     avatarText: avatarTextFor(source.kind, source.title),
     time: formatListTime(source.lastActiveAt, now),
     preview,
@@ -84,6 +90,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
     starred: source.starred,
     isProtected: source.isProtected,
     hideableAsWorker: Boolean(source.hideableAsWorker),
+    ...(typeof source.isMultiSessionWorker === 'boolean' ? { isMultiSessionWorker: source.isMultiSessionWorker } : {}),
     canDelete: !source.isProtected && source.kind !== 'group',
     canLeave: source.kind === 'group',
     sortTime: listTimeValue(source.lastActiveAt),
@@ -91,7 +98,7 @@ export function projectChatListEntry(source: ChatListEntrySource, now: number = 
 }
 
 /**
- * LinX 助手 first, then 标星 (there is no separate 置顶), then the most recent
+ * LinX 助手 first, then 收藏 (there is no separate 置顶), then the most recent
  * conversation.
  */
 export function orderChatListEntries<T extends Pick<ChatListEntry, 'starred' | 'sortTime' | 'isProtected'>>(entries: readonly T[]): T[] {

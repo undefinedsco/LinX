@@ -44,7 +44,7 @@ export function ResourceViewBar<ViewId extends string = string>({
       aria-label={ariaLabel}
       data-resource-view-bar="true"
       data-control-placement={controlPlacement}
-      className={cn('flex h-10 min-w-0 items-center gap-1 overflow-hidden border-b border-border/30', className)}
+      className={cn('flex h-10 min-w-0 items-center gap-1 overflow-hidden border-b border-border/30 max-md:h-auto max-md:min-h-11', className)}
     >
       {children ?? <><div
         aria-label="视图选项"

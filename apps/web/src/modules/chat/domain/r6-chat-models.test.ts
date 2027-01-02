@@ -36,7 +36,7 @@ describe('schedule label', () => {
 })
 
 describe('chat list model', () => {
-  it('puts LinX 助手 first, then 标星, then recent', () => {
+  it('puts LinX 助手 first, then 收藏, then recent', () => {
     const make = (id: string, over: object) => projectChatListEntry({
       id, title: id, kind: 'person', starred: false, muted: false, unreadCount: 0, isProtected: false, ...over,
     })

@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { useSession } from '@/providers/solid-session-context'
@@ -7,6 +6,13 @@ import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { SecretaryWelcome, type SecretaryWelcomeProps } from '../../../ui/SecretaryWelcome'
 import { NamingCard } from '../cards/OtherCards'
 import { ConversationProvider, useConversationIdentity, useResolveConversationIdentity } from '../ConversationContext'
+import {
+  ASSISTANT_AVATAR_CLASS,
+  ASSISTANT_BUBBLE_CLASS,
+  ASSISTANT_CONTENT_WRAPPER_CLASS,
+  CONVERSATION_STREAM_CLASS,
+  WeChatPlainComposer,
+} from '../ui/wechat-styles'
 import { hasBeenWelcomed, markWelcomed } from './welcome-state'
 
 export const WELCOME_SUGGESTIONS = [
@@ -26,10 +32,10 @@ const ABILITIES: Array<[string, string]> = [
 function AssistantBubble({ children, name }: { children: React.ReactNode; name: string }) {
   return (
     <div className="flex items-start gap-2.5">
-      <span aria-hidden="true" title={name} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary text-[13px] font-semibold text-primary-foreground">
+      <span aria-hidden="true" title={name} className={ASSISTANT_AVATAR_CLASS}>
         AI
       </span>
-      <div className="max-w-[72%] space-y-2">{children}</div>
+      <div className={ASSISTANT_CONTENT_WRAPPER_CLASS}>{children}</div>
     </div>
   )
 }
@@ -37,7 +43,7 @@ function AssistantBubble({ children, name }: { children: React.ReactNode; name: 
 function IntroBubble({ name }: { name: string }) {
   return (
     <AssistantBubble name={name}>
-      <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm leading-relaxed">
+      <div className={ASSISTANT_BUBBLE_CLASS}>
         <p>你好，我是你的助手。我能帮你：</p>
         <ul className="mt-1 space-y-0.5">
           {ABILITIES.map(([title, text]) => <li key={title}><strong>{title}</strong>：{text}</li>)}
@@ -74,7 +80,7 @@ export function WelcomeIntro({ name, agentUri, named, onNamed, onSuggestion }: {
           <NamingCard uri={agentUri} onNamed={onNamed} />
         ) : (
           <>
-            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm">好，以后我叫{named}。想先做点什么？</div>
+            <div className={ASSISTANT_BUBBLE_CLASS}>好，以后我叫{named}。想先做点什么？</div>
             <div className="flex flex-wrap gap-2">
               {WELCOME_SUGGESTIONS.map((suggestion) => (
                 <Button key={suggestion.id} size="sm" variant="outline" onClick={() => onSuggestion(suggestion)}>
@@ -186,7 +192,7 @@ export function WelcomeConversation(props: SecretaryWelcomeProps & { chatId: str
     <ConversationProvider value={identity}>
       <section data-testid="welcome-conversation" className="flex h-full min-h-0 flex-1 flex-col bg-background">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6">
+          <div className={CONVERSATION_STREAM_CLASS}>
             <WelcomeIntro
               name={named ?? identity.agentName}
               agentUri={identity.agentUri}
@@ -196,30 +202,18 @@ export function WelcomeConversation(props: SecretaryWelcomeProps & { chatId: str
             />
           </div>
         </div>
-        <div className="border-t border-border px-4 py-3">
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-lg border border-border bg-card px-2 py-1.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
-            <textarea
-              aria-label="消息"
-              rows={1}
-              placeholder="消息"
-              value={props.composerValue}
-              onChange={(event) => props.onComposerValueChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && canSend) {
-                  event.preventDefault()
-                  finish(true)
-                  props.onSubmit()
-                }
-              }}
-              className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
-            />
-            <Button size="sm" disabled={!canSend} onClick={() => { finish(true); props.onSubmit() }}>
-              <Send className="mr-1 h-3.5 w-3.5" aria-hidden="true" />发送
+        <WeChatPlainComposer
+          value={props.composerValue}
+          onChange={props.onComposerValueChange}
+          onSubmit={() => { finish(true); props.onSubmit() }}
+          disabled={!canSend}
+          status={props.composerStatus}
+          extraActions={props.onRetry ? (
+            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={props.onRetry}>
+              {props.retryLabel}
             </Button>
-          </div>
-          {props.composerStatus ? <p className="mx-auto mt-1 max-w-3xl text-xs text-muted-foreground">{props.composerStatus}</p> : null}
-          {props.onRetry ? <Button size="sm" variant="outline" className="mt-2" onClick={props.onRetry}>{props.retryLabel}</Button> : null}
-        </div>
+          ) : null}
+        />
       </section>
     </ConversationProvider>
   )

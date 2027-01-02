@@ -21,6 +21,7 @@ export interface FilesExplorerControllerInput {
   retryContainer?: (containerUri: string) => void
   treeOnly?: boolean
   groups?: boolean
+  compact?: boolean
   agentNames?: Record<string, string>
   sharedWithMe?: FilesExplorerProjectionInput['sharedWithMe']
 }
@@ -44,6 +45,7 @@ export function useFilesExplorerController({
   retryContainer,
   treeOnly = false,
   groups = false,
+  compact = false,
   agentNames,
   sharedWithMe,
 }: FilesExplorerControllerInput) {
@@ -91,8 +93,12 @@ export function useFilesExplorerController({
     const decision = resolveFilesListOpenDecision(entry, trigger)
     switch (decision.type) {
       case 'browse-container':
-        toggleFolder(entry.uri)
-        enterFolder({ treeNodeId: decision.treeNodeId, containerUri: entry.uri })
+        if (!compact) toggleFolder(entry.uri)
+        enterFolder({
+          treeNodeId: decision.treeNodeId,
+          containerUri: entry.uri,
+          ...(compact ? { selectContainerDetail: false } : {}),
+        })
         break
       case 'select-file':
         selectFile(decision.fileUri)
@@ -112,7 +118,7 @@ export function useFilesExplorerController({
         requestEditableFileSheetOpen(decision.fileUri)
         break
     }
-  }, [enterFolder, requestEditableFileInlineEdit, requestEditableFileSheetOpen, selectFile, setDetailTab, toggleFolder])
+  }, [compact, enterFolder, requestEditableFileInlineEdit, requestEditableFileSheetOpen, selectFile, setDetailTab, toggleFolder])
 
   const handleRowKeyDown = useCallback((rowUri: string, key: string): string | null => {
     const rowIndex = rows.findIndex((row) => row.kind === 'entry' && row.entry.uri === rowUri)

@@ -4,7 +4,7 @@
  * Allows users to create a group contact with:
  * - Group name input
  * - Unified participant search + multi-select (reuses SelectableContactList)
- * - Minimum 2 member validation
+ * - Minimum 1 member validation when ownerRef is present (2 otherwise)
  * - Calls contactOps.createGroupWithChat() on submit
  * - Closes dialog on success
  */
@@ -77,7 +77,8 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: CreateGroup
   }, [])
 
   const total = selectedParticipants.size + (ownerRef ? 1 : 0)
-  const canCreate = groupName.trim().length > 0 && total >= 2
+  const minMembers = ownerRef ? 1 : 2
+  const canCreate = groupName.trim().length > 0 && total >= minMembers
 
   const handleCreate = async () => {
     if (!canCreate || isCreating || isAuthorizing) return
@@ -171,10 +172,14 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: CreateGroup
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>创建群组</DialogTitle>
-          <DialogDescription>选择成员并创建群聊</DialogDescription>
+          <DialogDescription>
+            {ownerRef
+              ? '可不选现有联系人直接建群，创建后生成邀请链接或二维码拉人（无账号也能注册进群）'
+              : '选择成员并创建群聊'}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
@@ -186,12 +191,12 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: CreateGroup
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
               placeholder="输入群组名称"
-              className="h-9"
+              className="h-9 max-md:min-h-11"
             />
           </div>
 
           <SelectableContactList
-            title="添加参与者"
+            title="添加参与者（可选）"
             icon={<Users className="w-4 h-4" />}
             contacts={filteredParticipants}
             selected={selectedParticipants}
@@ -202,11 +207,13 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: CreateGroup
           />
 
           {total > 0 && (
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs leading-relaxed text-muted-foreground">
               已选: {selectedNames.join(', ') || '无'}（共 {total} 人{ownerRef ? '，包含你' : ''}）
-              {total < 2 && (
-                <span className="text-warning ml-1">（至少选择 {ownerRef ? 1 : 2} 人）</span>
-              )}
+              {ownerRef && selectedParticipants.size === 0 ? (
+                <span className="ml-1">· 创建后可生成邀请链接或二维码拉人进群</span>
+              ) : total < minMembers ? (
+                <span className="text-warning ml-1">（至少选择 {minMembers} 人）</span>
+              ) : null}
             </div>
           )}
 
@@ -239,14 +246,14 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: CreateGroup
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={handleClose}>取消</Button>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" className="max-md:min-h-11" onClick={handleClose}>取消</Button>
           {needsMatrixAuthorization ? (
-            <Button onClick={authorizeAndCreate} disabled={isAuthorizing || isCreating}>
+            <Button className="max-md:min-h-11" onClick={authorizeAndCreate} disabled={isAuthorizing || isCreating}>
               {isAuthorizing ? '正在授权...' : '授权并创建'}
             </Button>
           ) : (
-            <Button onClick={handleCreate} disabled={!canCreate || isCreating}>
+            <Button className="max-md:min-h-11" onClick={handleCreate} disabled={!canCreate || isCreating}>
               {isCreating ? '创建中...' : '创建群组'}
             </Button>
           )}

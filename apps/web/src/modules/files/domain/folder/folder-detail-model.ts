@@ -305,7 +305,7 @@ const FOLDER_DETAIL_TOOLBAR_CHROME: FolderDetailToolbarChrome = {
 }
 
 const FOLDER_DETAIL_EMPTY_STATE_CHROME: FolderDetailEmptyStateChrome = {
-  message: '当前容器没有可浏览子项。',
+  message: '这里还没有文件，点下方新建或上传',
 }
 
 const FOLDER_DESCENDANT_COLUMN_LOADING_MESSAGE = '正在加载...'

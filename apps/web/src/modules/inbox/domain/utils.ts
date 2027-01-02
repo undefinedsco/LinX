@@ -10,10 +10,13 @@ export interface ActionableInboxItemLike {
   status?: string
   /** Auto-judge phase of an approval (`waiting` / `due` / `auto-approved` …). */
   autoPhase?: string | null
+  /** The assistant is judging a worker's request, or counting down to its decision. */
+  assistantHandling?: boolean
 }
 
 /** LinX is waiting to approve it ("LinX 会自动通过"): not the person's to-do. */
 export function isAutoWaitingInboxItem(item: ActionableInboxItemLike): boolean {
+  if (item.assistantHandling) return true
   return item.kind === 'approval' && item.status === 'pending' && (item.autoPhase === 'waiting' || item.autoPhase === 'due')
 }
 
@@ -60,4 +63,25 @@ export function countActionableInboxItems<T extends ActionableInboxItemLike>(ite
 
 export function countAutoWaitingInboxItems<T extends ActionableInboxItemLike>(items: T[]): number {
   return items.filter(isAutoWaitingInboxItem).length
+}
+
+/** Requests whose title, description or question contains every word; the activity log is searched in its own view. */
+export function searchInboxItems<T extends ActionableInboxItemLike & { title: string; description: string; approval?: { context?: string | null } }>(items: T[], query: string): T[] {
+  const words = query.trim().toLowerCase().split(/\s+/u).filter(Boolean)
+  return items.filter((item) => {
+    if (item.kind === 'audit' && item.category !== 'auth_required') return false
+    const text = `${item.title} ${item.description} ${readableContext(item.approval?.context)}`.toLowerCase()
+    return words.every((word) => text.includes(word))
+  })
+}
+
+/** The plain-language parts of a worker's request, not its raw record. */
+function readableContext(context: string | null | undefined): string {
+  if (!context) return ''
+  try {
+    const state = (JSON.parse(context) as { assistantDecision?: Record<string, unknown> } | null)?.assistantDecision
+    return ['why', 'action', 'kindLabel', 'reason'].map((key) => state?.[key]).filter((value) => typeof value === 'string').join(' ')
+  } catch {
+    return ''
+  }
 }

@@ -4,6 +4,7 @@
  * Tool calls the runtime raises for Pod files are executed here, through the Files draft layer:
  * - an existing file of the person's: an unconfirmed draft (keep / undo); with a grant covering the
  *   file (`planAutoJudge`) it is kept at once, still undoable and logged;
+ * - a wiki page: kept at once as well, because the wiki is LinX's own memory of the person;
  * - a file LinX created in this chat: written directly;
  * - table cell / new row: written directly with an undo marker;
  * - new column: unconfirmed, or added at once under a grant.
@@ -238,6 +239,14 @@ export function isDelegatedFileEdit(
   return false
 }
 
+/** The person's wiki (`wiki/`) and the wiki of a project (`projects/<project>/wiki/`): see skills/wiki. */
+export function isWikiPage(uri: string, podRootUri?: string | null): boolean {
+  const root = normalizePodRootUri(podRootUri)
+  if (!root || !uri.startsWith(root)) return false
+  const path = uri.slice(root.length)
+  return !/%2f|%5c/iu.test(path) && /^(?:projects\/[^/]+\/)?wiki\/[^?#]+\.md$/u.test(path)
+}
+
 export const DRAFT_PENDING_NOTICE = '已作为未确认草稿，等用户保留。文件现在还是原样，请不要当作已生效。'
 
 export async function executePodFileTool(
@@ -384,7 +393,8 @@ async function run(name: string, args: Record<string, unknown>, ctx: PodFileTool
       await files.saveRawTextResource(db, current, args.content)
       return '已写入（这是你在本次对话里新建的文件，直接生效）。'
     }
-    const delegated = isDelegatedFileEdit(ctx.grants, uri, ctx.podRootUri)
+    const wikiPage = isWikiPage(uri, ctx.podRootUri)
+    const delegated = wikiPage || isDelegatedFileEdit(ctx.grants, uri, ctx.podRootUri)
     const draft = await files.stageAiDraft(db, {
       ...common,
       targetResourceUri: uri,
@@ -392,6 +402,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: PodFileTool
       delegated,
       summary: str(args.summary),
     })
+    if (draft.state === 'kept' && wikiPage) return 'wiki 已更新，直接生效；用户随时可以撤销，操作已记录。'
     if (draft.state === 'kept') return '已按用户的授权直接保留；用户随时可以撤销，操作已记录。'
     return DRAFT_PENDING_NOTICE
   }

@@ -16,7 +16,8 @@ const mockUseWorkspaceList = vi.fn()
 const mockUseChatList = vi.fn()
 const mockUseThreadList = vi.fn()
 const mockRefetchMessages = vi.fn(async () => undefined)
-const mockUseMessageList = vi.fn(() => ({ data: [] as any[], refetch: mockRefetchMessages }))
+const mockUseMessageList = vi.fn((_chatId?: string | null, _threadId?: string | null) => ({ data: [] as any[], refetch: mockRefetchMessages }))
+const mockUseChatMessageRows = vi.fn((_chatId?: string | null) => mockUseMessageList().data ?? [])
 const mockUseMessageIndex = vi.fn(() => ({ data: [] as any[], refetch: mockRefetchMessages }))
 const mockUseDefaultSecretaryBootstrapSettling = vi.fn()
 const mockChatRefetch = vi.fn()
@@ -38,8 +39,24 @@ const storeState = {
   messageAnchorId: null as string | null,
   selectThread: vi.fn(),
   selectChat: vi.fn(),
+  requestInviteLinks: vi.fn(),
   clearMessageAnchor: mockClearMessageAnchor,
 }
+
+vi.mock('../features/host-sessions/host-harness-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/host-sessions/host-harness-catalog')>()
+  return {
+    ...actual,
+    useHostSessionsCatalog: () => ({
+      entries: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      hasResolved: true,
+      refetch: vi.fn(),
+    }),
+  }
+})
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
@@ -109,8 +126,8 @@ vi.mock('../collections', () => ({
   useChatInit: () => ({ isReady: true }),
   useChatList: () => mockUseChatList(),
   useThreadList: () => mockUseThreadList(),
-  useMessageList: () => mockUseMessageList(),
-  useChatMessageRows: () => mockUseMessageList().data ?? [],
+  useMessageList: (chatId: string | null, threadId: string | null) => mockUseMessageList(chatId, threadId),
+  useChatMessageRows: (chatId: string | null) => mockUseChatMessageRows(chatId),
   useMessageIndex: () => mockUseMessageIndex(),
   useWorkspaceList: () => mockUseWorkspaceList(),
   useChatMutations: () => mockMutations,
@@ -140,8 +157,12 @@ vi.mock('./ChatListPane', () => ({
 }))
 
 vi.mock('../features/conversation/ConversationSurface', () => ({
-  ConversationSurface: ({ sendDisabled }: { sendDisabled: boolean }) => (
-    <div data-testid="conversation-surface-stub" aria-disabled={sendDisabled} />
+  ConversationSurface: ({ sendDisabled, mergeChatThreads }: { sendDisabled: boolean; mergeChatThreads?: boolean }) => (
+    <div
+      data-testid="conversation-surface-stub"
+      aria-disabled={sendDisabled}
+      data-merge-chat-threads={String(mergeChatThreads ?? true)}
+    />
   ),
 }))
 
@@ -1034,6 +1055,133 @@ describe('ChatContentPane', () => {
     rerender(<ChatContentPane theme="dark" />)
 
     expect(mockUseRuntimeSessionEvents.mock.calls.at(-1)?.[1]).toBe(initialHandler)
+  })
+
+  it('shows a clean empty state on desktop for a multi-session worker chat without a second list column or message queries', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = null
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { status: 'active', cwd: '/repo/one', updatedAt: '2026-12-28T06:00:00.000Z' } } } },
+        { id: 'hs_2', title: 'Session Two', metadata: { protocols: { hostHarness: { status: 'completed', cwd: '/repo/two', updatedAt: '2026-12-27T06:00:00.000Z' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.getByText('选择一个会话')).toBeInTheDocument()
+    expect(screen.queryByTestId('host-session-list-view')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('compact-chat-list')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('conversation-surface-stub')).not.toBeInTheDocument()
+    expect(storeState.selectThread).not.toHaveBeenCalled()
+    expect(mockMutations.createThread.mutate).not.toHaveBeenCalled()
+    expect(mockUseMessageList).toHaveBeenCalledWith(null, null)
+    expect(mockUseChatMessageRows).toHaveBeenCalledWith(null)
+  })
+
+  it('delegates Level 2 session browsing to ChatListPane on compact viewports with zero message queries', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = null
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { status: 'active', cwd: '/repo/one' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" compact />)
+
+    expect(screen.getByTestId('compact-chat-list')).toBeInTheDocument()
+    expect(screen.queryByText('选择一个会话')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('conversation-surface-stub')).not.toBeInTheDocument()
+    expect(mockUseMessageList).toHaveBeenCalledWith(null, null)
+    expect(mockUseChatMessageRows).toHaveBeenCalledWith(null)
+  })
+
+  it('disables thread merging without stacking a duplicate header bar when a worker session is selected', () => {
+    storeState.selectedChatId = 'hch_worker'
+    storeState.selectedThreadId = 'hs_1'
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'hch_worker',
+        title: 'Worker Surface',
+        metadata: { protocols: { hostHarness: { source: 'host-harness', surfaceRole: 'worker' } } },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [
+        { id: 'hs_1', title: 'Session One', metadata: { protocols: { hostHarness: { cwd: '/repo/one', gitBranch: 'main' } } } },
+        { id: 'hs_2', title: 'Session Two', metadata: { protocols: { hostHarness: { cwd: '/repo/two' } } } },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.queryByTestId('host-session-header-bar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('conversation-surface-stub')).toHaveAttribute('data-merge-chat-threads', 'false')
+  })
+
+  it('does not render the retired solo owner group invite CTA banner', () => {
+    storeState.selectedChatId = 'matrix-solo/index.ttl#this'
+    storeState.selectedThreadId = 'thread-1'
+    mockUseChatList.mockReturnValue({
+      data: [{
+        id: 'matrix-solo/index.ttl#this',
+        title: '新建邀请群',
+        participants: ['https://alice.example/profile/card#me'],
+        metadata: {
+          protocol: 'matrix',
+          roomId: '!solo:pod.example',
+          memberRoles: {
+            'https://alice.example/profile/card#me': 'owner',
+          },
+        },
+      }],
+      isLoading: false,
+      error: null,
+      refetch: mockChatRefetch,
+    })
+    mockUseThreadList.mockReturnValue({
+      data: [{ id: 'thread-1', title: '默认话题' }],
+      isLoading: false,
+      error: null,
+      refetch: mockThreadRefetch,
+    })
+
+    render(<ChatContentPane theme="light" />)
+
+    expect(screen.queryByTestId('solo-group-invite-cta')).not.toBeInTheDocument()
   })
 
 })

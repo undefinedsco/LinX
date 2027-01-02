@@ -129,6 +129,13 @@ vi.mock('@/components/ShellStatusBadge', () => ({
   ShellStatusBadge: () => <div>ShellStatusBadge</div>,
 }))
 
+vi.mock('@/modules/inbox', () => ({ GrantsView: () => <div data-testid="grants-view">授权页内容</div> }))
+
+vi.mock('@/modules/voice', () => ({
+  AudioSettingsCard: () => <div data-testid="audio-settings-card">AudioSettingsCard</div>,
+  VoiceprintManagerPanel: () => <div data-testid="voiceprint-manager-panel">VoiceprintManagerPanel</div>,
+}))
+
 vi.mock('@/modules/login/hooks/use-local-onboarding', () => ({
   useLocalOnboarding: () => localOnboardingState,
 }))

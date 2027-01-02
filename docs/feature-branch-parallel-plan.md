@@ -1,5 +1,9 @@
 # LinX 特性分支并发实施计划（微应用 + 横向能力）
 
+> [!WARNING] 已过时（历史设计）
+> 本文档为 2026-02-10 的历史并发计划；第 60–63 行引用的 `09-mobile-session-control-ui.md`、`10-cli-collector.md`、`11-mcp-bridge.md`、`12-automation.md` 均已标注过时（旧 `inboxTable` / 三档自治 / 白名单 / `approve_pattern` 等设计已废弃），文末的 thread 级 `policyRef` 旧说法亦不再代表现行审批授权模型。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 更新时间：2026-02-10
 > 适用范围：Chat / Contact / Session / Files / xpod 集成 / MCP / Automation
 

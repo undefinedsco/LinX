@@ -1,6 +1,6 @@
 {
   "name": "linx-monorepo",
-  "version": "0.3.73",
+  "version": "0.3.94",
   "private": true,
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -95,6 +95,7 @@
     "**/@radix-ui/react-dismissable-layer": "1.1.15",
     "**/drizzle-orm": "^0.45.2",
     "**/@undefineds.co/drizzle-solid": "0.3.27",
+    "**/@undefineds.co/models": "0.2.71",
     "**/@tiptap/core": "3.27.1",
     "**/@tiptap/extensions": "3.27.1",
     "**/@tiptap/pm": "3.27.1",

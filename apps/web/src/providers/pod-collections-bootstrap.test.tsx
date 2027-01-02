@@ -13,6 +13,7 @@ const initializeFilesCollectionsMock = vi.fn()
 const subscribeFilesToPodMock = vi.fn()
 const initializeInboxCollectionsMock = vi.fn()
 const subscribeInboxToPodMock = vi.fn()
+const initializeOverviewCollectionsMock = vi.fn()
 const initializeSymphonyControlCollectionsMock = vi.fn()
 const subscribeSymphonyControlToPodMock = vi.fn()
 const ensureLinxWelcomeMock = vi.fn()
@@ -104,6 +105,10 @@ vi.mock('@/modules/inbox/collections', () => ({
   },
 }))
 
+vi.mock('@/modules/overview', () => ({
+  initializeOverviewCollections: (...args: unknown[]) => initializeOverviewCollectionsMock(...args),
+}))
+
 vi.mock('@/modules/symphony/collections', () => ({
   initializeSymphonyControlCollections: (...args: unknown[]) => initializeSymphonyControlCollectionsMock(...args),
   symphonyControlOps: {
@@ -151,6 +156,22 @@ describe('PodCollectionsBootstrap', () => {
       expect(subscribeSymphonyControlToPodMock).not.toHaveBeenCalled()
       unmount()
     }
+  })
+
+  it('subscribes Symphony control collections when booting directly on /projects', async () => {
+    const db = { id: 'db' }
+    useSolidDatabaseMock.mockReturnValue({ db })
+    window.history.replaceState({}, '', '/projects')
+
+    const { unmount } = render(<PodCollectionsBootstrap><div>projects app</div></PodCollectionsBootstrap>)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(db)
+    expect(subscribeSymphonyControlToPodMock).toHaveBeenCalledTimes(1)
+    unmount()
   })
 
   it('keeps mobile compact viewports on the chat list instead of auto-selecting the default secretary', async () => {
@@ -218,6 +239,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(initializeFavoriteCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeFilesCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeInboxCollectionsMock).toHaveBeenCalledWith(null)
+    expect(initializeOverviewCollectionsMock).toHaveBeenCalledWith(null)
     expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(null)
     expect(ensureLinxWelcomeMock).not.toHaveBeenCalled()
     expect(subscribeToPodMock).not.toHaveBeenCalled()
@@ -270,6 +292,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(initializeFavoriteCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeFilesCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeInboxCollectionsMock).toHaveBeenCalledWith(db)
+    expect(initializeOverviewCollectionsMock).toHaveBeenCalledWith(db)
     expect(initializeSymphonyControlCollectionsMock).toHaveBeenCalledWith(db)
     expect(subscribeToPodMock).toHaveBeenCalledTimes(1)
     expect(subscribeFavoritesToPodMock).toHaveBeenCalledTimes(1)
@@ -284,7 +307,7 @@ describe('PodCollectionsBootstrap', () => {
     expect(selectThreadMock).not.toHaveBeenCalled()
     expect(screen.queryByText('正在准备默认助手')).toBeNull()
     expect(screen.getByText('ready app')).toBeTruthy()
-    expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats'] })
+    expect(invalidateQueriesMock).not.toHaveBeenCalledWith({ queryKey: ['chats'] })
 
     await act(async () => {
       resolveWelcome?.({ chatId: 'secretary-chat', created: true })
@@ -294,6 +317,31 @@ describe('PodCollectionsBootstrap', () => {
     expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats'] })
     expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ['chats', 'secretary-chat', 'threads'] })
     expect(screen.getByText('ready app')).toBeTruthy()
+  })
+
+  it('does not re-run chat bootstrap when navigating between chat and non-chat routes, and skips invalidate when created is false', async () => {
+    const db = { id: 'db' }
+    window.history.replaceState({}, '', '/chat')
+    useSolidDatabaseMock.mockReturnValue({ db })
+    ensureLinxWelcomeMock.mockResolvedValue({ chatId: '__secretary__/index.ttl#this', threadId: 't1', created: false })
+
+    const { rerender } = render(<PodCollectionsBootstrap><div>app</div></PodCollectionsBootstrap>)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(initializeChatCollectionsMock).toHaveBeenCalledTimes(1)
+    expect(ensureLinxWelcomeMock).toHaveBeenCalledTimes(1)
+    expect(invalidateQueriesMock).not.toHaveBeenCalled()
+
+    window.history.replaceState({}, '', '/files')
+    rerender(<PodCollectionsBootstrap><div>app</div></PodCollectionsBootstrap>)
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(initializeChatCollectionsMock).toHaveBeenCalledTimes(1)
+    expect(ensureLinxWelcomeMock).toHaveBeenCalledTimes(1)
+    expect(subscribeFilesToPodMock).toHaveBeenCalledTimes(1)
   })
 
   it('waits for chat collection rebind before staging and persisting the default Secretary', async () => {

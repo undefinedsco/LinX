@@ -77,3 +77,50 @@ export function useConversationUpdates(
     }
   }, [agent, conversation, refresh])
 }
+
+export const OWNER_MATRIX_GROUP_POLL_INTERVAL_MS = 3_000
+
+/**
+ * Visibility-aware polling for owner Matrix group rooms, which read through
+ * LocalChatKitStore without a Matrix /sync subscription. Pauses while hidden
+ * or while the agent has a local run in flight so optimistic turns are safe.
+ */
+export function useConversationPoll({
+  agent,
+  enabled,
+  intervalMs = OWNER_MATRIX_GROUP_POLL_INTERVAL_MS,
+  onPoll,
+}: {
+  agent: Pick<LinxConversationAgent, 'whenIdle'>
+  enabled: boolean
+  intervalMs?: number
+  onPoll: () => Promise<void>
+}) {
+  const onPollRef = useRef(onPoll)
+  onPollRef.current = onPoll
+  useEffect(() => {
+    if (!enabled || intervalMs <= 0) return
+    let active = true
+    let inFlight = false
+    const tick = async () => {
+      if (!active || inFlight) return
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        await agent.whenIdle()
+        if (!active) return
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+        await onPollRef.current()
+      } catch {
+        // Retry on the next visible poll tick.
+      } finally {
+        inFlight = false
+      }
+    }
+    const timer = window.setInterval(() => { void tick() }, intervalMs)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [agent, enabled, intervalMs])
+}

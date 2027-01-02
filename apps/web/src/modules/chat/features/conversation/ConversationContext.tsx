@@ -20,9 +20,20 @@ import { useModelServices } from '@/modules/model-services/data/use-model-servic
 import { useSession } from '@/providers/solid-session-context'
 import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { displayNameOf } from '../../domain/display-name'
+import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-session-chat'
+import { chatThreadRefsMatch } from '../../domain/thread-selection'
 import { getPrimaryParticipantUri } from '../../utils/chat-participants'
-import { LINX_DEFAULT_SECRETARY, isLinxDefaultSecretaryChat, useChatList } from '../../collections'
+import { LINX_DEFAULT_SECRETARY, isLinxDefaultSecretaryChat, useChatList, useThreadList } from '../../collections'
 import { agentCollection } from '../../contacts-port'
+import { isHostHarnessThread } from './host-harness-conversation'
+
+function resolveHostHarnessModelLabel(metadata: unknown): string | null {
+  const fromProtocol = readHostHarnessRecord(metadata)?.model
+  if (typeof fromProtocol === 'string' && fromProtocol.trim()) return fromProtocol.trim()
+  const fromRoot = parseMetadataRecord(metadata)?.model
+  if (typeof fromRoot === 'string' && fromRoot.trim()) return fromRoot.trim()
+  return null
+}
 
 export interface ConversationIdentity {
   chatId: string
@@ -42,8 +53,12 @@ export interface ConversationIdentity {
   rememberedUrl: string | null
   /** Name@provider of the person, never the raw address. */
   selfName: string
-  /** Current model label for assistant chats (e.g. "LinX Lite"), null for human/group chats. */
+  /** Current model label for assistant chats (e.g. "LinX Lite"), or actual host-harness model, null when unavailable. */
   modelLabel?: string | null
+  /** True when the active thread or chat belongs to a host-harness worker session. */
+  isHostHarness?: boolean
+  /** True when a remote dev host worker has recently announced itself for this Pod. */
+  hasConnectedRemoteHost?: boolean
 }
 
 const ConversationContext = createContext<ConversationIdentity | null>(null)
@@ -67,7 +82,13 @@ export function useResolveConversationIdentity(input: {
   const { session } = useSession()
   const { db } = useSolidDatabase()
   const { data: chats } = useChatList()
+  const { data: threads = [] } = useThreadList(input.chatId, { enabled: Boolean(input.chatId && input.threadId) })
   const chat = useMemo(() => chats?.find((candidate) => candidate.id === input.chatId) ?? null, [chats, input.chatId])
+  const activeThread = useMemo(
+    () => (input.threadId ? threads.find((candidate) => chatThreadRefsMatch(candidate.id, input.threadId)) ?? null : null),
+    [input.threadId, threads],
+  )
+  const isHostHarness = useMemo(() => isHostHarnessThread(activeThread, chat), [activeThread, chat])
   const webId = session.info.webId ?? null
   const contactUri = getPrimaryParticipantUri(chat, webId)
   const { data: contact } = useEntity(contactResource, contactUri)
@@ -92,6 +113,7 @@ export function useResolveConversationIdentity(input: {
   const isGroup = participants > 2
   const isAssistant = !isGroup && Boolean(resolvedAgent || isSecretary)
   const modelLabel = useMemo(() => {
+    if (isHostHarness) return resolveHostHarnessModelLabel(activeThread?.metadata)
     if (!isAssistant) return null
     const providerId = normalizeAIConfigProviderId(typeof resolvedAgent?.provider === 'string' ? resolvedAgent.provider : '') || LINX_PLATFORM_PROVIDER_ID
     const modelId = normalizeChatModelId(normalizeAIConfigResourceId(typeof resolvedAgent?.model === 'string' ? resolvedAgent.model : '') || DEFAULT_LINX_PLATFORM_MODEL_ID)
@@ -104,7 +126,7 @@ export function useResolveConversationIdentity(input: {
     const builtinModel = builtinModels.find((item) => normalizeChatModelId(item.id) === modelId)
     if (builtinModel?.displayName) return builtinModel.displayName
     return modelId
-  }, [configuredProviders, isAssistant, resolvedAgent?.model, resolvedAgent?.provider])
+  }, [activeThread?.metadata, configuredProviders, isAssistant, isHostHarness, resolvedAgent?.model, resolvedAgent?.provider])
 
   return useMemo<ConversationIdentity>(() => {
     const rememberedUrl = agentId && podBaseUrl
@@ -120,12 +142,13 @@ export function useResolveConversationIdentity(input: {
       contactId: typeof contact?.id === 'string' && contact.id ? contact.id : isSecretary ? LINX_DEFAULT_SECRETARY.contactId : null,
       isSecretary,
       isGroup,
+      isHostHarness,
       podBaseUrl,
       rememberedUrl,
       selfName: webId ? displayNameOf(webId) : '我',
       modelLabel,
     }
-  }, [agentId, agentResourceUri, chat?.title, contact?.id, input.chatId, input.threadId, input.threadUri, isGroup, isSecretary, modelLabel, podBaseUrl, resolvedAgent?.name, webId])
+  }, [agentId, agentResourceUri, chat?.title, contact?.id, input.chatId, input.threadId, input.threadUri, isGroup, isHostHarness, isSecretary, modelLabel, podBaseUrl, resolvedAgent?.name, webId])
 }
 
 export { displayNameOf }

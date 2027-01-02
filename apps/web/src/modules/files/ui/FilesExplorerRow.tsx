@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, CircleAlert, FileText, FolderClosed, MoreHorizontal, Star } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleAlert, FileText, FolderClosed, LayoutGrid, MoreHorizontal, Star } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -15,7 +15,7 @@ import type { FilesExplorerRowOpenTrigger } from './files-explorer-row-types'
 export interface FilesExplorerRowProps {
   uri: string
   name: string
-  iconKind: 'folder' | 'document'
+  iconKind: 'folder' | 'document' | 'whiteboard'
   depth: number
   expandable: boolean
   expanded: boolean
@@ -64,7 +64,7 @@ export function FilesExplorerRow({
   renderContextMenu,
   renderActionsMenu,
 }: FilesExplorerRowProps) {
-  const Icon = iconKind === 'folder' ? FolderClosed : FileText
+  const Icon = iconKind === 'folder' ? FolderClosed : iconKind === 'whiteboard' ? LayoutGrid : FileText
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -113,7 +113,7 @@ export function FilesExplorerRow({
           onDoubleClick={() => onOpen('double-click')}
           onKeyDown={handleKeyDown}
           className={cn(
-            'group relative flex h-7 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1 overflow-hidden px-1 pr-12 text-xs leading-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
+            'group relative flex h-7 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1 overflow-hidden px-1 pr-12 text-xs leading-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0 max-md:min-h-11 max-md:pr-24',
             selected
               ? 'bg-layout-list-selected text-foreground'
               : contextTarget
@@ -126,7 +126,7 @@ export function FilesExplorerRow({
             <button
               type="button"
               aria-label={`${expanded ? '收起' : '展开'} ${name}`}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/70 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
               onClick={(event) => {
                 event.stopPropagation()
                 onToggle()
@@ -156,7 +156,7 @@ export function FilesExplorerRow({
           {onToggleFavorite || renderActionsMenu ? (
             <span
               className={cn(
-                'absolute right-2 top-1/2 z-10 flex shrink-0 -translate-y-1/2 items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100',
+                'absolute right-2 top-1/2 z-10 flex shrink-0 -translate-y-1/2 items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-md:right-0 max-md:opacity-100 [@media(pointer:coarse)]:opacity-100',
                 favorite || selected || contextTarget || actionsMenuOpen ? 'opacity-100' : 'opacity-0',
               )}
               onPointerDown={(event) => event.stopPropagation()}
@@ -167,7 +167,7 @@ export function FilesExplorerRow({
                   type="button"
                   aria-label={`${favorite ? '取消收藏' : '收藏'} ${name}`}
                   title={favorite ? '取消收藏' : '收藏'}
-                  className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                  className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
                   onClick={(event) => {
                     event.stopPropagation()
                     onToggleFavorite()
@@ -183,7 +183,7 @@ export function FilesExplorerRow({
                       type="button"
                       aria-label={`更多 ${name} 操作`}
                       title="更多"
-                      className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                      className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted/80 hover:text-foreground max-md:min-h-11 max-md:min-w-11"
                       onPointerDown={(event) => event.stopPropagation()}
                       onClick={(event) => {
                         event.stopPropagation()

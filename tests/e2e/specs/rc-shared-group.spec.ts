@@ -127,7 +127,7 @@ async function openChat(page: Page): Promise<void> {
 async function openInbox(page: Page): Promise<void> {
   await page.goto('/inbox', { waitUntil: 'domcontentloaded' })
   await expect(
-    page.getByTestId('micro-app-list-panel').getByRole('heading', { name: '收件箱', exact: true }),
+    page.getByTestId('micro-app-list-panel').getByRole('textbox', { name: '搜索收件箱', exact: true }),
   ).toBeVisible({ timeout: 30_000 })
 }
 
@@ -360,10 +360,26 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
     const invitations = bob.getByRole('region', { name: '群聊邀请', exact: true })
     const authorizeInvitations = invitations.getByRole('button', { name: '授权群聊', exact: true })
     const invitation = invitations.getByText(groupName, { exact: true })
-    // The invitation area renders in Inbox once the space and Matrix access are ready.
-    // A fresh account first sees 授权群聊; wait for it or the invitation before deciding.
-    await expect(authorizeInvitations.or(invitation), 'the invitation area must offer authorization or show the invitation')
+    const moreActions = bob.getByRole('button', { name: '更多操作', exact: true })
+    const enableGroupInvites = bob.getByRole('menuitem', { name: '开启群聊邀请', exact: true })
+    // Unauthorized accounts keep Inbox clean until enabling group invites from the overflow menu.
+    // Wait for either the invitation itself (already authorized) or the overflow menu to render.
+    await expect(invitation.or(moreActions), 'Inbox must render the invitation or overflow menu')
       .toBeVisible({ timeout: 60_000 })
+    if (!(await invitation.isVisible()) && !(await authorizeInvitations.isVisible())) {
+      await expect.poll(async () => {
+        if (await invitation.isVisible() || await authorizeInvitations.isVisible()) return true
+        await moreActions.click()
+        if (await enableGroupInvites.isVisible()) return true
+        await bob.keyboard.press('Escape')
+        return false
+      }, { timeout: 60_000, intervals: [500, 1000] }).toBe(true)
+      if (await enableGroupInvites.isVisible()) {
+        await enableGroupInvites.click()
+      }
+      await expect(authorizeInvitations.or(invitation), 'the invitation area must offer authorization or show the invitation')
+        .toBeVisible({ timeout: 60_000 })
+    }
     if (await authorizeInvitations.isVisible()) {
       await authorizeInvitations.click()
       await bob.getByRole('group', { name: '群聊授权', exact: true })
@@ -371,6 +387,11 @@ test('Alice and Bob share one real group through the product UI', async ({ brows
       await completeNativeMatrixGrant(bob)
     }
     await expect(invitations.getByText(groupName, { exact: true }), 'Bob must discover the persisted invitation').toBeVisible({ timeout: 60_000 })
+      .catch(async (cause: Error) => {
+        // The page's own message tells a failed read from an invitation that never arrived.
+        const shown = await invitations.innerText({ timeout: 1_000 }).catch(() => 'no invitation area')
+        throw new Error(`${cause.message}\nThe page showed: ${shown.slice(0, 300)}`)
+      })
     const acceptInvitation = invitations.getByRole('button', { name: '接受', exact: true })
     await expect(acceptInvitation).toHaveCount(1)
     await acceptInvitation.click()

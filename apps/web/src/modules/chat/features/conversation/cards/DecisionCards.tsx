@@ -1,15 +1,20 @@
 import { useCallback, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import type { ApprovalRow } from '@undefineds.co/models'
 import { ChevronDown, ExternalLink, LockKeyhole, MessageCircleQuestion, ShieldAlert, TerminalSquare, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { decisionKind, decisionOutcome, describeDecisionOutcome } from '@/modules/inbox/domain/decision-card'
+import { useInboxStore } from '@/modules/inbox/store'
+import { isPendingDecision, readAssistantDecision } from '@/modules/inbox/domain/assistant-decision'
 import { isDevicePermission } from '@/modules/inbox/domain/device-permission'
 import { isGrantableApproval } from '@/modules/inbox/domain/grant-shape'
 import type { InboxItem } from '@/modules/inbox/domain/inbox-item'
 import { isSecretInputRequest, parseInputRequestOptions } from '@/modules/inbox/domain/input-request'
 import { AgentSignInForm } from '@/modules/inbox/ui/AgentSignInForm'
+import { WorkerRequestCard } from '@/modules/inbox/features/decision/WorkerRequest'
 import { isActionableInboxItem } from '@/modules/inbox/utils'
 import { CardShell, CardUnavailable } from './CardShell'
 import {
@@ -122,7 +127,21 @@ export function ApprovalCard(props: DecisionCardProps & { variant?: 'approval' |
   if (lookup.state === 'loading') return <Loading label={label} />
   if (lookup.state === 'missing') return <CardUnavailable label={label} reason={MISSING} />
   if (lookup.item.signIn) return <LoginBody {...props} item={lookup.item} />
+  const { approval } = lookup.item
+  if (approval && lookup.item.status !== 'expired' && readAssistantDecision(approval)) return <WorkerRequest item={lookup.item} approval={approval} />
   return <ApprovalBody {...props} item={lookup.item} />
+}
+
+/** What a worker on the computer stopped to ask; the full story opens in the inbox. */
+function WorkerRequest({ item, approval }: { item: InboxItem; approval: ApprovalRow }) {
+  const navigate = useNavigate()
+  const openDetail = () => {
+    const { setFilter, selectItem } = useInboxStore.getState()
+    setFilter(isPendingDecision(approval) ? 'pending' : 'done')
+    selectItem(item.id)
+    void navigate({ to: '/$microAppId', params: { microAppId: 'inbox' } })
+  }
+  return <WorkerRequestCard approval={approval} title={titleOf(item, '需要你决定')} onOpenDetail={openDetail} />
 }
 
 export function ApprovalBody({ item, onReask, variant = 'approval' }: DecisionCardProps & { item: InboxItem; variant?: 'approval' | 'command' }) {

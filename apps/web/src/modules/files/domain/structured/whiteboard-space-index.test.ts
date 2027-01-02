@@ -9,6 +9,14 @@ import {
   projectWhiteboardUsedOnLabel,
   whiteboardBoardName,
 } from './whiteboard-space-index'
+import {
+  isWhiteboardCanvasUri,
+  legacyWhiteboardCanvasResourceUri,
+  whiteboardCanvasFallbackUri,
+  whiteboardCanvasResourceUri,
+} from './structured-whiteboard-canvas'
+import { classifyFilesEntry, getFilesEntryOpenMode } from '../resource/resource-semantics'
+import { planFolderChildCreateWhiteboardResource } from '../folder/folder-operation-model'
 
 const POD = 'https://pod.example/'
 
@@ -92,5 +100,52 @@ describe('whiteboard placements of one card', () => {
     const encoded = `${POD}${encodeURI('读书会.ttl')}#${encodeURIComponent('周六')}`
     expect(projectWhiteboardPlacements([{ uri: 'b2', content }], { cardUri: encoded, podRootUri: POD })).toHaveLength(1)
     expect(projectWhiteboardPlacements([{ uri: 'b2', content }], { cardUri: `${POD}读书会.ttl#其它`, podRootUri: POD })).toHaveLength(0)
+  })
+})
+
+describe('first-class .canvas whiteboard paths and recognition', () => {
+  it('resolves project whiteboards to /projects/<slug>/whiteboard.canvas with legacy fallback', () => {
+    const projectUri = `${POD}projects/linx-pod/`
+    const canonical = whiteboardCanvasResourceUri(POD, projectUri)
+    const legacy = legacyWhiteboardCanvasResourceUri(POD, projectUri)
+
+    expect(canonical).toBe(`${POD}projects/linx-pod/whiteboard.canvas`)
+    expect(whiteboardCanvasResourceUri(POD, canonical)).toBe(canonical)
+    expect(whiteboardCanvasFallbackUri(POD, projectUri)).toBe(legacy)
+    expect(whiteboardCanvasFallbackUri(POD, canonical)).toBe(legacy)
+    expect(legacy).toContain('/.data/views/whiteboard/')
+
+    // Standalone .canvas anywhere else maps to itself with no project fallback.
+    const standalone = `${POD}notes/architecture.canvas`
+    expect(whiteboardCanvasResourceUri(POD, standalone)).toBe(standalone)
+    expect(whiteboardCanvasFallbackUri(POD, standalone)).toBeNull()
+    expect(isWhiteboardCanvasUri(standalone)).toBe(true)
+    expect(isWhiteboardCanvasUri(`${standalone}?v=1#n1`)).toBe(true)
+    expect(isWhiteboardCanvasUri(`${POD}notes/readme.md`)).toBe(false)
+
+    // Non-project RDF tables still use the legacy location.
+    expect(whiteboardCanvasResourceUri(POD, `${POD}data/tasks.ttl`)).toContain('/.data/views/whiteboard/')
+  })
+
+  it('classifies *.canvas files as whiteboard-canvas and plans creation in any folder', () => {
+    const uri = `${POD}notes/system.canvas`
+    expect(classifyFilesEntry(uri, false, POD, 'application/json')).toBe('whiteboard-canvas')
+    expect(getFilesEntryOpenMode({ kind: 'resource', semanticKind: 'whiteboard-canvas', mimeType: 'application/json' })).toBe('whiteboard-canvas')
+
+    const plan = planFolderChildCreateWhiteboardResource({
+      value: '架构草图',
+      containerUri: `${POD}projects/linx-pod/`,
+      children: [],
+    })
+    expect(plan).not.toBeNull()
+    expect(plan?.resource).toEqual({
+      uri: `${POD}projects/linx-pod/${encodeURIComponent('架构草图.canvas')}`,
+      mimeType: 'application/json',
+    })
+    expect(JSON.parse(plan!.content)).toMatchObject({
+      nodes: [],
+      edges: [],
+      linx: { version: 1, viewOf: `${POD}projects/linx-pod/` },
+    })
   })
 })

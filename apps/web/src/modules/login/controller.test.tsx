@@ -1,6 +1,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLoginStore } from '@linx/stores/login'
+import { notifySolidSessionExpired, SIGN_OUT_EVENT } from './login-utils'
 
 const navigateMock = vi.fn()
 const logoutMock = vi.fn()
@@ -8,12 +10,14 @@ const connectMock = vi.fn()
 const cancelMock = vi.fn()
 const startLocalMock = vi.fn()
 const handleIncomingRedirectMock = vi.fn()
+const sessionEvents = new EventEmitter()
 
 const sessionState = {
   info: {
     isLoggedIn: false,
     webId: undefined as string | undefined,
   },
+  events: sessionEvents,
   fetch: vi.fn(),
   handleIncomingRedirect: handleIncomingRedirectMock,
   sessionRequestInProgress: false,
@@ -87,6 +91,7 @@ describe('useLoginController', () => {
     vi.clearAllMocks()
     vi.unstubAllGlobals()
     delete window.xpodDesktop
+    sessionEvents.removeAllListeners()
     logoutMock.mockImplementation(async () => {
       sessionState.info.isLoggedIn = false
       sessionState.info.webId = undefined
@@ -3314,5 +3319,311 @@ describe('useLoginController', () => {
       }))
     })
     expect(handleIncomingRedirectMock).not.toHaveBeenCalled()
+  })
+
+  it('transitions authenticated -> idle on SOLID_SESSION_EXPIRED_EVENT while preserving storedAccount and client registration', async () => {
+    const account = {
+      displayName: 'Ganlu',
+      issuerUrl: 'https://cloud.example.com',
+      issuerLabel: 'Cloud',
+      storageProviderUrl: 'https://cloud.example.com',
+      storageProviderLabel: 'Cloud',
+      webId: 'https://cloud.example.com/ganlu/profile/card#me',
+    }
+    window.localStorage.setItem('solidClientAuthn:currentSession', 'session-exp')
+    window.localStorage.setItem('solidClientAuthenticationUser:session-exp', JSON.stringify({
+      issuer: 'https://cloud.example.com',
+      webId: account.webId,
+      isLoggedIn: 'true',
+      clientId: 'https://linx.undefineds.cn/clientid.jsonld',
+    }))
+    window.localStorage.setItem('linx-solid-client-registration', JSON.stringify({
+      'https://cloud.example.com': {
+        clientId: 'https://linx.undefineds.cn/clientid.jsonld',
+        clientType: 'solid-oidc',
+        issuer: 'https://cloud.example.com',
+      },
+    }))
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = account.webId
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+
+    const { result } = renderHook(() => useLoginController())
+
+    act(() => {
+      notifySolidSessionExpired({ reason: 'session-expired', webId: account.webId })
+      // Re-entrant duplicate event should be ignored safely.
+      sessionEvents.emit('sessionExpired')
+    })
+
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+    })
+    expect(result.current.error).toBe('登录状态已失效。请重新登录。')
+    expect(result.current.storedAccount).toEqual(account)
+    expect(window.localStorage.getItem('solidClientAuthn:currentSession')).toBeNull()
+    expect(window.localStorage.getItem('solidClientAuthenticationUser:session-exp')).toBeNull()
+    expect(window.localStorage.getItem('linx-solid-client-registration')).not.toBeNull()
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+    expect(logoutMock).toHaveBeenCalledWith({ logoutType: 'app' })
+  })
+
+  it('transitions authenticated -> idle when session.info.isLoggedIn drops unexpectedly', async () => {
+    const account = {
+      displayName: 'Ganlu',
+      issuerUrl: 'https://cloud.example.com',
+      issuerLabel: 'Cloud',
+      storageProviderUrl: 'https://cloud.example.com',
+      storageProviderLabel: 'Cloud',
+      webId: 'https://cloud.example.com/ganlu/profile/card#me',
+    }
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = account.webId
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+
+    const { result, rerender } = renderHook(() => useLoginController())
+    expect(result.current.state).toBe('authenticated')
+
+    sessionState.info.isLoggedIn = false
+    rerender()
+
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+    })
+    expect(result.current.error).toBe('登录状态已失效。请重新登录。')
+    expect(result.current.storedAccount).toEqual(account)
+  })
+
+  it('does not trigger session-expired state during connecting, restoring, or explicit signOut', async () => {
+    const account = {
+      displayName: 'Ganlu',
+      issuerUrl: 'https://cloud.example.com',
+      issuerLabel: 'Cloud',
+      storageProviderUrl: 'https://cloud.example.com',
+      storageProviderLabel: 'Cloud',
+      webId: 'https://cloud.example.com/ganlu/profile/card#me',
+    }
+
+    // Restoring state:
+    restoreState.hasStoredSession = true
+    sessionState.info.isLoggedIn = false
+    useLoginStore.setState({
+      state: 'restoring',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+    const restoringHook = renderHook(() => useLoginController())
+    expect(restoringHook.result.current.state).toBe('restoring')
+    act(() => {
+      notifySolidSessionExpired({ reason: 'session-expired', webId: account.webId })
+      sessionEvents.emit('sessionExpired')
+    })
+    expect(restoringHook.result.current.state).toBe('restoring')
+    expect(restoringHook.result.current.error).toBeNull()
+    restoringHook.unmount()
+
+    // Connecting state:
+    restoreState.hasStoredSession = false
+    providersState.providers = [
+      { id: 'cloud', url: 'https://cloud.example.com', label: 'Cloud', source: 'cloud' },
+    ]
+    connectMock.mockReturnValue(new Promise(() => undefined))
+    useLoginStore.setState({
+      state: 'idle',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+    const connectingHook = renderHook(() => useLoginController())
+    act(() => {
+      void connectingHook.result.current.connect('cloud')
+    })
+    expect(connectingHook.result.current.state).toBe('connecting')
+    act(() => {
+      notifySolidSessionExpired({ reason: 'session-expired', webId: account.webId })
+      sessionEvents.emit('sessionExpired')
+    })
+    expect(connectingHook.result.current.state).toBe('connecting')
+    expect(connectingHook.result.current.error).toBeNull()
+    connectingHook.unmount()
+
+    // Explicit signOut:
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = account.webId
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+    const { result } = renderHook(() => useLoginController())
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(SIGN_OUT_EVENT))
+      notifySolidSessionExpired({ reason: 'session-expired', webId: account.webId })
+      await Promise.resolve()
+    })
+    expect(result.current.state).toBe('idle')
+    expect(result.current.error).toBeNull()
+  })
+
+  it('launches a clean interactive login when clicking re-login after expiry (web and desktop)', async () => {
+    providersState.providers = [
+      {
+        id: 'cloud',
+        url: 'https://cloud.example.com',
+        label: 'Cloud',
+        source: 'cloud',
+      },
+    ]
+    const account = {
+      displayName: 'Ganlu',
+      issuerUrl: 'https://cloud.example.com',
+      issuerLabel: 'Cloud',
+      storageProviderUrl: 'https://cloud.example.com',
+      storageProviderLabel: 'Cloud',
+      webId: 'https://cloud.example.com/ganlu/profile/card#me',
+    }
+
+    // Even if a stale storedSolidSession reappeared or session.info.isLoggedIn stayed true,
+    // continueStoredAccount after expiry must launch interactive login without prompt:'none'.
+    window.localStorage.setItem('solidClientAuthn:currentSession', 'session-dead')
+    window.localStorage.setItem('solidClientAuthenticationUser:session-dead', JSON.stringify({
+      issuer: 'https://cloud.example.com',
+      webId: account.webId,
+      isLoggedIn: 'true',
+    }))
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = account.webId
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+    connectMock.mockResolvedValue(undefined)
+
+    const { result } = renderHook(() => useLoginController())
+
+    act(() => {
+      notifySolidSessionExpired({ reason: 'database-auth-expired', webId: account.webId })
+    })
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+      expect(result.current.error).toBe('登录状态已失效。请重新登录。')
+    })
+
+    // Simulate a stale stored session still sitting around right before click.
+    window.localStorage.setItem('solidClientAuthn:currentSession', 'session-dead')
+    window.localStorage.setItem('solidClientAuthenticationUser:session-dead', JSON.stringify({
+      issuer: 'https://cloud.example.com',
+      webId: account.webId,
+      isLoggedIn: 'true',
+    }))
+    sessionState.info.isLoggedIn = true
+
+    await act(async () => {
+      await result.current.continueStoredAccount()
+    })
+
+    expect(handleIncomingRedirectMock).not.toHaveBeenCalled()
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(connectMock.mock.calls[0][0]).toBe('cloud')
+    expect(connectMock.mock.calls[0][1]?.prompt).toBeUndefined()
+  })
+
+  it('skips silent prompt:none on Desktop when clicking re-login after expiry', async () => {
+    window.xpodDesktop = { auth: {} } as any
+    providersState.providers = [
+      {
+        id: 'cloud',
+        url: 'https://cloud.example.com',
+        label: 'Cloud',
+        source: 'cloud',
+      },
+    ]
+    const account = {
+      displayName: 'Ganlu',
+      issuerUrl: 'https://cloud.example.com',
+      issuerLabel: 'Cloud',
+      storageProviderUrl: 'https://cloud.example.com',
+      storageProviderLabel: 'Cloud',
+      webId: 'https://cloud.example.com/ganlu/profile/card#me',
+    }
+    sessionState.info.isLoggedIn = true
+    sessionState.info.webId = account.webId
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: account,
+      customProviders: [],
+    })
+    connectMock.mockResolvedValue(undefined)
+
+    const { result } = renderHook(() => useLoginController())
+
+    act(() => {
+      notifySolidSessionExpired({ reason: 'session-expired', webId: account.webId })
+    })
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+    })
+
+    await act(async () => {
+      await result.current.continueStoredAccount()
+    })
+
+    expect(handleIncomingRedirectMock).not.toHaveBeenCalled()
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(connectMock).toHaveBeenCalledWith('cloud', expect.objectContaining({
+      authorizationSurface: 'embedded',
+      route: 'cloud',
+    }))
+    expect(connectMock.mock.calls[0][1]?.prompt).toBeUndefined()
+  })
+
+  it('preserves pendingPostLoginPath across requestSwitchAccount when preservePostLoginPath is set, and clears it otherwise', async () => {
+    const { requestSwitchAccount, setPendingPostLoginPath, getPendingPostLoginPath } = await import('./login-utils')
+    useLoginStore.setState({
+      state: 'authenticated',
+      error: null,
+      storedAccount: {
+        displayName: 'Alice',
+        issuerUrl: 'https://cloud.example.com',
+        issuerLabel: 'Cloud',
+        storageProviderUrl: 'https://cloud.example.com',
+        storageProviderLabel: 'Cloud',
+        webId: 'https://cloud.example.com/alice/profile/card#me',
+      },
+      customProviders: [],
+    })
+
+    const { result } = renderHook(() => useLoginController())
+
+    setPendingPostLoginPath('/chat?view=invites')
+    act(() => {
+      requestSwitchAccount({ preservePostLoginPath: true, returnPath: '/chat?view=invites' })
+    })
+    await waitFor(() => {
+      expect(result.current.state).toBe('idle')
+    })
+    expect(getPendingPostLoginPath()).toBe('/chat?view=invites')
+
+    act(() => {
+      requestSwitchAccount()
+    })
+    await waitFor(() => {
+      expect(getPendingPostLoginPath()).toBeNull()
+    })
   })
 })

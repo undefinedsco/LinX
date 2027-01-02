@@ -38,6 +38,7 @@ export interface SettingsContentViewProps {
   setStartupView: (view: StartupView) => void
   networkContent: ReactNode
   spaceContent?: ReactNode
+  voiceModelsContent?: ReactNode
   /** Narrow windows show one level at a time: the section list, then one section. */
   compact: boolean
   compactNavigation?: ReactNode
@@ -107,9 +108,9 @@ export function SettingsContentView(props: SettingsContentViewProps) {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-layout-content">
+    <div className="flex h-full flex-col bg-layout-content">
       {props.compact ? (
-        <div className="sticky top-0 z-10 flex h-12 items-center gap-1 border-b border-border bg-layout-content px-2">
+        <div className="sticky top-0 z-10 flex shrink-0 h-12 items-center gap-1 border-b border-border bg-layout-content px-2">
           <Button variant="ghost" size="sm" className="gap-1 px-2" onClick={props.onBack}>
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             设置
@@ -122,11 +123,13 @@ export function SettingsContentView(props: SettingsContentViewProps) {
           </div>
         </div>
       ) : null}
-      <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
-        {props.compact ? null : (
-          <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection, isMobileOrCompact)}</h2>
-        )}
-        {content}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-2xl space-y-6 px-5 py-6">
+          {props.compact ? null : (
+            <h2 className="text-lg font-semibold">{settingsSectionTitle(props.selectedSection, isMobileOrCompact)}</h2>
+          )}
+          {content}
+        </div>
       </div>
     </div>
   )
@@ -261,14 +264,17 @@ function GeneralSection({
   )
 }
 
-function ModelsSection({ openModelServices }: SettingsContentViewProps) {
+function ModelsSection({ openModelServices, voiceModelsContent }: SettingsContentViewProps) {
   return (
-    <SettingsGroup note="LinX 和助手用到的 AI 模型，在这里连接和管理。">
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <span className="text-sm">管理模型连接</span>
-        <Button variant="outline" size="sm" onClick={openModelServices}>打开模型连接</Button>
-      </div>
-    </SettingsGroup>
+    <div className="space-y-6">
+      <SettingsGroup note="LinX 和助手用到的 AI 模型，在这里连接和管理。">
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <span className="text-sm">管理模型连接</span>
+          <Button variant="outline" size="sm" onClick={openModelServices}>打开模型连接</Button>
+        </div>
+      </SettingsGroup>
+      {voiceModelsContent}
+    </div>
   )
 }
 

@@ -129,21 +129,21 @@ describe('InboxContentPane', () => {
   it('renders auth-required actions and audit pointers', () => {
     render(<InboxContentPane />)
 
-    expect(screen.getByText('运行时等待额外认证')).toBeInTheDocument()
+    expect(screen.getByText('还需要你验证一次登录')).toBeInTheDocument()
     expect(screen.getByText('打开会话')).toBeInTheDocument()
     expect(screen.getByText('事件详情')).toBeInTheDocument()
     expect(screen.getByText('https://alice.example/.data/chat/chat-1/index.ttl#thread-1')).toBeInTheDocument()
   })
 
-  it('keeps the raw action and entry under a collapsed 技术详情', () => {
+  it('keeps the raw action, entry, and audit metadata under a collapsed 详细信息', () => {
     render(<InboxContentPane />)
 
-    const details = screen.getByText('技术详情').closest('details')
+    const details = screen.getByText('详细信息').closest('details')
     expect(details).not.toBeNull()
     expect(details).not.toHaveAttribute('open')
     expect(details).toContainElement(screen.getByText('runtime.auth_required'))
     expect(details).toContainElement(screen.getByText('事件详情'))
-    expect(screen.getByText('来源').closest('details')).toBeNull()
+    expect(details).toContainElement(screen.getByText('来源'))
   })
 
   it('offers the auth page button and does not list the raw auth address', () => {
@@ -208,8 +208,8 @@ describe('InboxContentPane', () => {
 
     render(<InboxContentPane />)
 
-    expect(screen.queryByText('运行时等待额外认证')).not.toBeInTheDocument()
-    expect(screen.getByText('运行时认证已完成')).toBeInTheDocument()
+    expect(screen.queryByText('还需要你验证一次登录')).not.toBeInTheDocument()
+    expect(screen.getByText('验证已完成')).toBeInTheDocument()
     expect(screen.getByText('打开会话')).toBeInTheDocument()
   })
 
@@ -285,7 +285,7 @@ describe('InboxContentPane', () => {
     render(<InboxContentPane />)
 
     expect(screen.getByText('需要输入')).toBeInTheDocument()
-    expect(screen.queryByText('审计事件')).not.toBeInTheDocument()
+    expect(screen.queryByText('操作记录')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('14:00'))
     fireEvent.click(screen.getByRole('button', { name: '提交' }))
@@ -392,15 +392,32 @@ describe('InboxContentPane', () => {
 
     it('asks for the code instead of an approval and submits it sealed', async () => {
       show('pending')
-      expect(screen.getByText('认证请求')).toBeInTheDocument()
+      expect(screen.getByText('需要登录验证')).toBeInTheDocument()
       expect(screen.queryByText('批准这一次')).not.toBeInTheDocument()
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-      expect(screen.queryByText('运行时等待额外认证')).not.toBeInTheDocument()
-      fireEvent.change(screen.getByLabelText(/验证码粘贴到这里/u), { target: { value: 'secret-code' } })
+      expect(screen.queryByText('还需要你验证一次登录')).not.toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('验证码'), { target: { value: 'secret-code' } })
       fireEvent.click(screen.getByRole('button', { name: '提交验证码' }))
       await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1))
       expect(mockMutateAsync.mock.calls[0][0]).toMatchObject({ decision: 'approved', reason: expect.stringMatching(/^v1\./u) })
       expect(JSON.stringify(mockMutateAsync.mock.calls[0][0])).not.toContain('secret-code')
+    })
+
+    it('renders pending device-code sign-in as a focused single card without tinted wrapper or duplicate description box', () => {
+      const item = signInItem('pending')
+      const request = { ...item.signIn!.request!, url: 'https://auth.openai.com/codex/device', userCode: 'WXYZ-98765' }
+      const { container } = show('pending', {
+        title: '登录 Codex',
+        description: '请在浏览器里完成 Codex 登录',
+        signIn: { agentName: 'Codex', request },
+      })
+      expect(container.querySelector('.max-w-md')).not.toBeNull()
+      expect(container.querySelector('.bg-primary\\/5')).toBeNull()
+      expect(screen.getByText('一次性设备码')).toBeInTheDocument()
+      expect(screen.getByText('WXYZ-98765')).toBeInTheDocument()
+      expect(screen.getByText(/auth\.openai\.com · 仅在官方页输入密码/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '复制链接' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '登录好了' })).toBeInTheDocument()
     })
 
     it('hides the sealed answer afterwards and does not say it was approved', () => {

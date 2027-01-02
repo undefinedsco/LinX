@@ -835,3 +835,236 @@ describe('createPodCollection request contract', () => {
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
 })
+
+describe('subscription readiness and database boundaries', () => {
+  beforeEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); mocks.collection.isReady.mockReturnValue(false) })
+  it('keeps acquisition compatible while readiness waits for the shared transport', async () => {
+    const { collection, db } = createHarness()
+    let connect!: (value: { unsubscribe: () => void }) => void
+    const unsubscribe = vi.fn()
+    db.subscribe.mockReturnValue(new Promise(resolve => { connect = resolve }))
+    const statuses = vi.fn()
+    const first = await collection.subscribeToPod(db as any, { onStatusChange: statuses })
+    const second = await collection.subscribeToPod(db as any)
+    let ready = false
+    void first.ready.then(value => { ready = value })
+    await Promise.resolve()
+    expect(ready).toBe(false)
+    expect(statuses).not.toHaveBeenCalled()
+    connect({ unsubscribe })
+    await expect(first.ready).resolves.toBe(true)
+    await expect(second.ready).resolves.toBe(true)
+    expect(statuses).toHaveBeenCalledWith(true)
+    expect(db.subscribe).toHaveBeenCalledOnce()
+    await first()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    await second()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('reports unavailable subscriptions without rejecting legacy acquisition', async () => {
+    const { collection, db } = createHarness()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.subscribe.mockRejectedValue(new Error('synthetic handshake failure'))
+    const status = vi.fn()
+    const release = await collection.subscribeToPod(db as any, { onStatusChange: status })
+    await expect(release.ready).resolves.toBe(false)
+    expect(status).toHaveBeenCalledWith(false)
+    await release()
+  })
+
+  it.each(['resolve', 'reject'] as const)('retires a concurrent-write journal when its snapshot %ss', async (outcome) => {
+    const { collection, db, options, executeSelect, queryClient } = createHarness()
+    let callbacks: any
+    db.subscribe.mockImplementation(async (_: unknown, handlers: unknown) => {
+      callbacks = handlers
+      return { unsubscribe: vi.fn() }
+    })
+    const release = await collection.subscribeToPod(db as any)
+    let complete!: (rows: Array<{ id: string; name?: string }>) => void
+    let fail!: (error: Error) => void
+    executeSelect.mockReturnValueOnce(new Promise((resolve, reject) => { complete = resolve; fail = reject }))
+    const pending = options.queryFn()
+    db.findByIri.mockResolvedValue({ id: 'one', name: 'live' })
+    await callbacks.onCreate({ object: 'https://fixture.example/one' })
+    await release()
+    // Late callbacks after release cannot enter this journal.
+    await callbacks.onDelete({ object: 'one' })
+    if (outcome === 'resolve') {
+      complete([{ id: 'one', name: 'old' }])
+      await expect(pending).resolves.toEqual([{ id: 'one', name: 'live' }])
+    } else {
+      const failure = new Error('synthetic snapshot failure')
+      const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+      fail(failure)
+      await expect(pending).rejects.toBe(failure)
+      errorLog.mockRestore()
+    }
+    executeSelect.mockResolvedValueOnce([{ id: 'one', name: 'new snapshot' }])
+    await expect(options.queryFn()).resolves.toEqual([{ id: 'one', name: 'new snapshot' }])
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+    expect(executeSelect).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a successful read completed after its database was unbound', async () => {
+    const configuration = { hasDatabase: true }
+    const { options, executeSelect } = createHarness([], configuration)
+    let complete!: (rows: Array<{ id: string }>) => void
+    executeSelect.mockReturnValue(new Promise(resolve => { complete = resolve }))
+    const pending = options.queryFn()
+    configuration.hasDatabase = false
+    complete([{ id: 'previous-account' }])
+    await expect(pending).rejects.toThrow('Pod database changed during collection read.')
+  })
+
+  it('preserves the original read failure even when its database was unbound', async () => {
+    const configuration = { hasDatabase: true }
+    const { options, executeSelect } = createHarness([], configuration)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let reject!: (reason: Error) => void
+    executeSelect.mockReturnValue(new Promise((_, fail) => { reject = fail }))
+    const pending = options.queryFn()
+    configuration.hasDatabase = false
+    const failure = new Error('synthetic old read failed')
+    reject(failure)
+    await expect(pending).rejects.toBe(failure)
+  })
+
+  it('ignores old subscription callbacks and late exact-row reads after unbinding', async () => {
+    const configuration = { hasDatabase: true }
+    const { collection, db, queryClient } = createHarness([], configuration)
+    let callbacks: any
+    db.subscribe.mockImplementation(async (_: unknown, handlers: unknown) => {
+      callbacks = handlers
+      return { unsubscribe: vi.fn() }
+    })
+    const release = await collection.subscribeToPod(db as any)
+    let finish!: (value: { id: string }) => void
+    db.findByIri.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const late = callbacks.onCreate({ object: 'https://fixture.example/old' })
+    configuration.hasDatabase = false
+    finish({ id: 'old-row' })
+    await late
+    await callbacks.onUpdate({ object: 'https://fixture.example/old' })
+    await callbacks.onDelete({ object: 'old-row' })
+    expect(mocks.collection.utils.writeUpsert).not.toHaveBeenCalled()
+    expect(mocks.collection.utils.writeDelete).not.toHaveBeenCalled()
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+    await release()
+  })
+})
+
+describe('explicit shared subscription retry', () => {
+  beforeEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); mocks.collection.isReady.mockReturnValue(false) })
+
+  it('joins one replacement handshake across retained consumers and releases only the last reference', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { collection, db } = createHarness()
+    db.subscribe.mockRejectedValueOnce(new Error('initial failure'))
+    const bootstrap = await collection.subscribeToPod(db as any)
+    const view = await collection.subscribeToPod(db as any)
+    await expect(bootstrap.ready).resolves.toBe(false)
+    let connect!: (value: { unsubscribe: () => void }) => void
+    const unsubscribe = vi.fn()
+    db.subscribe.mockImplementation(() => new Promise(resolve => { connect = resolve }))
+    const retryA = bootstrap.retry()
+    const retryB = view.retry()
+    await vi.waitFor(() => expect(db.subscribe).toHaveBeenCalledTimes(2))
+    await bootstrap()
+    connect({ unsubscribe })
+    await expect(retryA).resolves.toBe(false)
+    await expect(retryB).resolves.toBe(true)
+    expect(db.subscribe).toHaveBeenCalledTimes(2)
+    expect(unsubscribe).not.toHaveBeenCalled()
+    await view()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('coalesces concurrent failed retries without an automatic retry loop', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { collection, db } = createHarness()
+    db.subscribe.mockRejectedValue(new Error('unavailable'))
+    const first = await collection.subscribeToPod(db as any)
+    const second = await collection.subscribeToPod(db as any)
+    await first.ready
+    expect(await Promise.all([first.retry(), second.retry()])).toEqual([false, false])
+    await Promise.resolve()
+    expect(db.subscribe).toHaveBeenCalledTimes(2)
+    await first(); await second()
+  })
+
+  it('retires the old channel before replacement and ignores old close and in-flight row callbacks', async () => {
+    const { collection, db, queryClient } = createHarness()
+    const callbacks: any[] = []
+    const order: string[] = []
+    const oldUnsubscribe = vi.fn(() => { order.push('old-close'); callbacks[0].onClose() })
+    const newUnsubscribe = vi.fn()
+    db.subscribe.mockImplementation(async (_: unknown, handlers: unknown) => {
+      callbacks.push(handlers)
+      if (callbacks.length === 2) order.push('new-open')
+      return { unsubscribe: callbacks.length === 1 ? oldUnsubscribe : newUnsubscribe }
+    })
+    const status = vi.fn()
+    const release = await collection.subscribeToPod(db as any, { onStatusChange: status })
+    await release.ready
+    let resolveOld!: (row: { id: string }) => void
+    db.findByIri.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    const oldRead = callbacks[0].onUpdate({ object: 'https://fixture.example/old' })
+    callbacks[0].onClose()
+    await expect(release.retry()).resolves.toBe(true)
+    expect(order).toEqual(['old-close', 'new-open'])
+    resolveOld({ id: 'old-row' }); await oldRead
+    await callbacks[0].onDelete({ object: 'old-row' })
+    callbacks[0].onClose()
+    expect(status).toHaveBeenLastCalledWith(true)
+    expect(mocks.collection.utils.writeUpsert).not.toHaveBeenCalled()
+    expect(mocks.collection.utils.writeDelete).not.toHaveBeenCalled()
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+    db.findByIri.mockResolvedValueOnce({ id: 'new-row' })
+    await callbacks[1].onCreate({ object: 'https://fixture.example/new' })
+    expect(mocks.collection.utils.writeUpsert).toHaveBeenCalledWith({ id: 'new-row' })
+    await release()
+    expect(oldUnsubscribe).toHaveBeenCalledOnce()
+    expect(newUnsubscribe).toHaveBeenCalledOnce()
+    await expect(release.retry()).resolves.toBe(false)
+    expect(db.subscribe).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reconnect healthy channels', async () => {
+    const { collection, db } = createHarness()
+    const unsubscribe = vi.fn()
+    db.subscribe.mockResolvedValue({ unsubscribe })
+    const release = await collection.subscribeToPod(db as any)
+    await release.ready
+    await expect(release.retry()).resolves.toBe(true)
+    expect(db.subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    await release()
+  })
+
+  it('closes a late replacement when the last consumer leaves and its database changes', async () => {
+    const configuration = { hasDatabase: true }
+    const { collection, db } = createHarness([], configuration)
+    let callbacks: any
+    db.subscribe.mockImplementationOnce(async (_: unknown, handlers: unknown) => {
+      callbacks = handlers
+      return { unsubscribe: vi.fn() }
+    })
+    const status = vi.fn()
+    const release = await collection.subscribeToPod(db as any, { onStatusChange: status })
+    await release.ready
+    callbacks.onClose()
+    let complete!: (value: { unsubscribe: () => void }) => void
+    db.subscribe.mockImplementation(() => new Promise(resolve => { complete = resolve }))
+    const retry = release.retry()
+    await vi.waitFor(() => expect(db.subscribe).toHaveBeenCalledTimes(2))
+    configuration.hasDatabase = false
+    const cleanup = release()
+    const unsubscribe = vi.fn()
+    complete({ unsubscribe })
+    await cleanup
+    await expect(retry).resolves.toBe(false)
+    expect(status).toHaveBeenLastCalledWith(false)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+})

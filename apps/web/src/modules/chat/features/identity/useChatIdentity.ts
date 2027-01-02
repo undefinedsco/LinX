@@ -24,6 +24,7 @@ import {
   type ChatIdentity,
   type ChatIdentityContact,
 } from '../../domain/chat-identity'
+import { buildHostHarnessCatalogChats, useHostSessionsCatalog } from '../host-sessions/host-harness-catalog'
 import { contactDisplayName } from '@/modules/contacts/domain/contact-display-name'
 
 export interface ContactLookup {
@@ -109,11 +110,15 @@ export function identityOf(
 export function useChatIdentity(chatId: string | null) {
   const { session } = useSession()
   const { data: chats = [] } = useChatList()
+  const hostCatalog = useHostSessionsCatalog()
   const lookup = useContactLookup()
-  const chat = useMemo(
-    () => (chatId ? (chats as ChatRow[]).find((row) => row.id === chatId) ?? null : null),
-    [chatId, chats],
-  )
+  const chat = useMemo(() => {
+    if (!chatId) return null
+    const podChats = chats as ChatRow[]
+    const foundPod = podChats.find((row) => row.id === chatId)
+    if (foundPod) return foundPod
+    return buildHostHarnessCatalogChats(hostCatalog.entries, podChats).find((row) => row.id === chatId) ?? null
+  }, [chatId, chats, hostCatalog.entries])
   const identity = useMemo(
     () => (chat ? identityOf(chat, lookup, session.info.webId) : null),
     [chat, lookup, session.info.webId],

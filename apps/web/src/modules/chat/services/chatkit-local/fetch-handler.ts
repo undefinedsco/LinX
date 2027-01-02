@@ -23,6 +23,7 @@ import { formatErrorForUser } from '@/lib/user-facing-errors'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { createRelayReceipts } from './relay-receipts'
 import { LocalChatKitStore } from './store'
+import { LeftConversation } from './server-assistant'
 import { LocalChatKitService } from './service'
 import { getLocalChatKitRuntimeCache } from './runtime-cache'
 import type { MatrixInterfaceAccess } from '@/lib/matrix/pod-interface-access'
@@ -92,6 +93,7 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     webId,
     authFetch,
     attachmentThreadId: initialThread?.id,
+    ...(onRequestError ? { onRequestError } : {}),
     ...(matrixAccess ? { matrixAccess } : {}),
     ...(onMatrixAuthorizationRequired ? { onMatrixAuthorizationRequired } : {}),
     onServiceAccessRequired: () => {
@@ -100,13 +102,12 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
     },
   })
   const activeStreamingControllers = new Set<AbortController>()
-  const interruptActiveStreams = () => {
-    const reason = new DOMException('Generation stopped by user', 'AbortError')
+  const interruptActiveStreams = (reason = new DOMException('Generation stopped by user', 'AbortError')) => {
     for (const controller of activeStreamingControllers) controller.abort(reason)
   }
   const notifyStreamingChange = () => onStreamingChange?.({
     active: activeStreamingControllers.size > 0,
-    ...(activeStreamingControllers.size > 0 ? { abort: interruptActiveStreams } : {}),
+    ...(activeStreamingControllers.size > 0 ? { abort: () => interruptActiveStreams() } : {}),
   })
 
   const localFetch = async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -221,8 +222,8 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
       )
     }
   }
-  localFetch.refreshThreadItems = async (threadId: string) => {
-    await store.refreshThreadItems(threadId, {})
+  localFetch.refreshThreadItems = async (threadId: string, options?: { force?: boolean }) => {
+    await store.refreshThreadItems(threadId, {}, options)
   }
   localFetch.seedKnownThreads = (chatId: string, threads: readonly Record<string, unknown>[]) => {
     store.seedKnownThreads(chatId, threads)
@@ -358,7 +359,8 @@ export function createLocalChatKitFetch(options: LocalChatKitFetchOptions): Loca
   localFetch.conversation = conversation
   localFetch.dispose = () => {
     receipts.dispose()
-    interruptActiveStreams()
+    interruptActiveStreams(new LeftConversation())
+    service.dispose()
     store.dispose()
   }
   return localFetch
@@ -549,7 +551,7 @@ function createInitialServiceAcr(input: {
 
 export type LocalChatKitFetch = typeof fetch & {
   interrupt: () => void
-  refreshThreadItems: (threadId: string) => Promise<void>
+  refreshThreadItems: (threadId: string, options?: { force?: boolean }) => Promise<void>
   seedKnownThreads?: (chatId: string, threads: readonly Record<string, unknown>[]) => void
   ensureAiServiceAccess: () => Promise<void>
   loadAttachmentObjectUrl: (attachmentId: string) => Promise<string>
