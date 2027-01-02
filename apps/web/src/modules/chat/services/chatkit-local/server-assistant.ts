@@ -94,13 +94,21 @@ export async function* answerOnServer(turn: ServerAssistantTurn): AsyncGenerator
   }
 }
 
+const STOP_ATTEMPTS = 4
+
 /** Leaving the page lets xpod finish; only the stop button ends the answer. */
 async function stopServerAnswer({ origin, authFetch }: ServerAssistantTurn, threadId: string, headers: Record<string, string>): Promise<void> {
   try {
-    const response = await authFetch(`${origin}/v1/runs?${new URLSearchParams({ thread: threadId, status: 'running', limit: '5' })}`, { headers, cache: 'no-store' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const { runs = [] } = await response.json() as { runs?: Array<{ id: string }> }
-    await Promise.all(runs.map(({ id }) => authFetch(`${origin}/v1/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers, body: '{}' })))
+    // xpod writes the run while the model thinks, so a quick stop may come before it.
+    for (let attempt = 0; attempt < STOP_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1_500))
+      const response = await authFetch(`${origin}/v1/runs?${new URLSearchParams({ thread: threadId, status: 'running', limit: '5' })}`, { headers, cache: 'no-store' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const { runs = [] } = await response.json() as { runs?: Array<{ id: string }> }
+      if (runs.length === 0) continue
+      await Promise.all(runs.map(({ id }) => authFetch(`${origin}/v1/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers, body: '{}' })))
+      return
+    }
   } catch (error) {
     console.warn('[server-assistant] The answer could not be stopped', error instanceof Error ? error.message : error)
   }
