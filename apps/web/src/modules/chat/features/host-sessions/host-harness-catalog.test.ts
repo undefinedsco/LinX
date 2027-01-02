@@ -1,7 +1,31 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { createElement, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRow } from '@undefineds.co/models'
 import type { HostSessionCatalogEntry } from '../../data/host-session-api'
+
+const mockSessionState = {
+  webId: 'https://alice.example/profile/card#me',
+  fetch: vi.fn(),
+}
+
+vi.mock('@/providers/solid-session-context', () => ({
+  useSession: () => ({
+    session: {
+      info: { webId: mockSessionState.webId },
+      fetch: (...args: unknown[]) => mockSessionState.fetch(...args),
+    },
+  }),
+}))
+
+vi.mock('@/providers/solid-database-provider', () => ({
+  useSolidDatabase: () => ({ db: null }),
+}))
+
 import {
+  HOST_SESSIONS_CATALOG_CACHE_KEY,
+  HOST_SESSIONS_HARNESS_CACHE_KEY,
   buildHostHarnessCatalogChats,
   buildHostHarnessCatalogThreads,
   clearHostSessionsCatalogCache,
@@ -9,7 +33,10 @@ import {
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
   readHostSessionsCatalogCache,
+  readHostSessionsHarnessSnapshot,
+  useHostSessionsCatalog,
   writeHostSessionsCatalogCache,
+  writeHostSessionsHarnessCache,
 } from './host-harness-catalog'
 
 function makeSession(overrides: Partial<HostSessionCatalogEntry> = {}): HostSessionCatalogEntry {
@@ -34,6 +61,8 @@ describe('host-harness-catalog', () => {
   beforeEach(() => {
     window.localStorage.clear()
     clearHostSessionsCatalogCache()
+    mockSessionState.webId = 'https://alice.example/profile/card#me'
+    mockSessionState.fetch.mockReset()
   })
 
   it('derives Pod base URL for standard WebIDs and returns null for non-standard WebIDs', () => {
@@ -102,5 +131,103 @@ describe('host-harness-catalog', () => {
     )
     expect(found?.id).toBe('codex:dev-1:s1')
     expect(findHostHarnessCatalogThread(entries, 'host-harness:codex', 'ag:dev-1:s2', { metadata: { harnessId: 'codex' } })).toBeNull()
+  })
+
+  it('requests per-harness catalog with limit=200 and caches independently of the global snapshot', async () => {
+    const webId = 'https://alice.example/profile/card#me'
+    const now = Date.now()
+    const globalEntry = makeSession({
+      sessionKey: 'ag:dev-1:global-1',
+      harnessId: 'antigravity',
+      harnessName: 'Antigravity',
+      nativeSessionId: 'global-1',
+      title: 'Global Slice Entry',
+    })
+    const otherHarnessEntry = makeSession({
+      sessionKey: 'codex:dev-1:c1',
+      harnessId: 'codex',
+      harnessName: 'Codex',
+      nativeSessionId: 'c1',
+      title: 'Codex Entry',
+    })
+    // Seed a very fresh global cache; per-harness query must STILL hit the network.
+    writeHostSessionsCatalogCache(webId, [globalEntry, otherHarnessEntry], now)
+
+    const fetchedEntries = [
+      globalEntry,
+      makeSession({
+        sessionKey: 'ag:dev-1:deep-2',
+        harnessId: 'antigravity',
+        harnessName: 'Antigravity',
+        nativeSessionId: 'deep-2',
+        title: 'Deep Harness Entry',
+      }),
+    ]
+    mockSessionState.fetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      expect(url).toContain('/api/host-sessions?')
+      const parsed = new URL(url)
+      expect(parsed.searchParams.get('harness')).toBe('antigravity')
+      expect(parsed.searchParams.get('limit')).toBe('200')
+      return new Response(JSON.stringify({ sessions: fetchedEntries }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      createElement(QueryClientProvider, { client: queryClient }, children)
+    )
+
+    const { result } = renderHook(
+      () => useHostSessionsCatalog({ harness: 'Antigravity', enabled: true }),
+      { wrapper },
+    )
+
+    // Initial render falls back to filtered global snapshot for display only.
+    expect(result.current.entries.map((e) => e.sessionKey)).toEqual(['ag:dev-1:global-1'])
+
+    await waitFor(() => {
+      expect(result.current.entries.map((e) => e.sessionKey)).toEqual([
+        'ag:dev-1:global-1',
+        'ag:dev-1:deep-2',
+      ])
+    })
+
+    expect(mockSessionState.fetch).toHaveBeenCalledTimes(1)
+    // Per-harness cache is written independently without overwriting the global snapshot.
+    expect(readHostSessionsHarnessSnapshot(webId, 'antigravity')?.entries.map((e) => e.sessionKey)).toEqual([
+      'ag:dev-1:global-1',
+      'ag:dev-1:deep-2',
+    ])
+    expect(readHostSessionsCatalogCache(webId)?.map((e) => e.sessionKey)).toEqual([
+      'ag:dev-1:global-1',
+      'codex:dev-1:c1',
+    ])
+  })
+
+  it('clears both global and per-harness caches when clearHostSessionsCatalogCache is called', () => {
+    const alice = 'https://alice.example/profile/card#me'
+    const bob = 'https://bob.example/profile/card#me'
+    const now = Date.now()
+
+    writeHostSessionsCatalogCache(alice, [makeSession({ sessionKey: 'a-global' })], now)
+    writeHostSessionsCatalogCache(bob, [makeSession({ sessionKey: 'b-global' })], now)
+    writeHostSessionsHarnessCache(alice, 'antigravity', [makeSession({ sessionKey: 'a-ag', harnessId: 'antigravity' })], now)
+    writeHostSessionsHarnessCache(alice, 'codex', [makeSession({ sessionKey: 'a-cx', harnessId: 'codex' })], now)
+    writeHostSessionsHarnessCache(bob, 'antigravity', [makeSession({ sessionKey: 'b-ag', harnessId: 'antigravity' })], now)
+
+    clearHostSessionsCatalogCache(alice)
+
+    expect(readHostSessionsCatalogCache(alice)).toBeNull()
+    expect(readHostSessionsHarnessSnapshot(alice, 'antigravity')).toBeNull()
+    expect(readHostSessionsHarnessSnapshot(alice, 'codex')).toBeNull()
+    expect(readHostSessionsCatalogCache(bob)?.map((e) => e.sessionKey)).toEqual(['b-global'])
+    expect(readHostSessionsHarnessSnapshot(bob, 'antigravity')?.entries.map((e) => e.sessionKey)).toEqual(['b-ag'])
+
+    clearHostSessionsCatalogCache()
+    expect(window.localStorage.getItem(HOST_SESSIONS_CATALOG_CACHE_KEY)).toBeNull()
+    expect(window.localStorage.getItem(HOST_SESSIONS_HARNESS_CACHE_KEY)).toBeNull()
   })
 })

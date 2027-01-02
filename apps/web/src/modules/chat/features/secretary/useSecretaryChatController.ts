@@ -16,6 +16,7 @@ import {
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
+  readChatHarnessId,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
 import {
@@ -49,6 +50,11 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
     [chats, selectedChatId],
   )
   const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
+  const activeCatalogHarnessId = isActiveCatalogOnly ? readChatHarnessId(activeChat) : null
+  const activeHarnessCatalog = useHostSessionsCatalog({
+    harness: activeCatalogHarnessId,
+    enabled: Boolean(activeCatalogHarnessId),
+  })
   const threadsQuery = useThreadList(selectedChatId || '', {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
@@ -104,10 +110,20 @@ export function useSecretaryChatController({ databaseScopeKey, webId, isReady }:
     const podThread = threads.find((thread) => chatThreadRefsMatch(thread.id, selectedThreadId))
     if (podThread) return podThread
     if (!isActiveCatalogOnly) return null
-    const catalogThread = findHostHarnessCatalogThread(hostCatalog.entries, selectedChatId, selectedThreadId, activeChat)
+    const catalogThread = findHostHarnessCatalogThread(
+      activeHarnessCatalog.entries,
+      selectedChatId,
+      selectedThreadId,
+      activeChat,
+    ) ?? findHostHarnessCatalogThread(
+      hostCatalog.entries,
+      selectedChatId,
+      selectedThreadId,
+      activeChat,
+    )
     if (catalogThread) return catalogThread
     return promotedSession ? promotedHostSessionToThreadRow(promotedSession) : null
-  }, [activeChat, draftSession, hostCatalog.entries, isActiveCatalogOnly, promotedSession, selectedChatId, selectedThreadId, threads])
+  }, [activeChat, activeHarnessCatalog.entries, draftSession, hostCatalog.entries, isActiveCatalogOnly, promotedSession, selectedChatId, selectedThreadId, threads])
   const persistedActiveBranchByParent = useMemo(() => readActiveBranchSelections(activeThread?.metadata), [activeThread?.metadata])
 
   useEffect(() => {

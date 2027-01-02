@@ -23,11 +23,13 @@ import { parseMetadataRecord, readHostHarnessRecord } from '../../domain/host-se
 import { chatThreadRefsMatch } from '../../domain/thread-selection'
 
 export const HOST_SESSIONS_CATALOG_CACHE_KEY = 'linx:host-sessions-catalog:v1'
+export const HOST_SESSIONS_HARNESS_CACHE_KEY = 'linx:host-sessions-harness-catalog:v1'
 export const HOST_SESSIONS_CATALOG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const HOST_SESSIONS_CATALOG_STALE_MS = 15_000
 export const HOST_SESSIONS_CATALOG_QUERY_KEY = ['host-sessions', 'catalog'] as const
 
 const MAX_CACHED_ACCOUNTS = 4
+const MAX_CACHED_HARNESS_SNAPSHOTS = 16
 const MAX_CACHED_ENTRIES = 200
 const CATALOG_CHAT_ID_PREFIX = 'host-harness:'
 
@@ -48,9 +50,9 @@ function getStorage(): Storage | null {
   }
 }
 
-function readCacheStore(storage: Storage): CatalogCacheStore {
+function readCacheStore(storage: Storage, storageKey: string): CatalogCacheStore {
   try {
-    const raw = storage.getItem(HOST_SESSIONS_CATALOG_CACHE_KEY)
+    const raw = storage.getItem(storageKey)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -61,12 +63,67 @@ function readCacheStore(storage: Storage): CatalogCacheStore {
   }
 }
 
-function writeCacheStore(storage: Storage, store: CatalogCacheStore): void {
+function writeCacheStore(storage: Storage, storageKey: string, store: CatalogCacheStore): void {
   try {
-    storage.setItem(HOST_SESSIONS_CATALOG_CACHE_KEY, JSON.stringify(store))
+    storage.setItem(storageKey, JSON.stringify(store))
   } catch {
     // Best-effort UI cache.
   }
+}
+
+function sanitizeCachedSnapshot(
+  snapshot: CachedCatalogSnapshot | undefined,
+  now: number,
+): CachedCatalogSnapshot | null {
+  if (!snapshot || typeof snapshot !== 'object') return null
+  if (typeof snapshot.cachedAt !== 'number' || now - snapshot.cachedAt > HOST_SESSIONS_CATALOG_CACHE_TTL_MS) {
+    return null
+  }
+  if (!Array.isArray(snapshot.entries)) return null
+  const entries = snapshot.entries.filter((entry): entry is HostSessionCatalogEntry => Boolean(
+    entry
+    && typeof entry === 'object'
+    && typeof entry.sessionKey === 'string'
+    && entry.sessionKey.trim().length > 0
+    && typeof entry.harnessId === 'string'
+    && entry.harnessId.trim().length > 0,
+  ))
+  const harnesses = parseHostHarnessCapabilities(snapshot.harnesses)
+  return entries.length > 0 || (harnesses !== undefined && harnesses.length > 0)
+    ? { cachedAt: snapshot.cachedAt, entries, ...(harnesses !== undefined ? { harnesses } : {}) }
+    : null
+}
+
+function writeBoundedSnapshot(
+  storage: Storage,
+  storageKey: string,
+  entryKey: string,
+  maxSnapshots: number,
+  entries: readonly HostSessionCatalogEntry[],
+  now: number,
+  harnesses?: readonly HostHarnessCapability[],
+): void {
+  const store = readCacheStore(storage, storageKey)
+  store[entryKey] = {
+    cachedAt: now,
+    entries: entries.slice(0, MAX_CACHED_ENTRIES),
+    ...(harnesses !== undefined ? { harnesses: [...harnesses] } : {}),
+  }
+  const ordered = Object.entries(store)
+    .sort(([, left], [, right]) => (right?.cachedAt ?? 0) - (left?.cachedAt ?? 0))
+    .slice(0, maxSnapshots)
+  const trimmed: CatalogCacheStore = {}
+  for (const [k, snapshot] of ordered) {
+    trimmed[k] = snapshot
+  }
+  writeCacheStore(storage, storageKey, trimmed)
+}
+
+function buildHarnessCacheKey(webId: string | null | undefined, harness: string | null | undefined): string | null {
+  const normalizedWebId = webId?.trim()
+  const normalizedHarness = harness?.trim().toLowerCase()
+  if (!normalizedWebId || !normalizedHarness) return null
+  return `${normalizedWebId}::${normalizedHarness}`
 }
 
 /**
@@ -97,24 +154,7 @@ export function readHostSessionsCatalogSnapshot(
   if (!key) return null
   const storage = getStorage()
   if (!storage) return null
-  const snapshot = readCacheStore(storage)[key]
-  if (!snapshot || typeof snapshot !== 'object') return null
-  if (typeof snapshot.cachedAt !== 'number' || now - snapshot.cachedAt > HOST_SESSIONS_CATALOG_CACHE_TTL_MS) {
-    return null
-  }
-  if (!Array.isArray(snapshot.entries)) return null
-  const entries = snapshot.entries.filter((entry): entry is HostSessionCatalogEntry => Boolean(
-    entry
-    && typeof entry === 'object'
-    && typeof entry.sessionKey === 'string'
-    && entry.sessionKey.trim().length > 0
-    && typeof entry.harnessId === 'string'
-    && entry.harnessId.trim().length > 0,
-  ))
-  const harnesses = parseHostHarnessCapabilities(snapshot.harnesses)
-  return entries.length > 0 || (harnesses !== undefined && harnesses.length > 0)
-    ? { cachedAt: snapshot.cachedAt, entries, ...(harnesses !== undefined ? { harnesses } : {}) }
-    : null
+  return sanitizeCachedSnapshot(readCacheStore(storage, HOST_SESSIONS_CATALOG_CACHE_KEY)[key], now)
 }
 
 export function readHostSessionsCatalogCache(
@@ -134,20 +174,49 @@ export function writeHostSessionsCatalogCache(
   if (!key) return
   const storage = getStorage()
   if (!storage) return
-  const store = readCacheStore(storage)
-  store[key] = {
-    cachedAt: now,
-    entries: entries.slice(0, MAX_CACHED_ENTRIES),
-    ...(harnesses !== undefined ? { harnesses: [...harnesses] } : {}),
-  }
-  const ordered = Object.entries(store)
-    .sort(([, left], [, right]) => (right?.cachedAt ?? 0) - (left?.cachedAt ?? 0))
-    .slice(0, MAX_CACHED_ACCOUNTS)
-  const trimmed: CatalogCacheStore = {}
-  for (const [accountKey, snapshot] of ordered) {
-    trimmed[accountKey] = snapshot
-  }
-  writeCacheStore(storage, trimmed)
+  writeBoundedSnapshot(
+    storage,
+    HOST_SESSIONS_CATALOG_CACHE_KEY,
+    key,
+    MAX_CACHED_ACCOUNTS,
+    entries,
+    now,
+    harnesses,
+  )
+}
+
+export function readHostSessionsHarnessSnapshot(
+  webId: string | null | undefined,
+  harness: string | null | undefined,
+  now: number = Date.now(),
+): CachedCatalogSnapshot | null {
+  const key = buildHarnessCacheKey(webId, harness)
+  if (!key) return null
+  const storage = getStorage()
+  if (!storage) return null
+  return sanitizeCachedSnapshot(readCacheStore(storage, HOST_SESSIONS_HARNESS_CACHE_KEY)[key], now)
+}
+
+export function writeHostSessionsHarnessCache(
+  webId: string | null | undefined,
+  harness: string | null | undefined,
+  entries: readonly HostSessionCatalogEntry[],
+  now: number = Date.now(),
+  harnesses?: readonly HostHarnessCapability[],
+): void {
+  const key = buildHarnessCacheKey(webId, harness)
+  if (!key) return
+  const storage = getStorage()
+  if (!storage) return
+  writeBoundedSnapshot(
+    storage,
+    HOST_SESSIONS_HARNESS_CACHE_KEY,
+    key,
+    MAX_CACHED_HARNESS_SNAPSHOTS,
+    entries,
+    now,
+    harnesses,
+  )
 }
 
 export function clearHostSessionsCatalogCache(webId?: string | null): void {
@@ -156,6 +225,7 @@ export function clearHostSessionsCatalogCache(webId?: string | null): void {
   if (!webId) {
     try {
       storage.removeItem(HOST_SESSIONS_CATALOG_CACHE_KEY)
+      storage.removeItem(HOST_SESSIONS_HARNESS_CACHE_KEY)
     } catch {
       // Ignore storage errors.
     }
@@ -163,10 +233,23 @@ export function clearHostSessionsCatalogCache(webId?: string | null): void {
   }
   const key = webId.trim()
   if (!key) return
-  const store = readCacheStore(storage)
-  if (!(key in store)) return
-  delete store[key]
-  writeCacheStore(storage, store)
+  const store = readCacheStore(storage, HOST_SESSIONS_CATALOG_CACHE_KEY)
+  if (key in store) {
+    delete store[key]
+    writeCacheStore(storage, HOST_SESSIONS_CATALOG_CACHE_KEY, store)
+  }
+  const harnessStore = readCacheStore(storage, HOST_SESSIONS_HARNESS_CACHE_KEY)
+  const prefix = `${key}::`
+  let harnessChanged = false
+  for (const entryKey of Object.keys(harnessStore)) {
+    if (entryKey.startsWith(prefix)) {
+      delete harnessStore[entryKey]
+      harnessChanged = true
+    }
+  }
+  if (harnessChanged) {
+    writeCacheStore(storage, HOST_SESSIONS_HARNESS_CACHE_KEY, harnessStore)
+  }
 }
 
 export function readChatHarnessId(chat: { metadata?: unknown } | null | undefined): string | null {
@@ -319,6 +402,11 @@ export function findHostHarnessCatalogThread(
   return mergeHostSessionCatalogWithThreads([direct], [], selectedChatId)[0] ?? null
 }
 
+export interface UseHostSessionsCatalogOptions {
+  harness?: string | null
+  enabled?: boolean
+}
+
 export interface UseHostSessionsCatalogResult {
   entries: HostSessionCatalogEntry[]
   harnesses?: HostHarnessCapability[]
@@ -338,11 +426,20 @@ interface CatalogQueryData {
  * Fetches `GET /api/host-sessions` immediately upon session login (without
  * waiting on `SolidDatabaseProvider` or Pod SPARQL), backed by a bounded 7-day
  * `localStorage` cache for 0ms initial renders.
+ *
+ * When `options.harness` is provided, executes a dedicated per-harness query
+ * (`GET /api/host-sessions?harness=<id>&limit=200`) with its own bounded cache
+ * so Level-2 and active conversation views are never truncated by the global
+ * Level-1 catalog slice.
  */
-export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
+export function useHostSessionsCatalog(
+  options?: UseHostSessionsCatalogOptions,
+): UseHostSessionsCatalogResult {
   const { session } = useSession()
   const { db } = useSolidDatabase()
   const webId = session?.info?.webId ?? null
+  const normalizedHarness = options?.harness?.trim().toLowerCase() || null
+  const isEnabled = options?.enabled ?? true
   const podBaseUrl = useMemo(
     () => (db ? resolveCurrentPodBaseUrl(db) : null) ?? derivePodBaseUrlFromWebId(webId),
     [db, webId],
@@ -351,15 +448,30 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
     () => resolveXpodApiOrigin(podBaseUrl, webId),
     [podBaseUrl, webId],
   )
-  const cachedSnapshot = useMemo(
+  const globalCachedSnapshot = useMemo(
     () => readHostSessionsCatalogSnapshot(webId),
     [webId],
   )
+  const harnessCachedSnapshot = useMemo(
+    () => (normalizedHarness ? readHostSessionsHarnessSnapshot(webId, normalizedHarness) : null),
+    [normalizedHarness, webId],
+  )
+  const cachedSnapshot = normalizedHarness ? harnessCachedSnapshot : globalCachedSnapshot
+  const fallbackGlobalEntries = useMemo(() => {
+    if (!normalizedHarness || !globalCachedSnapshot) return []
+    return globalCachedSnapshot.entries.filter(
+      (entry) => entry.harnessId?.trim().toLowerCase() === normalizedHarness,
+    )
+  }, [globalCachedSnapshot, normalizedHarness])
   const canFetch = Boolean(webId && podBaseUrl && gatewayOrigin && typeof session?.fetch === 'function')
+  const queryEnabled = canFetch && isEnabled
+  const queryKey = normalizedHarness
+    ? [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? '', 'harness', normalizedHarness]
+    : [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? '']
 
   const query = useQuery<CatalogQueryData>({
-    queryKey: [...HOST_SESSIONS_CATALOG_QUERY_KEY, webId ?? 'logged-out', gatewayOrigin ?? ''],
-    enabled: canFetch,
+    queryKey,
+    enabled: queryEnabled,
     staleTime: HOST_SESSIONS_CATALOG_STALE_MS,
     refetchOnWindowFocus: true,
     initialData: cachedSnapshot
@@ -374,10 +486,14 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
         gatewayOrigin!,
         session,
         podBaseUrl!,
-        { limit: 200 },
+        normalizedHarness ? { harness: normalizedHarness, limit: 200 } : { limit: 200 },
         signal,
       )
-      writeHostSessionsCatalogCache(webId, payload.sessions, Date.now(), payload.harnesses)
+      if (normalizedHarness) {
+        writeHostSessionsHarnessCache(webId, normalizedHarness, payload.sessions, Date.now(), payload.harnesses)
+      } else {
+        writeHostSessionsCatalogCache(webId, payload.sessions, Date.now(), payload.harnesses)
+      }
       return {
         entries: payload.sessions,
         ...(payload.harnesses !== undefined ? { harnesses: payload.harnesses } : {}),
@@ -385,12 +501,16 @@ export function useHostSessionsCatalog(): UseHostSessionsCatalogResult {
     },
   })
 
-  const entries = query.data?.entries ?? cachedSnapshot?.entries ?? []
-  const harnesses = query.data?.harnesses ?? cachedSnapshot?.harnesses
+  const entries = query.data?.entries
+    ?? cachedSnapshot?.entries
+    ?? (normalizedHarness ? fallbackGlobalEntries : [])
+  const harnesses = query.data?.harnesses
+    ?? cachedSnapshot?.harnesses
+    ?? (normalizedHarness ? globalCachedSnapshot?.harnesses : undefined)
   return {
     entries,
     ...(harnesses !== undefined ? { harnesses } : {}),
-    isLoading: canFetch && !cachedSnapshot && query.isLoading,
+    isLoading: queryEnabled && !cachedSnapshot && query.isLoading,
     isError: query.isError,
     isFetching: query.isFetching,
     hasResolved: query.isFetchedAfterMount || (query.isSuccess && !cachedSnapshot),

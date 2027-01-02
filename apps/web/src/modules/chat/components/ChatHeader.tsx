@@ -194,6 +194,17 @@ export function ChatHeader() {
     [resolvedChats, selectedChatId],
   )
   const isActiveCatalogOnly = isCatalogOnlyHostHarnessChat(chat)
+  const activeCatalogHarnessId = isActiveCatalogOnly ? readChatHarnessId(chat) : null
+  const activeHarnessCatalog = useHostSessionsCatalog({
+    harness: activeCatalogHarnessId,
+    enabled: Boolean(activeCatalogHarnessId),
+  })
+  const activeCatalogEntries = useMemo(() => {
+    if (!isActiveCatalogOnly) return hostCatalog.entries
+    return activeHarnessCatalog.entries.length > 0 || activeHarnessCatalog.hasResolved
+      ? activeHarnessCatalog.entries
+      : hostCatalog.entries
+  }, [activeHarnessCatalog.entries, activeHarnessCatalog.hasResolved, hostCatalog.entries, isActiveCatalogOnly])
   const { data: podThreads = [] } = useThreadList(selectedChatId || '', {
     enabled: Boolean(selectedChatId) && !isActiveCatalogOnly,
   })
@@ -214,7 +225,7 @@ export function ChatHeader() {
       : (() => {
           const harnessId = readChatHarnessId(chat)
           if (!harnessId) return []
-          const built = buildHostHarnessCatalogThreads(hostCatalog.entries, harnessId, selectedChatId)
+          const built = buildHostHarnessCatalogThreads(activeCatalogEntries, harnessId, selectedChatId)
           if (favoriteThreadIds.size === 0 && catalogStarState.cachedIds.size === 0 && catalogStarState.overrides.size === 0) {
             return built
           }
@@ -243,7 +254,7 @@ export function ChatHeader() {
       return [starred === Boolean(promotedRow.starred) ? promotedRow : { ...promotedRow, starred }, ...baseThreads]
     }
     return baseThreads
-  }, [catalogStarState.cachedIds, catalogStarState.overrides, chat, draftSession, favoriteThreadIds, hostCatalog.entries, isActiveCatalogOnly, podStarOverrides, podThreads, promotedSession, selectedChatId])
+  }, [activeCatalogEntries, catalogStarState.cachedIds, catalogStarState.overrides, chat, draftSession, favoriteThreadIds, isActiveCatalogOnly, podStarOverrides, podThreads, promotedSession, selectedChatId])
 
   useEffect(() => {
     if (!isActiveCatalogOnly || catalogStarState.overrides.size === 0) return
@@ -300,9 +311,13 @@ export function ChatHeader() {
   }, [activeHostSessionThread])
   const activeCatalogEntry = useMemo(
     () => (activeHostSessionKey
-      ? hostCatalog.entries.find((entry) => entry.sessionKey === activeHostSessionKey) ?? null
+      ? (isActiveCatalogOnly
+          ? activeHarnessCatalog.entries.find((entry) => entry.sessionKey === activeHostSessionKey)
+            ?? hostCatalog.entries.find((entry) => entry.sessionKey === activeHostSessionKey)
+          : hostCatalog.entries.find((entry) => entry.sessionKey === activeHostSessionKey))
+        ?? null
       : null),
-    [activeHostSessionKey, hostCatalog.entries],
+    [activeHarnessCatalog.entries, activeHostSessionKey, hostCatalog.entries, isActiveCatalogOnly],
   )
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const podSessionIdentity = `${scopeKey ?? ''}::${podBaseUrl ?? ''}`
@@ -546,6 +561,7 @@ export function ChatHeader() {
       }
       if (mode === 'fork') {
         hostCatalog.refetch()
+        if (activeCatalogHarnessId) activeHarnessCatalog.refetch()
         toast({
           title: '已 Fork 并写入 SuperAgent 绑定',
           description: `已为新分支 ${result.targetSessionKey} 创建绑定，等待本机 xpod worker 对齐（原会话未修改）。`,
@@ -571,6 +587,8 @@ export function ChatHeader() {
     activeCatalogEntry?.harnessId,
     activeCatalogEntry?.nativeSessionId,
     activeCatalogEntry?.title,
+    activeCatalogHarnessId,
+    activeHarnessCatalog,
     activeHostSessionCapabilities?.resumable,
     activeHostSessionKey,
     activeHostSessionMeta?.cwd,

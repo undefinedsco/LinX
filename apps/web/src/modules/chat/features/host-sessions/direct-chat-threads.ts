@@ -475,7 +475,7 @@ async function fetchHostSessionCatalogSafe(
       gatewayOrigin,
       { fetch: sessionFetch },
       podBaseUrl,
-      { harness },
+      { harness, limit: 200 },
       signal,
     )
   } catch {
@@ -634,6 +634,10 @@ export function useHostSessionThreads({
   const activeChatIri = activeChat?.['@id'] ?? null
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(activeChat)
   const chatHarnessFilter = resolveHarnessIdFromMetadata(activeChat?.metadata)
+  const harnessCatalog = useHostSessionsCatalog({
+    harness: isCatalogOnly ? chatHarnessFilter : null,
+    enabled: enabled && isCatalogOnly && Boolean(chatHarnessFilter),
+  })
   const [directState, setDirectState] = useState<{ key: string; threads: ThreadRow[] } | null>(null)
   const [catalogState, setCatalogState] = useState<{ key: string; entries: HostSessionCatalogEntry[] } | null>(null)
   const [isDirectLoading, setIsDirectLoading] = useState(false)
@@ -701,9 +705,16 @@ export function useHostSessionThreads({
     }
   }, [chatId, db, enabled, fetchDirect, isCatalogOnly])
 
+  const catalogOnlyEntries = useMemo(() => {
+    if (!isCatalogOnly) return sharedCatalog.entries
+    return harnessCatalog.entries.length > 0 || harnessCatalog.hasResolved
+      ? harnessCatalog.entries
+      : sharedCatalog.entries
+  }, [harnessCatalog.entries, harnessCatalog.hasResolved, isCatalogOnly, sharedCatalog.entries])
+
   const catalogOnlyThreads = useMemo(() => {
     if (!isCatalogOnly || !chatHarnessFilter) return []
-    const built = buildHostHarnessCatalogThreads(sharedCatalog.entries, chatHarnessFilter, chatId)
+    const built = buildHostHarnessCatalogThreads(catalogOnlyEntries, chatHarnessFilter, chatId)
     if (favoriteThreadIds.size === 0 && cachedCatalogStarredIds.size === 0 && catalogStarOverrides.size === 0) {
       return built
     }
@@ -712,7 +723,7 @@ export function useHostSessionThreads({
       const starred = resolveCatalogThreadStarred(row.id, favoriteThreadIds, cachedCatalogStarredIds, catalogStarOverrides)
       return starred === Boolean(row.starred) ? row : { ...row, starred }
     })
-  }, [cachedCatalogStarredIds, catalogStarOverrides, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly, sharedCatalog.entries])
+  }, [cachedCatalogStarredIds, catalogOnlyEntries, catalogStarOverrides, chatHarnessFilter, chatId, favoriteThreadIds, isCatalogOnly])
 
   const baseThreads = useMemo(() => {
     if (isCatalogOnly) return catalogOnlyThreads
@@ -791,7 +802,7 @@ export function useHostSessionThreads({
   }, [isCatalogOnly, scopeKey])
 
   const isLoading = isCatalogOnly
-    ? catalogOnlyThreads.length === 0 && sharedCatalog.isLoading
+    ? catalogOnlyThreads.length === 0 && (harnessCatalog.isLoading || sharedCatalog.isLoading)
     : mergedThreads.length === 0 && (isDirectLoading || fallbackLoading)
 
   return {
@@ -802,6 +813,7 @@ export function useHostSessionThreads({
     clearLocalStar,
     refetch: async () => {
       if (isCatalogOnly) {
+        if (chatHarnessFilter) harnessCatalog.refetch()
         sharedCatalog.refetch()
         return
       }
