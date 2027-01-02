@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CloudRelayHttpTransport,
@@ -279,6 +280,99 @@ describe('host-session-transport (xpod#527 wire schema)', () => {
     expect(createdPcs[0].dc.onmessage).toBeNull()
     expect(createdPcs[0].onicecandidate).toBeNull()
     expect(router.getActiveMode('dev-mini-1')).toBeNull()
+  })
+
+  it('closes only the logged-out session peer, clears its mode, and detaches listeners', async () => {
+    const peers: FakePeerConnection[] = []
+    const direct = new WebRtcDirectTransport({ pollIntervalMs: 2, createPeerConnection: () => {
+      const pc = new FakePeerConnection()
+      peers.push(pc)
+      pc.dc.onSend = (raw) => {
+        const { id } = JSON.parse(raw) as { id: string }
+        pc.dc.triggerMessage(JSON.stringify({ type: 'rpc_response', id, ok: true, result: {} }))
+      }
+      return pc
+    } })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) return jsonResponse({ signalId: 'sig' }, 201)
+      const pc = peers[peers.length - 1]
+      setTimeout(() => pc.dc.triggerOpen(), 2)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] })
+    }) as unknown as typeof fetch
+    const eventsA = new EventEmitter()
+    const eventsB = new EventEmitter()
+    const first = makeTarget(fetchMock, { deviceId: 'a', session: { fetch: fetchMock, events: eventsA } as HostTransportTarget['session'] })
+    const second = makeTarget(fetchMock, { deviceId: 'b', session: { fetch: fetchMock, events: eventsB } as HostTransportTarget['session'] })
+    const router = new HostClientTransportRouter([direct])
+    await router.request(first, makeReadMessagesReq())
+    await router.request(second, makeReadMessagesReq())
+    eventsA.emit('logout')
+    expect(peers[0].closed).toBe(true)
+    expect(peers[1].closed).toBe(false)
+    expect(router.getActiveMode('a')).toBeNull()
+    expect(router.getActiveMode('b')).toBe('webrtc')
+    expect(eventsA.listenerCount('logout')).toBe(0)
+    router.dispose()
+    expect(eventsB.listenerCount('logout')).toBe(0)
+  })
+
+  it('does not reuse a WebRTC peer across Pods or session identities with the same device', async () => {
+    const peers: FakePeerConnection[] = []
+    const direct = new WebRtcDirectTransport({
+      pollIntervalMs: 2,
+      createPeerConnection: () => {
+        const pc = new FakePeerConnection()
+        peers.push(pc)
+        pc.dc.onSend = (raw) => {
+          const { id } = JSON.parse(raw) as { id: string }
+          pc.dc.triggerMessage(JSON.stringify({ type: 'rpc_response', id, ok: true, result: {} }))
+        }
+        return pc
+      },
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) return jsonResponse({ signalId: 'sig' }, 201)
+      const pc = peers[peers.length - 1]
+      setTimeout(() => pc.dc.triggerOpen(), 2)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] })
+    }) as unknown as typeof fetch
+    const first = makeTarget(fetchMock)
+    await direct.request(first, makeReadMessagesReq())
+    await direct.request(first, makeReadMessagesReq())
+    await direct.request({ ...first, podBaseUrl: 'https://example.test/bob/' }, makeReadMessagesReq())
+    await direct.request({ ...first, session: { fetch: fetchMock } }, makeReadMessagesReq())
+    expect(peers).toHaveLength(3)
+    direct.dispose('dev-mini-1')
+    expect(peers.every((peer) => peer.closed)).toBe(true)
+  })
+
+  it.each(['close', 'partial', 'timeout'])('does not relay a continuation after %s', async (failure) => {
+    let pc!: FakePeerConnection
+    const direct = new WebRtcDirectTransport({
+      pollIntervalMs: 2, requestTimeoutMs: 30, chunkSizeBytes: 200,
+      createPeerConnection: () => {
+        pc = new FakePeerConnection()
+        pc.dc.onSend = () => {
+          if (failure === 'close') pc.dc.triggerClose()
+          if (failure === 'partial') throw new Error('partial frame send')
+        }
+        return pc
+      },
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(HOST_WEBRTC_WIRE.SIGNAL_CREATE_PATH)) return jsonResponse({ signalId: 'sig' }, 201)
+      setTimeout(() => pc.dc.triggerOpen(), 2)
+      return jsonResponse({ status: 'answered', answer: { type: 'answer', sdp: 'v=0' }, hostCandidates: [] })
+    }) as unknown as typeof fetch
+    const relay = vi.fn(async () => ({ status: 200, ok: true, body: {} }))
+    const router = new HostClientTransportRouter([direct,
+      { id: 'relay', priority: 90, mode: 'relay', supports: () => true, request: relay, dispose: () => {} }])
+    await expect(router.request(makeTarget(fetchMock), makeReadMessagesReq({
+      method: 'POST', op: 'continue', payload: { prompt: 'x'.repeat(500) },
+    }))).rejects.toThrow('may have accepted')
+    expect(pc.dc.sent.length).toBeGreaterThan(0)
+    expect(relay).not.toHaveBeenCalled()
+    router.dispose()
   })
 
   it('skips WebRTC immediately with zero signaling calls when webrtcSupported is absent or false', async () => {
@@ -734,7 +828,7 @@ describe('DirectHttpTransport (Track K4, priority 20)', () => {
     }
   })
 
-  it('falls back to relay on timeout, network error, 502-504, 404 RPC, and 403/404 token errors', async () => {
+  it('falls back to relay on read network errors and token errors', async () => {
     const relaySpy = vi.fn(async () => ({ status: 200, ok: true, body: { relay: true } }))
     const relay: HostClientTransport = {
       id: 'cloud-relay-http',
@@ -772,22 +866,6 @@ describe('DirectHttpTransport (Track K4, priority 20)', () => {
         directFetch: vi.fn(async () => { throw new TypeError('Failed to fetch') }) as unknown as typeof fetch,
       },
       {
-        name: '502',
-        directFetch: vi.fn(async () => new Response('bad gateway', { status: 502 })) as unknown as typeof fetch,
-      },
-      {
-        name: '503',
-        directFetch: vi.fn(async () => new Response('unavailable', { status: 503 })) as unknown as typeof fetch,
-      },
-      {
-        name: '504',
-        directFetch: vi.fn(async () => new Response('timeout', { status: 504 })) as unknown as typeof fetch,
-      },
-      {
-        name: '404-rpc',
-        directFetch: vi.fn(async () => new Response('not found', { status: 404 })) as unknown as typeof fetch,
-      },
-      {
         name: '403-token',
         sessionFetch: vi.fn(async () => jsonResponse({ error: 'forbidden' }, 403)) as unknown as typeof fetch,
         directFetch: vi.fn() as unknown as typeof fetch,
@@ -816,4 +894,69 @@ describe('DirectHttpTransport (Track K4, priority 20)', () => {
     }
     expect(relaySpy).toHaveBeenCalledTimes(scenarios.length)
   })
+  it('does not retry an uncertain direct mutation and keeps account tokens separate', async () => {
+    const tokenFetch = vi.fn(async () => jsonResponse({ directBaseUrl: DIRECT_URL, token: 'token',
+      expiresAt: new Date(Date.now() + 120_000).toISOString() })) as unknown as typeof fetch
+    const directFetch = vi.fn(async () => { throw new TypeError('connection lost after send') }) as unknown as typeof fetch
+    const relay = vi.fn(async () => ({ status: 200, ok: true, body: {} }))
+    const router = new HostClientTransportRouter([
+      new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' }),
+      { id: 'relay', priority: 90, mode: 'relay', supports: () => true, request: relay, dispose: () => {} },
+    ])
+    const request = makeReadMessagesReq({ method: 'POST', op: 'continue' })
+    await expect(router.request(makeTarget(tokenFetch, { directBaseUrl: DIRECT_URL, webrtcSupported: false }), request))
+      .rejects.toThrow('may have accepted')
+    expect(relay).not.toHaveBeenCalled()
+    router.dispose()
+  })
+
+  it('isolates direct tokens by Pod and authenticated session', async () => {
+    const tokenFetch = vi.fn(async () => jsonResponse({ directBaseUrl: DIRECT_URL, token: 'token',
+      expiresAt: new Date(Date.now() + 120_000).toISOString() })) as unknown as typeof fetch
+    const directFetch = vi.fn(async () => jsonResponse({ id: 'x', ok: true, result: {} })) as unknown as typeof fetch
+    const transport = new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' })
+    const first = makeTarget(tokenFetch, { directBaseUrl: DIRECT_URL })
+    await transport.request(first, makeReadMessagesReq())
+    await transport.request({ ...first, podBaseUrl: 'https://example.test/bob/' }, makeReadMessagesReq())
+    await transport.request({ ...first, session: { fetch: tokenFetch } }, makeReadMessagesReq())
+    expect(tokenFetch).toHaveBeenCalledTimes(3)
+    transport.dispose()
+  })
+
+  it.each([400, 401, 403, 404, 409, 422, 503])('does not relay domain HTTP %i', async (status) => {
+    const tokenFetch = vi.fn(async () => jsonResponse({ directBaseUrl: DIRECT_URL, token: 'token',
+      expiresAt: new Date(Date.now() + 120_000).toISOString() })) as unknown as typeof fetch
+    const directFetch = vi.fn(async () => jsonResponse({ error: 'domain' }, status)) as unknown as typeof fetch
+    const relay = vi.fn()
+    const router = new HostClientTransportRouter([
+      new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' }),
+      { id: 'relay', priority: 90, mode: 'relay', supports: () => true, request: relay, dispose: () => {} },
+    ])
+    const result = await router.request(makeTarget(tokenFetch, { directBaseUrl: DIRECT_URL }),
+      makeReadMessagesReq({ method: 'POST', op: 'continue' }))
+    expect(result.response.status).toBe(status)
+    expect(relay).not.toHaveBeenCalled()
+    router.dispose()
+  })
+  it('discards a token arriving after logout and does not fall back or send', async () => {
+    const events = new EventEmitter()
+    let deliver!: (response: Response) => void
+    const tokenFetch = vi.fn(() => new Promise<Response>((resolve) => { deliver = resolve })) as unknown as typeof fetch
+    const directFetch = vi.fn()
+    const relay = vi.fn()
+    const router = new HostClientTransportRouter([
+      new DirectHttpTransport({ fetchImpl: directFetch, getPageProtocol: () => 'https:' }),
+      { id: 'relay', priority: 90, mode: 'relay', supports: () => true, request: relay, dispose: () => {} },
+    ])
+    const target = makeTarget(tokenFetch, { directBaseUrl: DIRECT_URL, webrtcSupported: false,
+      session: { fetch: tokenFetch, events } as HostTransportTarget['session'] })
+    const pending = router.request(target, makeReadMessagesReq())
+    events.emit('logout')
+    deliver(jsonResponse({ directBaseUrl: DIRECT_URL, token: 'stale', expiresAt: new Date(Date.now() + 120_000).toISOString() }))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(directFetch).not.toHaveBeenCalled()
+    expect(relay).not.toHaveBeenCalled()
+    router.dispose()
+  })
+
 })

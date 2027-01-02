@@ -30,7 +30,7 @@ import type { ConversationRunInput, ConversationRunMessage, LinxConversationAgen
 import type { AgUiHistoryMessage } from './history'
 
 export interface UseLinxConversationRuntimeOptions {
-  agent: Pick<LinxConversationAgent, 'threadId' | 'stream' | 'abortRun'>
+  agent: Pick<LinxConversationAgent, 'threadId' | 'stream' | 'abortRun'> & Partial<Pick<LinxConversationAgent, 'resolveHistoryMessageId'>>
   adapters?: {
     history?: ThreadHistoryAdapter
     attachments?: AttachmentAdapter
@@ -544,6 +544,7 @@ class ConversationStore {
   private history: ThreadHistoryAdapter | undefined
   private onError: ((error: Error, meta?: { inlineRendered?: boolean }) => void) | undefined
   private readonly tree = new MessageTree()
+  private readonly localMessageIds = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private snapshot: RuntimeSnapshot | null = null
   private isLoading = false
@@ -612,7 +613,33 @@ class ConversationStore {
     return promise
   }
 
-  importRepository(repo: ExportedMessageRepository): void {
+  importRepository(repo: ExportedMessageRepository, preserveLocal = false): void {
+    if (preserveLocal) {
+      const existing = this.tree.export()
+      const savedIds = new Set(repo.messages.map(({ message }) => message.id))
+      const savedId = (id: string) => this.agent.resolveHistoryMessageId?.(id) ?? id
+      const local = existing.messages.filter(({ message }) => {
+        if (!this.localMessageIds.has(message.id)) return false
+        if (!savedIds.has(savedId(message.id))) return true
+        this.localMessageIds.delete(message.id)
+        return false
+      })
+      const retainedIds = new Set(local.map(({ message }) => message.id))
+      const freshHead = repo.headId ?? repo.messages[repo.messages.length - 1]?.message.id ?? null
+      const messages = [...repo.messages, ...local.map((entry) => {
+        const parent = entry.parentId
+        const parentId = parent === null ? null
+          : retainedIds.has(parent) ? parent
+            : savedIds.has(savedId(parent)) ? savedId(parent) : freshHead
+        return { ...entry, parentId }
+      })]
+      repo = {
+        messages,
+        headId: existing.headId && retainedIds.has(existing.headId) ? existing.headId : freshHead,
+      }
+    } else {
+      this.localMessageIds.clear()
+    }
     this.tree.importRepository(repo)
     this.publish()
   }
@@ -634,6 +661,7 @@ class ConversationStore {
         ? message.parentId
         : this.tree.headId
     const userMessage = toThreadUserMessage(message)
+    this.localMessageIds.add(userMessage.id)
     this.tree.addOrUpdate(parentId, userMessage)
     this.tree.headId = userMessage.id
     this.publish()
@@ -682,6 +710,7 @@ class ConversationStore {
     const commitAssistant = (status: ThreadAssistantMessage['status'] = { type: 'running' }) => {
       if (assistantId === null) {
         assistantId = generateId()
+        this.localMessageIds.add(assistantId)
         this.tree.addOrUpdate(currentParentId, createAssistantMessage(assistantId, [...parts], status))
         this.tree.headId = assistantId
         return
@@ -695,6 +724,7 @@ class ConversationStore {
         content: [...parts],
         status,
       }
+      this.localMessageIds.add(assistantId)
       this.tree.addOrUpdate(existing?.parentId ?? currentParentId, updated)
       this.tree.headId = assistantId
     }
@@ -717,6 +747,8 @@ class ConversationStore {
         // server message URI in place so all turn parts stay on one message.
         if (!hasServerId) {
           if (this.tree.rename(assistantId, serverMessageId)) {
+            this.localMessageIds.delete(assistantId)
+            this.localMessageIds.add(serverMessageId)
             assistantId = serverMessageId
           }
           hasServerId = true
@@ -901,7 +933,11 @@ class ConversationStore {
   }
 }
 
-export function useLinxConversationRuntime(options: UseLinxConversationRuntimeOptions): AssistantRuntime {
+export type LinxConversationRuntime = AssistantRuntime & {
+  importHistory: (repository: ExportedMessageRepository, options?: { preserveLocal?: boolean }) => void
+}
+
+export function useLinxConversationRuntime(options: UseLinxConversationRuntimeOptions): LinxConversationRuntime {
   const storeRef = useRef<ConversationStore | null>(null)
   if (!storeRef.current) storeRef.current = new ConversationStore(options)
   const store = storeRef.current
@@ -949,5 +985,9 @@ export function useLinxConversationRuntime(options: UseLinxConversationRuntimeOp
 
   const runtime = useExternalStoreRuntime(externalStore)
   runtimeRef.current = runtime
-  return runtime
+  // Publish the repository and visible list through the same host snapshot.
+  // thread.import notifies subscribers before refreshing its visible list.
+  return useMemo(() => Object.assign(runtime, {
+    importHistory: (repository: ExportedMessageRepository, options?: { preserveLocal?: boolean }) => store.importRepository(repository, options?.preserveLocal),
+  }), [runtime, store])
 }

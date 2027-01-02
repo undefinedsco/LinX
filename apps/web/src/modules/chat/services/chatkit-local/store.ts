@@ -55,6 +55,14 @@ const MAX_CACHED_MESSAGE_ROW_IDS = 1000
 const CHAT_BATCH_PAGE_SIZE = 250
 const CHAT_BATCH_MAX_PAGES = 40
 const THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS = 5_000
+/** Explicit authoritative history read, guarded by the active attachment. */
+export interface ThreadItemRefreshOptions {
+  force?: boolean
+  readFromPod?: boolean
+  signal?: AbortSignal
+  isCurrent?: () => boolean
+}
+
 const ABSOLUTE_IRI = /^[a-zA-Z][a-zA-Z\d+.-]*:/
 const SINGLE_SEGMENT_CHAT_ID_RE = /^[A-Za-z0-9._-]+$/u
 
@@ -732,6 +740,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   private threadRecordCache: Map<string, Record<string, unknown>>
   private provisionalThreadIds: Set<string>
   private threadItemsCache: Map<string, ThreadItem[]>
+  // Full views belong to this thread/account runtime, never the shared DB cache.
+  // They are released with the store on departure; shared history stays bounded.
+  private authoritativeThreadItems = new Map<string, ThreadItem[]>()
   private completeThreadItemCaches: Set<string>
   private locallyMutatedThreadIds: Set<string>
   private completeThreadItemLoadPromises: Map<string, Promise<void>>
@@ -1214,7 +1225,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
   }
 
   private getCachedThreadItems(threadId: string): ThreadItem[] | null {
-    const cached = this.threadItemsCache.get(threadId)
+    const cached = this.authoritativeThreadItems.get(threadId) ?? this.threadItemsCache.get(threadId)
     return cached ? [...cached] : null
   }
 
@@ -1224,8 +1235,9 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     limit: number,
     order: string,
   ): Page<ThreadItem> | null {
-    if (after || !this.completeThreadItemCaches.has(threadId)) return null
-    const cached = this.getCachedThreadItems(threadId)
+    const snapshot = this.authoritativeThreadItems.get(threadId)
+    if (!snapshot && !this.completeThreadItemCaches.has(threadId)) return null
+    const cached = snapshot ? [...snapshot] : this.getCachedThreadItems(threadId)
     if (!cached) return null
 
     const normalizedLimit = Math.max(1, Math.min(limit, 250))
@@ -1235,7 +1247,6 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         ? right.created_at - left.created_at
         : left.created_at - right.created_at
     ))
-    const data = ordered.slice(0, normalizedLimit)
     const cursorFor = (item: ThreadItem | undefined): string | undefined => {
       if (!item) return undefined
       const rowId = this.messageRowIdByItemId.get(item.id)
@@ -1247,50 +1258,49 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
           })
         : item.id
     }
+    const offset = after ? ordered.findIndex((item) => cursorFor(item) === after) + 1 : 0
+    if (after && offset === 0) return null
+    const data = ordered.slice(offset, offset + normalizedLimit)
     return {
       data,
-      has_more: data.length < ordered.length,
+      has_more: offset + data.length < ordered.length,
       first_id: cursorFor(data[0]),
       last_id: cursorFor(data[data.length - 1]),
     }
   }
 
   private upsertCachedThreadItem(threadId: string, item: ThreadItem): void {
-    const cached = this.threadItemsCache.get(threadId) ?? []
-    const index = cached.findIndex((entry) => entry.id === item.id)
-    if (index === -1) {
-      const next = [...cached, item]
-        .sort((left, right) => left.created_at - right.created_at)
-        .slice(-MAX_CACHED_THREAD_ITEMS)
-      this.threadItemsCache.set(threadId, next)
-      this.onThreadItemsChange?.([...next])
-      return
-    }
-
-    const next = [...cached]
-    next[index] = item
-    const bounded = next
-      .sort((left, right) => left.created_at - right.created_at)
-      .slice(-MAX_CACHED_THREAD_ITEMS)
-    this.threadItemsCache.set(threadId, bounded)
-    this.onThreadItemsChange?.([...bounded])
+    this.mergeCachedThreadItems(threadId, [item])
   }
 
   private mergeCachedThreadItems(threadId: string, items: ThreadItem[], notify = true): number {
-    const merged = new Map((this.threadItemsCache.get(threadId) ?? []).map((item) => [item.id, item]))
+    const cached = this.threadItemsCache.get(threadId) ?? []
+    const merged = new Map(cached.map((item) => [item.id, item]))
     for (const item of items) merged.set(item.id, item)
-    const totalCount = merged.size
-    const next = [...merged.values()]
+    const ordered = [...merged.values()].sort((left, right) => left.created_at - right.created_at)
+    // Dirty cache entries are user state. Evict refreshed persisted additions
+    // before the pre-existing local versions, including on subsequent writes.
+    const protectedIds = this.locallyMutatedThreadIds.has(threadId) ? new Set(cached.map((item) => item.id)) : null
+    const protectedItems = protectedIds ? ordered.filter((item) => protectedIds.has(item.id)) : []
+    const remoteItems = protectedIds ? ordered.filter((item) => !protectedIds.has(item.id)) : ordered
+    const capacity = Math.max(0, MAX_CACHED_THREAD_ITEMS - protectedItems.length)
+    const next = [...protectedItems, ...(capacity ? remoteItems.slice(-capacity) : [])]
       .sort((left, right) => left.created_at - right.created_at)
-      .slice(-MAX_CACHED_THREAD_ITEMS)
     this.threadItemsCache.set(threadId, next)
-    if (notify) {
-      this.onThreadItemsChange?.([...next])
+    if (merged.size > next.length) this.completeThreadItemCaches.delete(threadId)
+    const snapshot = this.authoritativeThreadItems.get(threadId)
+    if (snapshot) {
+      const full = new Map(snapshot.map((item) => [item.id, item]))
+      for (const item of items) full.set(item.id, item)
+      this.authoritativeThreadItems.set(threadId, [...full.values()].sort((left, right) => left.created_at - right.created_at))
     }
-    return totalCount
+    if (notify) this.onThreadItemsChange?.([...(this.authoritativeThreadItems.get(threadId) ?? next)])
+    return merged.size
   }
 
   private removeCachedThreadItem(threadId: string, itemId: string): void {
+    const snapshot = this.authoritativeThreadItems.get(threadId)
+    if (snapshot) this.authoritativeThreadItems.set(threadId, snapshot.filter((item) => item.id !== itemId))
     const cached = this.threadItemsCache.get(threadId)
     if (!cached) return
     const next = cached.filter((item) => item.id !== itemId)
@@ -1300,7 +1310,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       return
     }
     this.threadItemsCache.set(threadId, next)
-    this.onThreadItemsChange?.([...next])
+    this.onThreadItemsChange?.([...(this.authoritativeThreadItems.get(threadId) ?? next)])
   }
 
   private resolveRowIri(resource: unknown, row: Record<string, unknown>): string {
@@ -1748,11 +1758,12 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     limit: number,
     order: string,
     _context: StoreContext,
+    readFromPod?: () => boolean,
   ): Promise<Page<ThreadItem>> {
     let resolveCompleteLoad: (() => void) | undefined
     let completeLoadPromise: Promise<void> | undefined
     try {
-      const cachedPage = this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
+      const cachedPage = readFromPod ? null : this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
       if (cachedPage) {
         this.emitThreadAttachments(cachedPage.data)
         return cachedPage
@@ -1762,7 +1773,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         const pendingLoad = this.completeThreadItemLoadPromises.get(threadId)
         if (pendingLoad) {
           await pendingLoad
-          const coalescedPage = this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
+          const coalescedPage = readFromPod ? null : this.loadCompleteCachedThreadItemPage(threadId, after, limit, order)
           if (coalescedPage) {
             this.emitThreadAttachments(coalescedPage.data)
             return coalescedPage
@@ -1774,10 +1785,36 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
         this.completeThreadItemLoadPromises.set(threadId, completeLoadPromise)
       }
 
-      const { rows, hasMore } = await this.selectMessagePageForThread(threadId, after, limit, order)
+      const previousItems = this.threadItemsCache.get(threadId)
+      const preserveLocalItems = readFromPod && this.locallyMutatedThreadIds.has(threadId)
+      const assertCurrentRead = () => {
+        if (readFromPod && (!readFromPod() || this.threadItemsCache.get(threadId) !== previousItems)) {
+          throw new DOMException('Thread refresh was cancelled or superseded', 'AbortError')
+        }
+      }
+      assertCurrentRead()
+      let { rows, hasMore } = await this.selectMessagePageForThread(threadId, after, limit, order)
+      if (readFromPod) {
+        // Refresh is atomic across every page. Leaving an incomplete cache here
+        // lets the ordinary service reader overwrite local edits without guards.
+        const collected = [...rows]
+        const cursors = new Set<string>()
+        while (hasMore) {
+          assertCurrentRead()
+          const lastRow = rows[rows.length - 1]
+          const cursor = lastRow ? encodeThreadItemCursor(cursorFromMessageRow(lastRow, order)) : undefined
+          if (!cursor || cursors.has(cursor)) throw new Error(`Thread pagination did not advance for ${threadId}.`)
+          cursors.add(cursor)
+          const page = await this.selectMessagePageForThread(threadId, cursor, limit, order)
+          rows = page.rows
+          hasMore = page.hasMore
+          collected.push(...rows)
+        }
+        rows = collected
+      }
       const data = rows.map((message: any) => {
         const item = messageRecordToItem(message, threadId)
-        this.cacheMessageRow(item.id, message)
+        if (!readFromPod) this.cacheMessageRow(item.id, message)
         return item
       })
       const hydratedPage = (await Promise.all(data.map(async (item) => {
@@ -1787,9 +1824,25 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
           ? [hydratedItem, await this.hydrateItemAttachments(generatedImage)]
           : [hydratedItem]
       }))).flat()
-      this.mergeCachedThreadItems(threadId, hydratedPage)
+      assertCurrentRead()
+      // Keep local versions and in-flight writes. A delayed external read may
+      // add new IDs, but must not overwrite the local version of an existing ID.
+      const localIds = preserveLocalItems ? new Set(previousItems?.map((item) => item.id)) : null
+      if (readFromPod) {
+        for (let index = 0; index < rows.length; index += 1) {
+          if (!localIds?.has(data[index].id)) this.cacheMessageRow(data[index].id, rows[index])
+        }
+      }
+      if (readFromPod) {
+        const full = new Map(hydratedPage.map((item) => [item.id, item]))
+        for (const item of previousItems ?? []) {
+          if (localIds?.has(item.id) || !full.has(item.id)) full.set(item.id, item)
+        }
+        this.authoritativeThreadItems.set(threadId, [...full.values()])
+      }
+      const mergedCount = this.mergeCachedThreadItems(threadId, localIds ? hydratedPage.filter((item) => !localIds.has(item.id)) : hydratedPage)
       this.threadItemsLoadedAt.set(threadId, Date.now())
-      if (!after && !hasMore) {
+      if (!after && !hasMore && mergedCount <= MAX_CACHED_THREAD_ITEMS) {
         this.completeThreadItemCaches.add(threadId)
       }
       this.emitThreadAttachments(hydratedPage)
@@ -1801,6 +1854,7 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
       }
     } catch (error) {
       console.error('[LocalStore] Failed to load thread items:', error)
+      if (readFromPod) throw error
       return { data: [], has_more: false }
     } finally {
       resolveCompleteLoad?.()
@@ -1837,28 +1891,32 @@ export class LocalChatKitStore implements ChatKitStore<StoreContext> {
     return true
   }
 
-  async refreshThreadItems(
-    threadId: string,
-    context: StoreContext,
-    options?: { force?: boolean },
-  ): Promise<void> {
+  async refreshThreadItems(threadId: string, context: StoreContext, options: ThreadItemRefreshOptions = {}): Promise<void> {
     await this.completeThreadItemLoadPromises.get(threadId)
-    const force = options?.force === true
+    if (options.readFromPod) {
+      // Retain the complete snapshot and local writes until a successful,
+      // still-current authoritative read can merge the persisted items.
+      await this.loadThreadItems(threadId, undefined, 100, 'desc', context, () => (
+        !options.signal?.aborted && (options.isCurrent?.() ?? true)
+      ))
+      return
+    }
     // Every local write updates the in-memory item cache synchronously. ChatKit
     // requests an immediate refresh after those writes; querying the whole RDF
     // graph again here adds no freshness and can exceed a minute on managed
     // Pods. Reserve the expensive reload for external/explicit refreshes.
-    if (!force && this.locallyMutatedThreadIds.delete(threadId)) {
-      const cached = this.threadItemsCache.get(threadId)
+    if (!options.force && this.locallyMutatedThreadIds.delete(threadId)) {
+      const cached = this.getCachedThreadItems(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return
     }
     const loadedAt = this.threadItemsLoadedAt.get(threadId)
-    if (!force && loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
-      const cached = this.threadItemsCache.get(threadId)
+    if (!options.force && loadedAt && Date.now() - loadedAt < THREAD_ITEM_REFRESH_DEDUP_WINDOW_MS) {
+      const cached = this.getCachedThreadItems(threadId)
       if (cached) this.onThreadItemsChange?.([...cached])
       return
     }
+    this.authoritativeThreadItems.delete(threadId)
     this.threadItemsCache.delete(threadId)
     this.completeThreadItemCaches.delete(threadId)
     await this.loadThreadItems(threadId, undefined, 100, 'desc', context)
@@ -2304,6 +2362,7 @@ WHERE {
   }
 
   dispose(): void {
+    this.authoritativeThreadItems.clear()
     for (const objectUrl of this.attachmentObjectUrls.values()) URL.revokeObjectURL(objectUrl)
     this.attachmentObjectUrls.clear()
   }

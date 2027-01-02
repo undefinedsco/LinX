@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import type { StreamingReq, ThreadItem, ThreadStreamEvent } from '@/lib/vendor/xpod-chatkit'
 
@@ -29,13 +29,18 @@ vi.mock('../../store', () => ({
   }),
 }))
 
-const useSendThreadRolloverMock = vi.fn(() => ({ chatRows: [], prepareSendThread: async () => null }))
+const stableRollover = { chatRows: [], prepareSendThread: async () => null }
+const useSendThreadRolloverMock = vi.fn(() => stableRollover)
 vi.mock('./useSendThreadRollover', () => ({
   useSendThreadRollover: (...args: unknown[]) => useSendThreadRolloverMock(...(args as [])),
 }))
 
+let refreshSurfaceForTest: () => Promise<void>
 vi.mock('./useChatConnectivity', () => ({
-  useChatConnectivity: () => ({ isOnline: true, synchronize: vi.fn() }),
+  useChatConnectivity: (options: { refreshSurface: () => Promise<void> }) => {
+    refreshSurfaceForTest = options.refreshSurface
+    return { isOnline: true, synchronize: vi.fn(() => options.refreshSurface()) }
+  },
 }))
 
 vi.mock('./ConversationContext', () => ({
@@ -70,6 +75,10 @@ vi.mock('./ConversationContext', () => ({
   }),
 }))
 
+vi.mock('@/modules/inbox', () => ({ GrantsView: () => null }))
+
+vi.mock('@/modules/inbox/collections', () => ({ refreshInboxRequests: vi.fn(), useInboxItems: () => [] }))
+
 vi.mock('./ConversationDialogs', () => ({
   ConversationDialogs: () => null,
 }))
@@ -82,9 +91,15 @@ vi.mock('./ui/speaker', () => ({
   useSpeakerName: () => null,
 }))
 
-vi.mock('./ui/MessageToolbar', () => ({
-  MessageToolbar: ({ role }: { role: string }) => <div data-testid={`message-toolbar-${role}`} />,
-}))
+// Keep the real assistant-ui store subscription used by the toolbar. A static
+// placeholder hides imports that invalidate a still-mounted message scope.
+vi.mock('./ui/MessageToolbar', async () => {
+  const { useAuiState } = await import('@assistant-ui/react')
+  return { MessageToolbar: () => {
+    const id = useAuiState((state) => state.message.id)
+    return <div data-testid="message-toolbar" data-message-id={id} />
+  } }
+})
 
 vi.mock('./ui/MessageActions', () => ({
   MessageActionsBoundary: ({ children }: { children: unknown }) => children,
@@ -119,6 +134,8 @@ const conversationBackend = {
 
 import {
   HostHarnessContinuationError,
+  createHostHarnessConversation,
+  type HostHarnessConversationApi,
   type HostHarnessContinuationMode,
   type HostHarnessControlCapabilities,
 } from './host-harness-conversation'
@@ -135,8 +152,10 @@ const localRuntimeMock = {
   db: {},
   localFetch: { conversation: conversationBackend },
   conversation: conversationBackend,
+  hostHistory: null as HostHarnessConversationApi | null,
   isSharedRoom: false,
   isHostHarness: false,
+  refreshHostHistory: vi.fn(async () => undefined),
   hostSessionCapabilities: defaultHostCaps,
   hostSessionReadOnly: false,
   hostSessionOfflineNotice: null as string | null,
@@ -187,10 +206,13 @@ describe('ConversationSurface persistent tools & inline errors', () => {
     Element.prototype.scrollTo ??= (() => undefined) as never
     toastMock.mockReset()
     backendLoadSpy.mockClear()
+    localRuntimeMock.refreshHostHistory.mockReset().mockResolvedValue(undefined)
     useSendThreadRolloverMock.mockClear()
     readChatHistoryCacheMock.mockClear()
     writeChatHistoryCacheMock.mockClear()
     localRuntimeMock.isHostHarness = false
+    localRuntimeMock.hostHistory = null
+    localRuntimeMock.conversation = conversationBackend
     localRuntimeMock.hostSessionCapabilities = defaultHostCaps
     localRuntimeMock.hostSessionReadOnly = false
     localRuntimeMock.hostSessionOfflineNotice = null
@@ -654,4 +676,232 @@ describe('ConversationSurface persistent tools & inline errors', () => {
       spy.mockRestore()
     }
   })
+  it.each([
+    ['same', ['old', 'user', 'reply']],
+    ['short', ['old']],
+    ['replacement', ['new']],
+    ['empty', []],
+    ['reordered', ['reply', 'user', 'old']],
+    ['appended', ['old', 'user', 'reply', 'new']],
+  ])('atomically replaces cached history (%s) without losing the draft or dispatching', async (_name, ids) => {
+    const cache = await vi.importActual<typeof import('./chat-history-cache')>('./chat-history-cache')
+    const loaded = (messageIds: string[]) => ({
+      messages: messageIds.map((id) => ({ id: `https://alice.example/${id}`, role: 'assistant' as const, content: `cached ${id}` })),
+      itemIdByUri: new Map(), makerByUri: new Map(), failedByUri: new Map(),
+      cancelledUris: new Set<string>(), feedbackByUri: new Map(), createdAtByUri: new Map(), alternates: [],
+    })
+    const otherWebId = 'https://bob.example/profile/card#me'
+    cache.writeChatHistoryCache(fakeSession.info.webId, 'chat-1', loaded(['old', 'user', 'reply']), 'thread-1')
+    cache.writeChatHistoryCache(otherWebId, 'chat-1', loaded(['private']), 'thread-1')
+    const otherBefore = cache.readChatHistoryCache(otherWebId, 'chat-1')
+    readChatHistoryCacheMock.mockImplementation(cache.readChatHistoryCache as never)
+    writeChatHistoryCacheMock.mockImplementation(cache.writeChatHistoryCache as never)
+    let resolveLoad!: (value: unknown) => void
+    backendLoadSpy.mockImplementationOnce(() => new Promise((resolve) => { resolveLoad = resolve }) as never)
+    try {
+      render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+        pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+      await screen.findByText('cached reply')
+      const composer = screen.getByLabelText('消息') as HTMLTextAreaElement
+      fireEvent.change(composer, { target: { value: 'unsent draft' } })
+      await act(async () => {
+        resolveLoad({
+          thread: { id: 'thread-1', status: { type: 'active' }, created_at: 0, updated_at: 0 },
+          threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+          items: (ids as string[]).map((id, index) => ({
+            uri: `https://alice.example/${id}`,
+            item: { id, thread_id: 'thread-1', type: 'assistant_message',
+              content: [{ type: 'output_text', text: `fresh ${id}` }], status: 'completed', created_at: index },
+          })),
+        })
+      })
+      await waitFor(() => expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(1))
+      expect(screen.getByTestId('conversation-surface-host')).toBeInTheDocument()
+      expect(screen.queryByText(/cached (old|user|reply)/)).not.toBeInTheDocument()
+      for (const id of ids as string[]) expect(screen.getByText(`fresh ${id}`)).toBeInTheDocument()
+      expect(composer.value).toBe('unsent draft')
+      expect(screen.getByLabelText('消息')).toBe(composer)
+      expect(cache.readChatHistoryCache(fakeSession.info.webId, 'chat-1')?.loaded.messages.map((message) => message.id) ?? [])
+        .toEqual((ids as string[]).map((id) => `https://alice.example/${id}`))
+      expect(cache.readChatHistoryCache(otherWebId, 'chat-1')).toEqual(otherBefore)
+      expect(runRequests).toHaveLength(0)
+      expect(backendLoadSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      readChatHistoryCacheMock.mockImplementation(() => null)
+      writeChatHistoryCacheMock.mockImplementation(() => undefined)
+      localStorage.clear()
+    }
+  })
+
+  it.each([
+    ['same', ['old', 'user', 'reply']],
+    ['short', ['old']],
+    ['replacement', ['new']],
+    ['empty', []],
+    ['reordered', ['reply', 'user', 'old']],
+    ['appended', ['old', 'user', 'reply', 'new']],
+  ])('atomically imports immediate history (%s) without losing the draft or dispatching', async (_name, ids) => {
+    const cache = await vi.importActual<typeof import('./chat-history-cache')>('./chat-history-cache')
+    const loaded = (messageIds: string[]) => ({
+      messages: messageIds.map((id) => ({ id: `https://alice.example/${id}`, role: 'assistant' as const, content: `cached ${id}` })),
+      itemIdByUri: new Map(), makerByUri: new Map(), failedByUri: new Map(),
+      cancelledUris: new Set<string>(), feedbackByUri: new Map(), createdAtByUri: new Map(), alternates: [],
+    })
+    const otherWebId = 'https://bob.example/profile/card#me'
+    cache.writeChatHistoryCache(fakeSession.info.webId, 'chat-1', loaded(['old', 'user', 'reply']), 'thread-1')
+    cache.writeChatHistoryCache(otherWebId, 'chat-1', loaded(['private']), 'thread-1')
+    const otherBefore = cache.readChatHistoryCache(otherWebId, 'chat-1')
+    readChatHistoryCacheMock.mockImplementation(cache.readChatHistoryCache as never)
+    writeChatHistoryCacheMock.mockImplementation(cache.writeChatHistoryCache as never)
+    let resolveLoad!: (value: unknown) => void
+    backendLoadSpy.mockImplementationOnce(() => new Promise((resolve) => { resolveLoad = resolve }) as never)
+    try {
+      render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+        pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+      await act(async () => {
+        resolveLoad({
+          thread: { id: 'thread-1', status: { type: 'active' }, created_at: 0, updated_at: 0 },
+          threadUri: 'https://alice.example/.data/chat/chat-1/index.ttl#thread-1',
+          items: (ids as string[]).map((id, index) => ({
+            uri: `https://alice.example/${id}`,
+            item: { id, thread_id: 'thread-1', type: 'assistant_message',
+              content: [{ type: 'output_text', text: `fresh ${id}` }], status: 'completed', created_at: index },
+          })),
+        })
+      })
+      await waitFor(() => expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(1))
+      expect(screen.getByTestId('conversation-surface-host')).toBeInTheDocument()
+      expect(screen.queryByText(/cached (old|user|reply)/)).not.toBeInTheDocument()
+      for (const id of ids as string[]) expect(screen.getByText(`fresh ${id}`)).toBeInTheDocument()
+      expect(cache.readChatHistoryCache(fakeSession.info.webId, 'chat-1')?.loaded.messages.map((message) => message.id) ?? [])
+        .toEqual((ids as string[]).map((id) => `https://alice.example/${id}`))
+      expect(cache.readChatHistoryCache(otherWebId, 'chat-1')).toEqual(otherBefore)
+      expect(runRequests).toHaveLength(0)
+      expect(backendLoadSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      readChatHistoryCacheMock.mockImplementation(() => null)
+      writeChatHistoryCacheMock.mockImplementation(() => undefined)
+      localStorage.clear()
+    }
+  })
+
+  it('shows only the fully scoped host cache while latest is stalled', async () => {
+    const { clearHostSessionMessagesCacheForTests, writeCachedHostSessionMessages } = await import('../../data/host-session-api')
+    clearHostSessionMessagesCacheForTests()
+    const key = JSON.stringify([fakeSession.info.webId, 'https://fixture.invalid/', 'device', 'codex', 'native', 'cache-fixture'])
+    writeCachedHostSessionMessages(key, [{ key: 'scoped', role: 'assistant', content: 'cached phone reply', createdAt: '2026-01-01T00:00:00Z' }], null)
+    const unscoped = { threadUri: 'thread-1', loaded: { messages: [{ id: 'wrong', role: 'assistant', content: 'unscoped reply' }],
+      itemIdByUri: new Map(), makerByUri: new Map(), failedByUri: new Map(), cancelledUris: new Set(), feedbackByUri: new Map(), createdAtByUri: new Map(), alternates: [] } }
+    readChatHistoryCacheMock.mockImplementation((() => unscoped) as never)
+    const request = vi.fn(() => new Promise(() => undefined))
+    const history = createHostHarnessConversation({ baseConversation: conversationBackend as never, session: fakeSession,
+      threadId: 'thread-1', sessionKey: 'cache-fixture', deviceId: 'device', harnessId: 'codex', nativeSessionId: 'native', podBaseUrl: 'https://fixture.invalid/', gatewayOrigin: 'https://fixture.invalid',
+      transportRouter: { request } as never, messagesPollIntervalMs: 0 })
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.conversation = history as typeof conversationBackend
+    localRuntimeMock.hostHistory = history
+    const view = render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    try {
+      expect(await screen.findByText('cached phone reply')).toBeInTheDocument()
+      expect(screen.queryByText('unscoped reply')).not.toBeInTheDocument()
+      expect(screen.getByText('正在确认最新消息…')).toBeInTheDocument()
+      expect(runRequests).toHaveLength(0)
+    } finally {
+      view.unmount()
+      localRuntimeMock.conversation = conversationBackend
+      localRuntimeMock.hostHistory = null
+      readChatHistoryCacheMock.mockImplementation(() => null)
+      clearHostSessionMessagesCacheForTests()
+    }
+  })
+
+  it('shows the latest host page and loads an earlier page only on upward user input', async () => {
+    const { clearHostSessionMessagesCacheForTests } = await import('../../data/host-session-api')
+    clearHostSessionMessagesCacheForTests()
+    const makeMessages = (first: number, count: number) => Array.from({ length: count }, (_, n) => ({
+      key: `message-${first + n}`, role: 'assistant', content: `reply ${first + n}`,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, first + n)).toISOString(),
+    }))
+    const request = vi.fn(async (_target, input) => {
+      const isLatest = input.query.page === 'latest'
+      const body = isLatest
+        ? { messages: makeMessages(71, 50), pageInfo: { version: 1, oldestCursor: 'older-71', newestCursor: 'tail-120', hasOlder: true, hasNewer: false } }
+        : { messages: makeMessages(21, 50), pageInfo: { version: 1, oldestCursor: 'older-21', newestCursor: 'older-70', hasOlder: false, hasNewer: false } }
+      return { response: { status: 200, ok: true, body }, mode: 'relay', transportId: 'fixture' }
+    })
+    const history = createHostHarnessConversation({
+      baseConversation: conversationBackend as never, session: fakeSession, threadId: 'thread-1', sessionKey: 'phone-fixture',
+      podBaseUrl: 'https://fixture.invalid/', gatewayOrigin: 'https://fixture.invalid', transportRouter: { request } as never, messagesPollIntervalMs: 0,
+    })
+    localRuntimeMock.isHostHarness = true
+    localRuntimeMock.conversation = history as typeof conversationBackend
+    localRuntimeMock.hostHistory = history
+    const view = render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    try {
+      expect(await screen.findByText('reply 120')).toBeInTheDocument()
+      expect(screen.getByText('reply 71')).toBeInTheDocument()
+      expect(screen.queryByText('reply 70')).not.toBeInTheDocument()
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(0)
+      const viewport = screen.getByTestId('history-viewport')
+      fireEvent.scroll(viewport)
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(0)
+      fireEvent.wheel(viewport, { deltaY: -40 })
+      expect(await screen.findByText('reply 70')).toBeInTheDocument()
+      expect(screen.getByText('reply 120')).toBeInTheDocument()
+      expect(request.mock.calls.filter(([, input]) => input.query.page === 'before')).toHaveLength(1)
+      expect(request.mock.calls.every(([, input]) => input.method === 'GET')).toBe(true)
+      expect(runRequests).toHaveLength(0)
+    } finally {
+      view.unmount()
+      localRuntimeMock.conversation = conversationBackend
+      localRuntimeMock.hostHistory = null
+      clearHostSessionMessagesCacheForTests()
+    }
+  })
+
+  it('retries host history explicitly and keeps a rejected read visible without dispatching', async () => {
+    localRuntimeMock.isHostHarness = true
+    backendLoadSpy.mockRejectedValueOnce(new Error('initial history unavailable'))
+    localRuntimeMock.refreshHostHistory.mockRejectedValueOnce(new Error('permission denied'))
+    render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: '重试', exact: true }))
+    await waitFor(() => expect(localRuntimeMock.refreshHostHistory).toHaveBeenCalledTimes(1))
+    expect(backendLoadSpy).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试', exact: true }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(localRuntimeMock.refreshHostHistory).toHaveBeenCalledTimes(2)
+    expect(backendLoadSpy).toHaveBeenCalledTimes(2)
+    expect(runRequests).toHaveLength(0)
+  })
+
+  it('ignores an old account refresh after the surface is replaced', async () => {
+    const first = render(<ConversationSurface session={fakeSession} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    await waitFor(() => expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(1))
+    let resolveRead!: (value: unknown) => void
+    backendLoadSpy.mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve }) as never)
+    let read!: Promise<void>
+    act(() => { read = refreshSurfaceForTest() })
+    first.unmount()
+    const bob = { ...fakeSession, info: { ...fakeSession.info, webId: 'https://bob.example/profile/card#me' } } as Session
+    render(<ConversationSurface session={bob} selectedThreadId="thread-1" selectedChatId="chat-1"
+      pendingComposerDraft={null} onComposerDraftApplied={() => undefined} sendDisabled={false} />)
+    await waitFor(() => expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      resolveRead({ threadUri: 'https://alice.example/thread', items: [{ uri: 'https://alice.example/late', item: {
+        id: 'late', thread_id: 'thread-1', type: 'assistant_message', status: 'completed', created_at: 1,
+        content: [{ type: 'output_text', text: 'late Alice result' }],
+      } }] })
+      await read
+    })
+    expect(writeChatHistoryCacheMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('late Alice result')).not.toBeInTheDocument()
+    expect(runRequests).toHaveLength(0)
+  })
+
 })

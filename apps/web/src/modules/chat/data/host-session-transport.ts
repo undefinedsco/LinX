@@ -16,7 +16,7 @@
  * `xpod` K1 is a single-place diff.
  */
 
-import type { Session } from '@inrupt/solid-client-authn-browser'
+import { EVENTS, type Session } from '@inrupt/solid-client-authn-browser'
 
 export type HostTransportMode = 'webrtc' | 'direct' | 'relay'
 
@@ -241,7 +241,7 @@ export interface HostTransportTarget {
   directBaseUrl?: string
   gatewayOrigin: string
   podBaseUrl: string
-  session: Pick<Session, 'fetch'>
+  session: Pick<Session, 'fetch'> & Partial<Pick<Session, 'info' | 'events'>>
   iceServers?: RTCIceServer[]
 }
 
@@ -273,6 +273,7 @@ export interface HostClientTransport {
   supports(device: HostTransportTarget): boolean
   request(device: HostTransportTarget, req: HostRpcRequest): Promise<HostRpcResponse>
   dispose(deviceId?: string): void
+  disposeSession?(session: HostTransportTarget['session']): void
 }
 
 /**
@@ -290,6 +291,27 @@ export class HostTransportUnavailableError extends Error {
     this.name = 'HostTransportUnavailableError'
     this.transportId = transportId
     this.cause = cause
+  }
+}
+
+// A transport peer or bearer token must never cross an authentication or Pod boundary.
+const transportSessionIds = new WeakMap<object, number>()
+let nextTransportSessionId = 0
+function transportCacheKey(device: HostTransportTarget): string {
+  let id = transportSessionIds.get(device.session)
+  if (!id) {
+    id = ++nextTransportSessionId
+    transportSessionIds.set(device.session, id)
+  }
+  return JSON.stringify([device.deviceId.trim(), device.gatewayOrigin, device.podBaseUrl,
+    device.directBaseUrl ?? '', device.session.info?.webId ?? '', device.session.info?.sessionId ?? '', id])
+}
+
+/** The request may have been accepted; retrying it could duplicate a mutation. */
+export class HostTransportUncertainMutationError extends Error {
+  constructor(public readonly cause: unknown) {
+    super('The host may have accepted the request, but its response was lost.')
+    this.name = 'HostTransportUncertainMutationError'
   }
 }
 
@@ -503,6 +525,7 @@ interface PendingRpc {
 
 interface CachedPeerSession {
   deviceId: string
+  owner: HostTransportTarget['session']
   pc: WebRtcPeerConnectionLike
   dc: WebRtcDataChannelLike
   readyPromise: Promise<void>
@@ -582,6 +605,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
     const serialized = JSON.stringify(HOST_WEBRTC_WIRE.encodeRpcRequest(id, req.op, req.payload))
     const frames = splitRpcPayloadIntoFrames(id, serialized, this.chunkSizeBytes)
 
+    let sendAttempted = false
     return new Promise<HostRpcResponse>((resolve, reject) => {
       const timeoutTimer = setTimeout(() => {
         const entry = peer.pending.get(id)
@@ -623,6 +647,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
 
       try {
         for (const frame of frames) {
+          sendAttempted = true
           peer.dc.send(frame)
         }
       } catch (sendError) {
@@ -635,6 +660,11 @@ export class WebRtcDirectTransport implements HostClientTransport {
         peer.destroy(err)
         reject(err)
       }
+    }).catch((error: unknown) => {
+      if (req.method === 'POST' && sendAttempted && error instanceof HostTransportUnavailableError) {
+        throw new HostTransportUncertainMutationError(error)
+      }
+      throw error
     })
   }
 
@@ -642,7 +672,9 @@ export class WebRtcDirectTransport implements HostClientTransport {
     const err = new HostTransportUnavailableError(this.id, 'WebRTC transport disposed.')
     if (deviceId) {
       const normalized = deviceId.trim()
-      this.sessions.get(normalized)?.destroy(err)
+      for (const session of this.sessions.values()) {
+        if (session.deviceId === normalized) session.destroy(err)
+      }
       return
     }
     for (const session of [...this.sessions.values()]) {
@@ -651,9 +683,17 @@ export class WebRtcDirectTransport implements HostClientTransport {
     this.sessions.clear()
   }
 
+  disposeSession(owner: HostTransportTarget['session']): void {
+    const error = new HostTransportUnavailableError(this.id, 'Authentication session ended.')
+    for (const peer of this.sessions.values()) {
+      if (peer.owner === owner) peer.destroy(error)
+    }
+  }
+
   private getOrCreateSession(device: HostTransportTarget): CachedPeerSession {
     const deviceId = device.deviceId.trim()
-    const existing = this.sessions.get(deviceId)
+    const cacheKey = transportCacheKey(device)
+    const existing = this.sessions.get(cacheKey)
     if (existing && !existing.closed && existing.dc.readyState !== 'closed') {
       return existing
     }
@@ -672,6 +712,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
 
     const session: CachedPeerSession = {
       deviceId,
+      owner: device.session,
       pc,
       dc,
       readyPromise: Promise.resolve(),
@@ -694,8 +735,8 @@ export class WebRtcDirectTransport implements HostClientTransport {
           session.idleTimer = null
         }
         connectController.abort()
-        if (this.sessions.get(deviceId) === session) {
-          this.sessions.delete(deviceId)
+        if (this.sessions.get(cacheKey) === session) {
+          this.sessions.delete(cacheKey)
         }
         reassembler.clear()
         for (const entry of [...pending.values()]) {
@@ -718,7 +759,7 @@ export class WebRtcDirectTransport implements HostClientTransport {
       },
     }
 
-    this.sessions.set(deviceId, session)
+    this.sessions.set(cacheKey, session)
 
     const handleInboundJson = (rawText: string, expectedId?: string) => {
       let parsed: unknown
@@ -1019,6 +1060,7 @@ export class DirectHttpTransport implements HostClientTransport {
   private readonly now: () => number
   private readonly getPageProtocol: () => string
   private readonly tokenCache = new Map<string, CachedDirectToken>()
+  private readonly sessionEpoch = new WeakMap<object, number>()
 
   constructor(options: DirectHttpTransportOptions = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? HOST_DIRECT_HTTP_WIRE.REQUEST_TIMEOUT_MS
@@ -1043,44 +1085,34 @@ export class DirectHttpTransport implements HostClientTransport {
     }
 
     const deviceId = device.deviceId.trim()
+    const cacheKey = transportCacheKey(device)
     const targetBaseUrl = normalizeGatewayOrigin(device.directBaseUrl!)
     const rpcId = req.id?.trim() || nextRpcId()
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const tokenEntry = await this.getOrFetchToken(device, deviceId, targetBaseUrl, req.signal)
-      const response = await this.sendDirectRpc(tokenEntry, rpcId, req.op, req.payload, req.signal)
-      if (response.status === 401) {
-        this.tokenCache.delete(deviceId)
-        if (attempt === 0) continue
-        throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC unauthorized after token refresh.')
-      }
-      if (response.status === 404 || response.status === 502 || response.status === 503 || response.status === 504) {
-        throw new HostTransportUnavailableError(
-          this.id,
-          `Direct HTTP RPC unavailable (HTTP ${response.status}).`,
-        )
-      }
-
-      const payload = await readJsonPayload(response)
-      if (!payload) {
-        throw new HostTransportUnavailableError(
-          this.id,
-          `Direct HTTP RPC returned non-JSON payload (HTTP ${response.status}).`,
-        )
-      }
-
-      const decoded = decodeTypedRpcResponsePayload(payload)
-      if (decoded) {
-        return decoded
-      }
-      if (!response.ok) {
-        return {
-          status: response.status,
-          ok: false,
-          body: payload,
+      const tokenEntry = await this.getOrFetchToken(device, deviceId, cacheKey, targetBaseUrl, req.signal)
+      let response: Response
+      try {
+        response = await this.sendDirectRpc(tokenEntry, rpcId, req.op, req.payload, req.signal)
+      } catch (error) {
+        if (req.method === 'POST' && error instanceof HostTransportUnavailableError) {
+          throw new HostTransportUncertainMutationError(error)
         }
+        throw error
       }
-      throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC returned unrecognized response envelope.')
+      if (response.status === 401 && req.method === 'GET' && attempt === 0) {
+        this.tokenCache.delete(cacheKey)
+        continue
+      }
+      const payload = await readJsonPayload(response)
+      const decoded = payload && decodeTypedRpcResponsePayload(payload)
+      if (decoded) return decoded
+      if (!response.ok) {
+        return { status: response.status, ok: false, body: payload }
+      }
+      const error = new HostTransportUnavailableError(this.id, 'Direct HTTP RPC returned an invalid response envelope.')
+      if (req.method === 'POST') throw new HostTransportUncertainMutationError(error)
+      throw error
     }
 
     throw new HostTransportUnavailableError(this.id, 'Direct HTTP RPC exhausted retries.')
@@ -1088,19 +1120,31 @@ export class DirectHttpTransport implements HostClientTransport {
 
   dispose(deviceId?: string): void {
     if (deviceId) {
-      this.tokenCache.delete(deviceId.trim())
+      for (const key of this.tokenCache.keys()) {
+        if (JSON.parse(key)[0] === deviceId.trim()) this.tokenCache.delete(key)
+      }
       return
     }
     this.tokenCache.clear()
   }
 
+  disposeSession(session: HostTransportTarget['session']): void {
+    this.sessionEpoch.set(session, (this.sessionEpoch.get(session) ?? 0) + 1)
+    const id = transportSessionIds.get(session)
+    for (const key of this.tokenCache.keys()) {
+      if (JSON.parse(key)[6] === id) this.tokenCache.delete(key)
+    }
+  }
+
   private async getOrFetchToken(
     device: HostTransportTarget,
     deviceId: string,
+    cacheKey: string,
     targetBaseUrl: string,
     callerSignal?: AbortSignal,
   ): Promise<CachedDirectToken> {
-    const cached = this.tokenCache.get(deviceId)
+    const epoch = this.sessionEpoch.get(device.session) ?? 0
+    const cached = this.tokenCache.get(cacheKey)
     if (
       cached
       && cached.targetBaseUrl === targetBaseUrl
@@ -1147,7 +1191,8 @@ export class DirectHttpTransport implements HostClientTransport {
         token,
         expiresAtMs: parseTokenExpiresAtMs(payload?.expiresAt, this.now()),
       }
-      this.tokenCache.set(deviceId, entry)
+      if ((this.sessionEpoch.get(device.session) ?? 0) !== epoch) throw createAbortError()
+      this.tokenCache.set(cacheKey, entry)
       return entry
     } catch (error) {
       if (callerSignal?.aborted || (isAbortError(error) && !combined.didTimeout())) {
@@ -1240,6 +1285,9 @@ export class HostClientTransportRouter {
   private readonly transports: HostClientTransport[]
   private readonly activeModeByDevice = new Map<string, HostTransportMode>()
   private readonly listeners = new Set<() => void>()
+  private readonly sessionCleanup = new Map<HostTransportTarget['session'], () => void>()
+  private readonly sessionEpoch = new WeakMap<object, number>()
+  private readonly modeOwner = new Map<string, HostTransportTarget['session']>()
 
   constructor(transports?: readonly HostClientTransport[]) {
     const list = transports ? [...transports] : [
@@ -1277,19 +1325,52 @@ export class HostClientTransportRouter {
     }
   }
 
+  private watchSession(session: HostTransportTarget['session']): void {
+    if (this.sessionCleanup.has(session)) return
+    if (!session.events) {
+      this.sessionCleanup.set(session, () => {})
+      return
+    }
+    const end = () => {
+      this.sessionEpoch.set(session, (this.sessionEpoch.get(session) ?? 0) + 1)
+      for (const transport of this.transports) transport.disposeSession?.(session)
+      let changed = false
+      for (const [deviceId, owner] of this.modeOwner) {
+        if (owner === session) {
+          this.modeOwner.delete(deviceId)
+          changed = this.activeModeByDevice.delete(deviceId) || changed
+        }
+      }
+      if (changed) for (const listener of this.listeners) listener()
+      this.sessionCleanup.get(session)?.()
+      this.sessionCleanup.delete(session)
+    }
+    session.events.on(EVENTS.LOGOUT, end)
+    session.events.on(EVENTS.SESSION_EXPIRED, end)
+    this.sessionCleanup.set(session, () => {
+      session.events?.off(EVENTS.LOGOUT, end)
+      session.events?.off(EVENTS.SESSION_EXPIRED, end)
+    })
+  }
+
   async request(device: HostTransportTarget, req: HostRpcRequest): Promise<{
     response: HostRpcResponse
     mode: HostTransportMode
     transportId: string
   }> {
+    this.watchSession(device.session)
+    const epoch = this.sessionEpoch.get(device.session) ?? 0
     let lastTransportError: unknown = null
     for (const transport of this.transports) {
       if (!transport.supports(device)) continue
       try {
         const response = await transport.request(device, req)
+        if ((this.sessionEpoch.get(device.session) ?? 0) !== epoch) throw createAbortError()
+        this.modeOwner.set(device.deviceId.trim(), device.session)
         this.setActiveMode(device.deviceId, transport.mode)
         return { response, mode: transport.mode, transportId: transport.id }
       } catch (error) {
+        if ((this.sessionEpoch.get(device.session) ?? 0) !== epoch) throw createAbortError()
         if (isAbortError(error) || req.signal?.aborted) {
           throw error
         }
@@ -1304,16 +1385,26 @@ export class HostClientTransportRouter {
   }
 
   dispose(deviceId?: string): void {
+    if (!deviceId) {
+      for (const session of this.sessionCleanup.keys()) {
+        this.sessionEpoch.set(session, (this.sessionEpoch.get(session) ?? 0) + 1)
+        for (const transport of this.transports) transport.disposeSession?.(session)
+      }
+    }
     for (const transport of this.transports) {
       transport.dispose(deviceId)
     }
     if (deviceId) {
       const key = deviceId.trim()
+      this.modeOwner.delete(key)
       if (this.activeModeByDevice.delete(key)) {
         for (const listener of this.listeners) listener()
       }
       return
     }
+    for (const cleanup of this.sessionCleanup.values()) cleanup()
+    this.sessionCleanup.clear()
+    this.modeOwner.clear()
     if (this.activeModeByDevice.size > 0) {
       this.activeModeByDevice.clear()
       for (const listener of this.listeners) listener()

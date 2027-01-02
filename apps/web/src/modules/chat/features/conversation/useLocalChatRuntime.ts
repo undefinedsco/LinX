@@ -9,6 +9,7 @@ import {
   unavailableResponse,
   type LocalChatKitFetch,
 } from '../../services/chatkit-local/fetch-handler'
+import { getLocalChatKitRuntimeCache } from '../../services/chatkit-local/runtime-cache'
 import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
 import { usePodInterfaceAccess } from '@/lib/matrix/usePodInterfaceAccess'
 import { useLiveQuery } from '@tanstack/react-db'
@@ -171,6 +172,10 @@ export function useLocalChatRuntime({
       webrtcSupported: rawWebrtc === true || rawWebrtc === 'true',
     }
   }, [selectedChatRow?.metadata, selectedThreadRow?.metadata])
+  // A promoted draft can temporarily carry sessionKey as a compatibility fallback,
+  // which is suitable for routing but cannot prove the native session identity.
+  const hostNativeIdentityVerified = !(promotedSession && promotedSession.sessionKey === selectedThreadId
+    && promotedSession.nativeSessionId === promotedSession.sessionKey)
   const hostSessionReadOnly = Boolean(isHostHarness && hostSessionCapabilities.isReadOnly)
   const podBaseUrl = useMemo(() => (db ? resolveCurrentPodBaseUrl(db) : null), [db])
   const knownThreadsRef = useRef(threadsQuery.data)
@@ -459,16 +464,94 @@ export function useLocalChatRuntime({
     useChatStore.getState().selectThread(result.sessionKey)
   }, [draftSession, queryClient])
 
+  const hostHistoryScope = useMemo(() => ({ localFetch, active: true, controller: null as AbortController | null }), [localFetch])
+  const currentHostHistoryScope = useRef(hostHistoryScope)
+  currentHostHistoryScope.current = hostHistoryScope
+  useEffect(() => {
+    hostHistoryScope.active = true
+    const cancelHiddenRead = () => {
+      if (document.visibilityState === 'hidden') hostHistoryScope.controller?.abort()
+    }
+    document.addEventListener('visibilitychange', cancelHiddenRead)
+    return () => {
+      // StrictMode reattaches the same scope immediately. A real departure is
+      // rejected by the live scope guard before any cache mutation.
+      hostHistoryScope.active = false
+      document.removeEventListener('visibilitychange', cancelHiddenRead)
+    }
+  }, [hostHistoryScope])
+  const hostBaseConversation = useMemo(() => {
+    if (!isHostHarness || !db || !sessionWebId) return { ...localFetch.conversation, refreshHistory: async () => undefined }
+    const cache = getLocalChatKitRuntimeCache(db, sessionWebId)
+    const key = JSON.stringify([selectedChatId, selectedThreadId])
+    // Snapshot eligibility now: a cold load completing in this attachment must
+    // not turn ordinary renders/loads into additional Pod reads.
+    const warm = cache.threadItemsByThreadId.has(selectedThreadId)
+    let attempted = false
+    let usedPodHistory = false
+    let initialRead: Promise<void> | undefined
+    const isAttached = () => hostHistoryScope.active
+      && currentHostHistoryScope.current === hostHistoryScope
+      && liveSession.info.webId === sessionWebId && liveSession.info.isLoggedIn !== false
+    const isCurrent = () => isAttached() && document.visibilityState !== 'hidden'
+    const assertAttached = () => {
+      if (!isAttached()) throw new DOMException('Host history attachment changed', 'AbortError')
+    }
+    return {
+      ...localFetch.conversation,
+      refreshHistory: async () => {
+        // Explicit UI retry only affects a Pod-backed attachment. Live host
+        // history retains its existing direct transport and refresh behavior.
+        if (!usedPodHistory) return
+        assertAttached()
+        const controller = new AbortController()
+        hostHistoryScope.controller = controller
+        try {
+          await localFetch.refreshThreadItems(selectedThreadId, { readFromPod: true, signal: controller.signal, isCurrent })
+          cache.blockedHostHistoryReads.delete(key)
+        } finally {
+          if (hostHistoryScope.controller === controller) hostHistoryScope.controller = null
+        }
+      },
+      load: async (requestedThreadId: string, chatId?: string) => {
+        assertAttached()
+        usedPodHistory = true
+        if (!attempted && requestedThreadId === selectedThreadId && isCurrent()) {
+          attempted = true
+          if (warm && !cache.blockedHostHistoryReads.has(key)) {
+            // Claim before starting. Failed/cancelled reads stay blocked across
+            // remounts; an explicit refresh can still read without this gate.
+            cache.blockedHostHistoryReads.add(key)
+            const controller = new AbortController()
+            hostHistoryScope.controller = controller
+            initialRead = localFetch.refreshThreadItems(selectedThreadId, { readFromPod: true, signal: controller.signal, isCurrent })
+              .then(() => { cache.blockedHostHistoryReads.delete(key) })
+              .finally(() => { if (hostHistoryScope.controller === controller) hostHistoryScope.controller = null })
+          }
+        }
+        const reading = initialRead
+        if (reading) {
+          try { await reading } finally { if (initialRead === reading) initialRead = undefined }
+        }
+        assertAttached()
+        const loaded = await localFetch.conversation.load(requestedThreadId, chatId)
+        assertAttached()
+        return loaded
+      },
+    }
+  }, [db, hostHistoryScope, isHostHarness, liveSession, localFetch, selectedChatId, selectedThreadId, sessionWebId])
+
   const hostHarnessConversation = useMemo(() => {
     if (!isHostHarness || !podBaseUrl || !selectedThreadId) return null
     return createHostHarnessConversation({
-      baseConversation: localFetch.conversation,
+      baseConversation: hostBaseConversation,
       session: liveSession,
       threadId: selectedThreadId,
       sessionKey: hostSessionKey,
       deviceId: hostSessionDeviceMeta.deviceId,
       harnessId: hostSessionDeviceMeta.harnessId,
       nativeSessionId: hostSessionDeviceMeta.nativeSessionId,
+      cacheIdentityVerified: hostNativeIdentityVerified,
       cwd: hostSessionDeviceMeta.cwd,
       webrtcSupported: hostSessionDeviceMeta.webrtcSupported,
       directBaseUrl: hostSessionDeviceMeta.directBaseUrl,
@@ -497,7 +580,7 @@ export function useLocalChatRuntime({
           }
         : {}),
     })
-  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, isHostHarness, liveSession, localFetch.conversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
+  }, [draftSession, handleContinuationFailure, handleContinuationSettled, handleContinuationSuccess, handleDraftStarted, handleForkedThreadCreated, hostSessionCapabilities.canFork, hostSessionCapabilities.readonlyReason, hostSessionDeviceMeta.cwd, hostSessionDeviceMeta.deviceId, hostSessionDeviceMeta.directBaseUrl, hostSessionDeviceMeta.harnessId, hostSessionDeviceMeta.nativeSessionId, hostSessionDeviceMeta.webrtcSupported, hostSessionKey, hostSessionReadOnly, hostNativeIdentityVerified, isHostHarness, liveSession, hostBaseConversation, podBaseUrl, selectedThreadId, stableMatrixAccess, takeContinuationModeOverride])
 
   useEffect(() => {
     if (threadsQuery.data.length > 0) {
@@ -594,11 +677,14 @@ export function useLocalChatRuntime({
   return {
     db,
     localFetch,
+    hostDraftIdentity: isHostHarness && !draftSession ? { podBaseUrl, ...hostSessionDeviceMeta, nativeSessionId: hostNativeIdentityVerified ? hostSessionDeviceMeta.nativeSessionId : null, sessionKey: hostSessionKey } : null,
+    hostHistory: !draftSession && !sharedConversation && !pendingSharedConversation ? hostHarnessConversation : null,
     /** Shared-room or host-harness backend for the same AG-UI surface; local ChatKit for normal chats. */
     conversation: sharedConversation ?? pendingSharedConversation ?? hostHarnessConversation ?? localFetch.conversation,
     isSharedRoom,
     isOwnerMatrixGroup,
     isHostHarness,
+    refreshHostHistory: hostBaseConversation.refreshHistory,
     hostSessionCapabilities,
     hostSessionReadOnly,
     hostSessionOfflineNotice,

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@inrupt/solid-client-authn-browser'
 import { AssistantRuntimeProvider, WebSpeechDictationAdapter, type ThreadHistoryAdapter } from '@assistant-ui/react'
-import { useLinxConversationRuntime } from './ag-ui/runtime'
+import { useLinxConversationRuntime, type LinxConversationRuntime } from './ag-ui/runtime'
 import { selectConversationBanner } from './conversation-banner'
 import { ConversationBanner } from './ConversationBanner'
 import { HostSessionSendChoiceCard } from './HostSessionControlBar'
@@ -48,13 +48,14 @@ export interface ConversationSurfaceProps {
   welcome?: InlineWelcome
   /** The runtime moved new messages to a successor internal thread (see chat-threads.ts). */
   onSendThreadChanged?: (threadId: string) => void
+  /** Account scope for the local composer draft; omitted disables draft persistence. */
+  draftAccountScope?: string
 }
 
 export function ConversationSurface(props: ConversationSurfaceProps) {
   const { toast } = useToast()
   const [anchorThreadId] = useState(props.selectedThreadId)
   const mergeChatThreads = props.mergeChatThreads ?? true
-  const cacheThreadId = mergeChatThreads ? undefined : anchorThreadId
   const { chatRows, prepareSendThread } = useSendThreadRollover(props.selectedChatId, props.onSendThreadChanged, { enabled: mergeChatThreads })
   const refreshFromPodRef = useRef<(() => Promise<void>) | null>(null)
   const runtime = useLocalChatRuntime({
@@ -69,7 +70,8 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       await refreshFromPodRef.current?.().catch(() => undefined)
     }, []),
   })
-  const { localFetch } = runtime
+  const { localFetch, refreshHostHistory } = runtime
+  const cacheThreadId = mergeChatThreads ? undefined : anchorThreadId
   const sessionFetch = props.session.fetch
   const podBaseUrl = useMemo(() => runtime.db ? resolveCurrentPodBaseUrl(runtime.db) : null, [runtime.db])
   const [tool, setTool] = useState<'web_search' | 'image_generation' | null>(null)
@@ -99,10 +101,20 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
   )
   const webId = props.session.info.webId
   const selectedChatId = props.selectedChatId
-  const initialCached = useMemo(
-    () => (!isSharedRoom ? readChatHistoryCache(webId, selectedChatId, undefined, cacheThreadId) : null),
-    [cacheThreadId, isSharedRoom, selectedChatId, webId],
-  )
+  const readScope = useMemo(() => ({ agent, webId, chatId: selectedChatId, active: true, request: 0 }), [agent, webId, selectedChatId])
+  const readScopeRef = useRef(readScope)
+  readScopeRef.current = readScope
+  useEffect(() => {
+    readScope.active = true
+    return () => { readScope.active = false }
+  }, [readScope])
+  const readSurfaceCache = useCallback(() => {
+    // Host previews use the fully scoped host cache, not chat snapshots that
+    // lack device and native-session identity.
+    if (isSharedRoom || runtime.isHostHarness) return null
+    return readChatHistoryCache(webId, selectedChatId, undefined, cacheThreadId)
+  }, [cacheThreadId, isSharedRoom, runtime.isHostHarness, selectedChatId, webId])
+  const initialCached = useMemo(readSurfaceCache, [readSurfaceCache])
   const [loadError, setLoadError] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
   const [threadUri, setThreadUri] = useState<string | null>(() => initialCached?.threadUri ?? null)
@@ -113,26 +125,33 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
 
   const [firstLoadDone, setFirstLoadDone] = useState(() => Boolean(initialCached))
   // assistant-ui loads the history once; later Pod updates merge in place without remounting.
-  const runtimeRef = useRef<{ thread: { import: (repository: ReturnType<typeof toRepository>) => void } } | null>(null)
+  const runtimeRef = useRef<LinxConversationRuntime | null>(null)
   const refreshFromPod = useCallback(async () => {
+    const request = ++readScope.request
+    const current = () => readScopeRef.current === readScope && readScope.active && request === readScope.request
     try {
-      const loaded = await agent.loadSettled()
+      const loaded = await agent.loadSettled({ waitForActiveRun: runtime.isHostHarness })
+      if (!current()) return
       setThreadUri(agent.threadId)
-      runtimeRef.current?.thread.import(toRepository(loaded))
-      if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
+      runtimeRef.current?.importHistory(toRepository(loaded), { preserveLocal: runtime.isHostHarness })
+      if (!isSharedRoom && !runtime.isHostHarness) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
       setLoadError(false)
       setLoadErrorMessage(null)
     } catch (error) {
-      setLoadError(true)
-      setLoadErrorMessage(describeConversationLoadError(error))
+      if (current()) {
+        setLoadError(true)
+        setLoadErrorMessage(describeConversationLoadError(error))
+      }
       throw error
     }
-  }, [agent, cacheThreadId, isSharedRoom, selectedChatId, toRepository, webId])
+  }, [agent, cacheThreadId, isSharedRoom, readScope, runtime.isHostHarness, selectedChatId, toRepository, webId])
   refreshFromPodRef.current = refreshFromPod
 
   const history = useMemo<ThreadHistoryAdapter>(() => ({
     load: async () => {
-      const cached = !isSharedRoom ? readChatHistoryCache(webId, selectedChatId, undefined, cacheThreadId) : null
+      const current = () => readScopeRef.current === readScope && readScope.active
+      if (!current()) return { messages: [] }
+      const cached = readSurfaceCache()
       if (cached) {
         if (cached.threadUri) setThreadUri(cached.threadUri)
         setLoadError(false)
@@ -141,21 +160,24 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
         return toRepository(cached.loaded)
       }
       try {
-        const loaded = await agent.loadSettled()
+        const loaded = await agent.loadSettled({ waitForActiveRun: runtime.isHostHarness })
+        if (!current()) return { messages: [] }
         setThreadUri(agent.threadId)
-        if (!isSharedRoom) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
+        if (!isSharedRoom && !runtime.isHostHarness) writeChatHistoryCache(webId, selectedChatId, loaded, agent.threadId, undefined, cacheThreadId)
         setLoadError(false)
         return toRepository(loaded)
       } catch (error) {
-        setLoadError(true)
-        setLoadErrorMessage(describeConversationLoadError(error))
+        if (current()) {
+          setLoadError(true)
+          setLoadErrorMessage(describeConversationLoadError(error))
+        }
         return { messages: [] }
       } finally {
-        setFirstLoadDone(true)
+        if (current()) setFirstLoadDone(true)
       }
     },
     append: async () => undefined,
-  }), [agent, cacheThreadId, isSharedRoom, selectedChatId, toRepository, webId])
+  }), [agent, cacheThreadId, isSharedRoom, readScope, readSurfaceCache, runtime.isHostHarness, selectedChatId, toRepository, webId])
 
   useConversationUpdates(runtime.conversation, agent, refreshFromPod, (isSharedRoom || runtime.isHostHarness) && firstLoadDone)
   const { isOnline: online, synchronize } = useChatConnectivity({
@@ -171,6 +193,22 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
     await refreshFromPod()
   }, [agent, localFetch, refreshFromPod])
   useConversationPoll({ agent, enabled: runtime.isOwnerMatrixGroup && firstLoadDone && online, onPoll: pollOwnerMatrixGroup })
+
+  const refreshExplicitly = useCallback(async (sync = false) => {
+    const current = () => readScopeRef.current === readScope && readScope.active
+    try {
+      if (runtime.isHostHarness) await refreshHostHistory()
+      if (!current()) return
+      if (sync) await synchronize(true)
+      else await refreshFromPod()
+    } catch (error) {
+      if (current()) {
+        setLoadError(true)
+        setLoadErrorMessage(describeConversationLoadError(error))
+      }
+    }
+  }, [readScope, refreshFromPod, runtime.isHostHarness, refreshHostHistory, synchronize])
+
   const dictation = useMemo(
     () => (WebSpeechDictationAdapter.isSupported() ? new WebSpeechDictationAdapter({ language: 'zh-CN', continuous: true, interimResults: true }) : undefined),
     [],
@@ -183,7 +221,7 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
       toast({ variant: 'destructive', description: error.message || '这次没有完成，可以重试。' })
     },
   })
-  runtimeRef.current = assistantRuntime as unknown as typeof runtimeRef.current
+  runtimeRef.current = assistantRuntime
   useLiveChatSync({ agent, rows: chatRows, ready: mergeChatThreads && firstLoadDone, refresh: refreshFromPod })
   usePodWorkerResults({ agent, runtime, podBaseUrl, chatId: selectedChatId, webId, ready: mergeChatThreads && firstLoadDone && online, messageCount: chatRows.length, refresh: refreshFromPod })
   usePersistVersionChoice(
@@ -207,14 +245,14 @@ export function ConversationSurface(props: ConversationSurfaceProps) {
 
   return (
     <div data-testid="conversation-surface-host" className="relative flex h-full flex-1 flex-col overflow-hidden">
-      <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshFromPod().catch(() => undefined) }} onSynchronize={() => synchronize(true)} onRetryHostSessionContinuation={retryHostContinuation} />
+      <ConversationBanner kind={banner} runtime={runtime} loadErrorMessage={loadErrorMessage} onRetryLoad={() => { void refreshExplicitly() }} onSynchronize={() => refreshExplicitly(true)} onRetryHostSessionContinuation={retryHostContinuation} />
       {runtime.hostSessionOfflineNotice || (runtime.isHostHarness && runtime.hostSessionTransportMode) ? <div className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2">{runtime.hostSessionOfflineNotice ? <div role="status" data-testid="host-session-offline-notice" className="min-w-0 flex-1 rounded-lg border border-border/60 bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{runtime.hostSessionOfflineNotice}</div> : <span />}{runtime.isHostHarness && runtime.hostSessionTransportMode ? <span data-testid="host-session-transport-mode" className="shrink-0 rounded-full border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] leading-none text-muted-foreground">{HOST_TRANSPORT_MODE_LABELS[runtime.hostSessionTransportMode]}</span> : null}</div> : null}
       <div className="min-h-0 flex-1">
       <ConversationProvider value={resolvedIdentity}>
         <StopStateContext.Provider value={stopState}>
           <ComposerToolsContext.Provider value={composerTools}>
           <AssistantRuntimeProvider runtime={assistantRuntime}>
-            <ConversationThread chatId={props.selectedChatId} threadId={props.selectedThreadId} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
+            <ConversationThread hostDraftIdentity={runtime.hostDraftIdentity} historyPagination={runtime.hostHistory} chatId={props.selectedChatId} threadId={props.selectedThreadId} draftAccountScope={props.draftAccountScope} sendDisabled={props.sendDisabled} composerTopSlot={composerTopSlot} onInterceptSend={onInterceptSend} isLoadingHistory={!firstLoadDone} welcome={props.welcome} pendingComposerDraft={props.pendingComposerDraft} onComposerDraftApplied={props.onComposerDraftApplied} />
             <ConversationDialogs
               session={props.session}
               db={runtime.db}

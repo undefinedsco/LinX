@@ -23,6 +23,8 @@ export interface LocalChatKitRuntimeCache {
   provisionalThreadIds: Set<string>
   threadItemsByThreadId: Map<string, ThreadItem[]>
   completeThreadItemCaches: Set<string>
+  /** In-flight or failed automatic Pod history reads; only success reopens eligibility. */
+  blockedHostHistoryReads: Set<string>
   locallyMutatedThreadIds: Set<string>
   completeThreadItemLoadPromises: Map<string, Promise<void>>
   chatThreadItemsPrefetchPromises: Map<string, Promise<void>>
@@ -52,6 +54,7 @@ function createRuntimeCache(): LocalChatKitRuntimeCache {
     provisionalThreadIds: new Set(),
     threadItemsByThreadId: new Map(),
     completeThreadItemCaches: new Set(),
+    blockedHostHistoryReads: new Set(),
     locallyMutatedThreadIds: new Set(),
     completeThreadItemLoadPromises: new Map(),
     chatThreadItemsPrefetchPromises: new Map(),
