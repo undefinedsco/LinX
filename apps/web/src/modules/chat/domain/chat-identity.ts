@@ -34,10 +34,38 @@ export interface ChatIdentity {
   memberCount: number
 }
 
-function hasMemberRoles(metadata: unknown): boolean {
-  if (!metadata || typeof metadata !== 'object') return false
-  const roles = (metadata as Record<string, unknown>).memberRoles
+function parseMetadataObject(metadata: unknown): Record<string, unknown> | null {
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    return metadata as Record<string, unknown>
+  }
+  if (typeof metadata !== 'string') return null
+  try {
+    const parsed: unknown = JSON.parse(metadata)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function hasMemberRoles(metadata: unknown): boolean {
+  const record = parseMetadataObject(metadata)
+  if (!record) return false
+  const roles = record.memberRoles
   return Boolean(roles && typeof roles === 'object' && Object.keys(roles).length > 0)
+}
+
+export function hasMatrixRoomMetadata(metadata: unknown): boolean {
+  const record = parseMetadataObject(metadata)
+  if (!record) return false
+  if (record.protocol === 'matrix') return true
+  if (typeof record.roomId === 'string' && record.roomId.trim().length > 0) return true
+  const protocols = parseMetadataObject(record.protocols)
+  const matrix = parseMetadataObject(protocols?.matrix)
+  if (typeof matrix?.roomId === 'string' && matrix.roomId.trim().length > 0) return true
+  const sharedRoom = parseMetadataObject(record.sharedRoom)
+  return typeof sharedRoom?.roomId === 'string' && sharedRoom.roomId.trim().length > 0
 }
 
 export function resolveChatIdentity(input: {
@@ -63,14 +91,14 @@ export function resolveChatIdentity(input: {
     }
   }
 
-  if (counterparts.length > 1 || hasMemberRoles(chat.metadata)) {
+  if (counterparts.length > 1 || hasMemberRoles(chat.metadata) || hasMatrixRoomMetadata(chat.metadata)) {
     return {
       kind: 'group',
       name: fallbackTitle,
       avatarUrl: chat.avatarUrl ?? null,
       contact: null,
       counterparts,
-      memberCount: Math.max(participants.length, counterparts.length + 1),
+      memberCount: Math.max(participants.length, counterparts.length + 1, 1),
     }
   }
 

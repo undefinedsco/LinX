@@ -18,9 +18,9 @@ export interface MatrixAuthorizationState {
 export function MatrixAuthorizationBanner({ runtime }: { runtime: MatrixAuthorizationState }) {
   if (!runtime.matrixAuthorizationRequired) return null
   return (
-    <div role="alert" className="absolute inset-x-3 top-3 z-30 flex flex-col gap-3 rounded-xl border bg-background/95 px-4 py-3 shadow-md">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-start gap-3">
+    <div role="alert" className="mx-3 mt-3 flex shrink-0 flex-col gap-3 rounded-xl border bg-background/95 px-4 py-3 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="min-w-0">
             <p className="text-sm font-medium">允许当前空间收发群聊消息</p>
@@ -30,7 +30,7 @@ export function MatrixAuthorizationBanner({ runtime }: { runtime: MatrixAuthoriz
             ) : null}
           </div>
         </div>
-        <Button size="sm" disabled={runtime.isAuthorizingMatrix} onClick={() => void runtime.authorizeMatrixAccess().catch(() => undefined)}>
+        <Button size="sm" className="shrink-0 max-md:min-h-11 max-md:px-4" disabled={runtime.isAuthorizingMatrix} onClick={() => void runtime.authorizeMatrixAccess().catch(() => undefined)}>
           {runtime.isAuthorizingMatrix ? '正在授权…' : '授权并继续'}
         </Button>
       </div>

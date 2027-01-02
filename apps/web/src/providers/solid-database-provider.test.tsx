@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLoginStore } from '@linx/stores/login'
 import { clearLocalAccessRoutesForTests } from '@/lib/local-access-route'
+import { SOLID_SESSION_EXPIRED_EVENT } from '@/modules/login/login-utils'
 import { SolidDatabaseProvider, useSolidDatabase } from './solid-database-provider'
 
 const onMock = vi.fn()
@@ -33,6 +34,7 @@ vi.mock('@inrupt/solid-client-authn-browser', () => ({
   EVENTS: {
     LOGIN: 'login',
     SESSION_RESTORED: 'sessionRestored',
+    SESSION_EXPIRED: 'sessionExpired',
     LOGOUT: 'logout',
     ERROR: 'error',
   },
@@ -1237,6 +1239,60 @@ describe('SolidDatabaseProvider', () => {
     expect(screen.getByTestId('status').textContent).toBe('ready')
     expect(screen.getByTestId('has-db').textContent).toBe('true')
     expect((window as any).__SOLID_DB__).toBe(db)
+  })
+
+  it('dispatches SOLID_SESSION_EXPIRED_EVENT when database init fails with 401 or invalid_grant', async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+    createLinxSolidDatabaseMock.mockRejectedValue(
+      new Error('Write failed to https://id.example.com/alice/profile.ttl: 401 Unauthorized'),
+    )
+
+    try {
+      render(
+        <SolidDatabaseProvider>
+          <Probe />
+        </SolidDatabaseProvider>,
+      )
+
+      await flushAsyncWork()
+
+      expect(screen.getByTestId('status').textContent).toBe('error')
+      expect(onExpired).toHaveBeenCalledTimes(1)
+      expect((onExpired.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+        reason: 'database-auth-expired',
+        webId: sessionState.session.info.webId,
+      })
+    } finally {
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+    }
+  })
+
+  it('does not dispatch SOLID_SESSION_EXPIRED_EVENT on 403, 500, or network errors', async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+
+    try {
+      for (const err of [
+        new Error('Failed to create Pod container https://id.example.com/alice/.data/: HTTP 403'),
+        new Error('Write failed to https://id.example.com/alice/messages.ttl: 500 Internal Server Error'),
+        new TypeError('Failed to fetch'),
+      ]) {
+        onExpired.mockClear()
+        createLinxSolidDatabaseMock.mockRejectedValueOnce(err)
+        const { unmount } = render(
+          <SolidDatabaseProvider>
+            <Probe />
+          </SolidDatabaseProvider>,
+        )
+        await flushAsyncWork()
+        expect(screen.getByTestId('status').textContent).toBe('error')
+        expect(onExpired).not.toHaveBeenCalled()
+        unmount()
+      }
+    } finally {
+      window.removeEventListener(SOLID_SESSION_EXPIRED_EVENT, onExpired)
+    }
   })
 })
 

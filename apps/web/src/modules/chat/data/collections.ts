@@ -8,7 +8,7 @@
  */
 
 import { useLiveQuery } from '@tanstack/react-db'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useIsFetching } from '@tanstack/react-query'
 import { useMemo, useSyncExternalStore } from 'react'
 import { getLiteral, getLiteralAll, getSolidDataset, getThing, getThingAll, getUrl, getUrlAll } from '@inrupt/solid-client'
 import {
@@ -65,6 +65,7 @@ import { createAgentContactRecords, writeCollectionRow } from '@/lib/data/direct
 import { DEFAULT_LINX_PLATFORM_MODEL_ID, getAgentProviderInfo } from '@/lib/agent-providers'
 import { toStringArray } from '@/lib/utils'
 import { ensureAgentHome, updateAgentHomeMetadata } from '@/lib/data/agent-home'
+import { ensureSecretaryBuiltinSkills } from '@/lib/data/secretary-skills'
 import {
   type AgentAiRuntimeLocation,
   type AgentReasoningEffort,
@@ -94,7 +95,58 @@ let linxWelcomeRun: LinxWelcomeRun | null = null
 // A timed-out write still owns its database, including across A -> B -> A.
 const linxWelcomeRuns = new WeakMap<SolidDatabase, LinxWelcomeRun>()
 const confirmedSecretaryChats = new WeakSet<SolidDatabase>()
+const completedChatListFetches = new WeakSet<SolidDatabase>()
+const chatListFetchListeners = new Set<() => void>()
 const linxWelcomeListeners = new Set<() => void>()
+let chatCollectionRebinding = false
+const chatCollectionRebindListeners = new Set<() => void>()
+
+function setChatCollectionRebinding(next: boolean): void {
+  if (chatCollectionRebinding === next) return
+  chatCollectionRebinding = next
+  chatCollectionRebindListeners.forEach((listener) => {
+    try {
+      listener()
+    } catch (error) {
+      console.warn('[chatOps] Chat collection rebind listener failed:', error)
+    }
+  })
+}
+
+function subscribeChatCollectionRebind(listener: () => void): () => void {
+  chatCollectionRebindListeners.add(listener)
+  return () => {
+    chatCollectionRebindListeners.delete(listener)
+  }
+}
+
+export function isChatCollectionRebinding(): boolean {
+  return chatCollectionRebinding
+}
+
+function markChatListFetchedFromPod(db: SolidDatabase): void {
+  if (completedChatListFetches.has(db)) return
+  completedChatListFetches.add(db)
+  chatListFetchListeners.forEach((listener) => {
+    try {
+      listener()
+    } catch (error) {
+      console.warn('[chatOps] Chat list fetch listener failed:', error)
+    }
+  })
+}
+
+function subscribeChatListFetch(listener: () => void): () => void {
+  chatListFetchListeners.add(listener)
+  return () => {
+    chatListFetchListeners.delete(listener)
+  }
+}
+
+export function hasChatListFetchedFromPod(): boolean {
+  const db = getDb()
+  return db ? completedChatListFetches.has(db) : false
+}
 let stagedDefaultSecretaryRows: {
   agent: AgentRow
   contact: ContactRow
@@ -344,8 +396,20 @@ function hasHydratedChatMetadata(metadata: unknown): boolean {
   return isRecord(metadata)
     && (
       'memberRoles' in metadata
+      || 'source' in metadata
+      || 'surfaceRole' in metadata
+      || 'harnessId' in metadata
+      || 'hostHarness' in metadata
+      || 'protocols' in metadata
       || getSecretaryMetadata(metadata)?.linx?.role === 'secretary'
     )
+}
+
+function parseBooleanMetadataLiteral(value: string): boolean | string {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'true') return true
+  if (normalized === 'false') return false
+  return value
 }
 
 function buildChatIri(db: SolidDatabase, chatId: string | undefined): string | null {
@@ -553,17 +617,39 @@ async function hydrateChatRows(
       const metadataUrl = getUrl(thing, UDFS.metadata)
       if (metadataUrl) {
         const metadataThing = getThing(dataset, metadataUrl)
-        const memberRolesLiteral = metadataThing
-          ? getLiteral(metadataThing, UDFS.term('memberRoles'))
-          : null
-        if (memberRolesLiteral?.value) {
-          try {
-            nextRow.metadata = {
-              ...(isRecord(row.metadata) ? row.metadata : {}),
-              memberRoles: JSON.parse(memberRolesLiteral.value) as Record<string, 'owner' | 'admin' | 'member'>,
+        if (metadataThing) {
+          const existingMetadata = isRecord(row.metadata) ? row.metadata : {}
+          const hydratedMetadata: Record<string, unknown> = {}
+          const assignIfMissing = (key: string, value: unknown) => {
+            if (value === undefined || key in existingMetadata) return
+            hydratedMetadata[key] = value
+          }
+
+          for (const key of ['source', 'surfaceRole', 'harnessId', 'harnessName'] as const) {
+            const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+            if (raw) assignIfMissing(key, raw)
+          }
+
+          const hideableLiteral = getLiteral(metadataThing, UDFS.term('hideableAsWorker'))?.value
+          if (hideableLiteral !== undefined && hideableLiteral.trim()) {
+            assignIfMissing('hideableAsWorker', parseBooleanMetadataLiteral(hideableLiteral))
+          }
+
+          for (const key of ['memberRoles', 'protocols', 'hostHarness'] as const) {
+            const raw = getLiteral(metadataThing, UDFS.term(key))?.value
+            if (!raw) continue
+            try {
+              assignIfMissing(key, JSON.parse(raw))
+            } catch (error) {
+              console.warn(`[chatOps] Failed to parse chat metadata ${key}:`, row.id, error)
             }
-          } catch (error) {
-            console.warn('[chatOps] Failed to parse chat metadata:', row.id, error)
+          }
+
+          if (Object.keys(hydratedMetadata).length > 0) {
+            nextRow.metadata = {
+              ...existingMetadata,
+              ...hydratedMetadata,
+            }
           }
         }
       }
@@ -1266,6 +1352,7 @@ async function ensureDefaultSecretaryAgentHome(db: SolidDatabase): Promise<void>
       model: normalizeAIConfigResourceId(LINX_DEFAULT_SECRETARY.model),
       createdAt: stagedAgent?.createdAt,
     })
+    await ensureSecretaryBuiltinSkills(db)
   } catch (error) {
     console.warn('[chatOps] Failed to prepare default Secretary Agent Home:', error)
   }
@@ -1537,6 +1624,7 @@ export const chatCollection = createPodCollection<typeof chatResource, ChatRow, 
       ) ?? undefined,
     })), true)
     const hydratedRows = await hydrateChatRows(db, rows)
+    markChatListFetchedFromPod(db)
     return mergeChatRows(getStagedSecretaryChatRows(), hydratedRows)
   },
   getKey: (item) => {
@@ -1956,7 +2044,7 @@ export const chatOps = {
   },
 
   /**
-   * 标星 == 收藏 (docs/feature-plan/wave-b/13-favorites-hub.md): every path that
+   * 收藏 == starred (docs/feature-plan/wave-b/13-favorites-hub.md): every path that
    * changes a chat's starred flag reports it to the favorites hub (CP1).
    */
   syncStarFavorite(id: string, starred: boolean): void {
@@ -2112,10 +2200,15 @@ export const chatOps = {
   /**
    * Update a thread
    */
-  async updateThread(id: string, data: Partial<ThreadRow>): Promise<void> {
+  async updateThread(
+    id: string,
+    data: Partial<ThreadRow>,
+    options?: { preserveUpdatedAt?: boolean },
+  ): Promise<void> {
     const db = getDb()
-    const updatedAt = new Date()
-    const payload = { ...data, updatedAt }
+    const payload: Partial<ThreadRow> = options?.preserveUpdatedAt
+      ? { ...data }
+      : { ...data, updatedAt: data.updatedAt ?? new Date() }
 
     if (db) {
       const target = await resolveThreadMutationTarget(db, id)
@@ -2135,11 +2228,26 @@ export const chatOps = {
   },
 
   /**
-   * Toggle thread starred status
+   * Toggle thread starred status without changing `updatedAt`, and keep the
+   * favorites hub in sync via `sourceModule: 'thread'`.
    */
   async toggleThreadStar(id: string, chatId: string, currentStarred: boolean): Promise<void> {
-    await this.updateThread(id, { starred: !currentStarred })
-    queryClient.invalidateQueries({ queryKey: ['chats', chatId, 'threads'] })
+    const newStarred = !currentStarred
+    await this.updateThread(id, { starred: newStarred }, { preserveUpdatedAt: true })
+    const thread = threadCollection.get(id)
+    const chat = this.getById(chatId)
+    try {
+      await favoriteHooks.onStarredChange('thread', id, newStarred, {
+        title: thread?.title ?? id,
+        searchText: thread?.title ?? undefined,
+        chatId,
+        chatTitle: chat?.title ?? undefined,
+        threadId: id,
+      })
+    } catch (error) {
+      console.warn('[chat] Failed to sync thread star to favorites:', error)
+    }
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.threads(chatId) })
   },
 
   /**
@@ -2570,6 +2678,7 @@ export async function initializeChatCollections(db: SolidDatabase | null): Promi
   setLinxWelcomeInFlight(null)
   setDatabaseGetter(() => db)
 
+  setChatCollectionRebinding(true)
   try {
     await rebindPodCollections([
       {
@@ -2590,6 +2699,8 @@ export async function initializeChatCollections(db: SolidDatabase | null): Promi
       currentChatDatabase = null
     }
     throw error
+  } finally {
+    setChatCollectionRebinding(false)
   }
 }
 
@@ -2648,6 +2759,17 @@ export function buildMessageListQueryKey(scopeKey: string, chatId: string, threa
  */
 export function useChatList(filters?: { search?: string }) {
   const query = useLiveQuery(chatCollection)
+  const hasFetchedFromPod = useSyncExternalStore(
+    subscribeChatListFetch,
+    hasChatListFetchedFromPod,
+    () => false,
+  )
+  const isRebinding = useSyncExternalStore(
+    subscribeChatCollectionRebind,
+    isChatCollectionRebinding,
+    () => false,
+  )
+  const isFetchingChats = useIsFetching({ queryKey: ['chats'], exact: true }, queryClient) > 0
   const data = useMemo(() => {
     const rows = (query.data ?? []) as ChatRow[]
     const term = filters?.search?.trim().toLocaleLowerCase()
@@ -2655,7 +2777,15 @@ export function useChatList(filters?: { search?: string }) {
     return rows.filter((row) => [row.title, row.lastMessagePreview]
       .some((value) => value?.toLocaleLowerCase().includes(term)))
   }, [filters?.search, query.data])
-  return { ...query, data, error: null, refetch: () => chatCollection.fetch({ refetch: true }) }
+  return {
+    ...query,
+    data,
+    hasFetchedFromPod,
+    isRebinding,
+    isFetching: isFetchingChats,
+    error: null,
+    refetch: () => chatCollection.fetch({ refetch: true }),
+  }
 }
 
 /**
@@ -2785,7 +2915,7 @@ export function useChatMutations() {
   const updateChat = useMutation({
     mutationFn: async ({ id, ...data }: { id: string } & Partial<ChatRow>) => {
       await chatOps.updateChat(id, data)
-      // 标星 from the list menu and from 聊天信息 both land here.
+      // 收藏 from the list menu and from 聊天信息 both land here.
       if (typeof data.starred === 'boolean') chatOps.syncStarFavorite(id, data.starred)
     },
   })
@@ -2828,6 +2958,11 @@ export function useChatMutations() {
       chatOps.updateThread(id, data),
   })
 
+  const toggleThreadStar = useMutation({
+    mutationFn: ({ id, chatId, currentStarred }: { id: string; chatId: string; currentStarred: boolean }) =>
+      chatOps.toggleThreadStar(id, chatId, currentStarred),
+  })
+
   const deleteThread = useMutation({
     mutationFn: ({ id, chatId }: { id: string; chatId: string }) => 
       chatOps.deleteThread(id, chatId),
@@ -2860,6 +2995,7 @@ export function useChatMutations() {
     createThread,
     ensureThreadWorkspace,
     updateThread,
+    toggleThreadStar,
     deleteThread,
     deleteMessage,
     updateAgentProfile,

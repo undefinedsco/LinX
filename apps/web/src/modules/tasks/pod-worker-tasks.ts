@@ -52,6 +52,7 @@ export interface PodWorkerTask {
 /** A place that takes Tasks: announced by the worker itself, or known from a Task it answered. */
 export interface PodWorkerTarget {
   deviceId: string
+  deviceLabel?: string
   workspace: string
   runner?: string
   /** The only model the owner approved there, when they chose one. */
@@ -99,6 +100,16 @@ function iri(value: string, label = '工作区'): string {
   }
   if (/[\s<>"{}|\\^`]/u.test(value)) throw new Error(`${label} URI 含有非法字符：${value}`)
   return `<${parsed.href}>`
+}
+
+export class PodWorkerQueryError extends Error {
+  public readonly status?: number
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'PodWorkerQueryError'
+    this.status = status
+  }
 }
 
 export class PodWorkerTasksClient {
@@ -176,12 +187,13 @@ SELECT ?execution ?parent WHERE {
 
   private async listAnnouncedTargets(): Promise<PodWorkerTarget[]> {
     const query = `${PREFIXES}
-SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
+SELECT ?target ?device ?label ?workspace ?runner ?model ?modified WHERE {
   ?target a udfs:WorkerTarget ;
     udfs:executionDeviceId ?device ;
     udfs:workspace ?workspace ;
     udfs:runner ?runner ;
     dcterms:modified ?modified .
+  OPTIONAL { ?target dcterms:title ?label . }
   OPTIONAL { ?target udfs:model ?model . }
 } ORDER BY DESC(?modified)`
     const targets: PodWorkerTarget[] = []
@@ -189,6 +201,7 @@ SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
       if (!row.device?.value || !row.workspace?.value || !row.runner?.value || !row.modified?.value) continue
       targets.push({
         deviceId: row.device.value,
+        ...(row.label?.value ? { deviceLabel: row.label.value } : {}),
         workspace: row.workspace.value,
         runner: row.runner.value,
         ...(row.model?.value ? { model: row.model.value } : {}),
@@ -212,7 +225,7 @@ SELECT ?target ?device ?workspace ?runner ?model ?modified WHERE {
     })
     // The container only exists once something was written to it.
     if (response.status === 404) return []
-    if (!response.ok) throw new Error(`${failure}（HTTP ${response.status}）`)
+    if (!response.ok) throw new PodWorkerQueryError(`${failure}（HTTP ${response.status}）`, response.status)
     const payload = await response.json() as {
       results?: { bindings?: Array<Record<string, { value: string } | undefined>> }
     }

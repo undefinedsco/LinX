@@ -801,6 +801,19 @@ export function isInvalidClientErrorCode(errorCode: string | null | undefined): 
  * must be cleared here too: otherwise a sign-out would leave reusable
  * clientSecret material behind for the next login to pick up.
  */
+export function clearStoredSolidRefreshState(): void {
+  if (typeof indexedDB === 'undefined') return
+  try {
+    const request = indexedDB.deleteDatabase('linx-solid-refresh')
+    if (request) {
+      request.onerror = () => undefined
+      request.onblocked = () => undefined
+    }
+  } catch {
+    // Ignore IndexedDB unavailability / security restrictions.
+  }
+}
+
 export const clearStoredSolidSession = (_storageKey?: string) => {
   if (typeof window === 'undefined') return
   const keys = storageKeys(window.localStorage)
@@ -810,7 +823,7 @@ export const clearStoredSolidSession = (_storageKey?: string) => {
     }
   }
   // Refresh tokens and their DPoP keys, written by patches/@inrupt+solid-client-authn-browser.
-  if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('linx-solid-refresh')
+  clearStoredSolidRefreshState()
   clearSolidClientRegistrationCache()
   clearPendingPostLoginMicroAppId()
   clearPendingPostLoginPath()
@@ -1218,19 +1231,44 @@ export async function performSignOut(
 export const SIGN_OUT_EVENT = 'linx:sign-out'
 export const SWITCH_ACCOUNT_EVENT = 'linx:switch-account'
 export const SESSION_RECOVERY_EVENT = 'linx:session-recovery-required'
+export const SOLID_SESSION_EXPIRED_EVENT = 'linx:solid-session-expired'
+
+export interface SolidSessionExpiredDetail {
+  reason?: string
+  code?: string
+  issuerUrl?: string | null
+  webId?: string | null
+  storageProviderUrl?: string | null
+}
 
 export function requestSignOut() {
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent(SIGN_OUT_EVENT))
 }
 
+export interface SwitchAccountOptions {
+  /** Preserve the pending relative post-login return path across logout/session clear. */
+  preservePostLoginPath?: boolean
+  /** Explicit safe relative path to restore after re-authentication. */
+  returnPath?: string
+}
+
 /** Leave this account and go back to the login screen to pick another. */
-export function requestSwitchAccount() {
+export function requestSwitchAccount(options?: SwitchAccountOptions) {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent(SWITCH_ACCOUNT_EVENT))
+  window.dispatchEvent(new CustomEvent<SwitchAccountOptions>(SWITCH_ACCOUNT_EVENT, {
+    detail: options ?? {},
+  }))
 }
 
 export function requestSessionRecovery() {
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent(SESSION_RECOVERY_EVENT))
+}
+
+export function notifySolidSessionExpired(detail?: SolidSessionExpiredDetail) {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent<SolidSessionExpiredDetail>(SOLID_SESSION_EXPIRED_EVENT, {
+    detail: detail ?? {},
+  }))
 }

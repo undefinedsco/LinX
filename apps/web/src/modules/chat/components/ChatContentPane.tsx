@@ -23,6 +23,7 @@ import { InlineWelcomeHost, WelcomeConversation, type InlineWelcome } from '../f
 import { useSecretaryChatController } from '../features/secretary/useSecretaryChatController'
 import { isSharedRoomChatRow, sharedRoomReferenceFromChatRow } from '../data/shared-room-runtime'
 import { hasChatHistoryCache } from '../features/conversation/chat-history-cache'
+import { InviteJoinBanner } from '../features/invite/InviteJoinBanner'
 import { threadRepository } from '@undefineds.co/models'
 
 export { chatThreadRefsMatch, readActiveBranchSelections } from '../domain/thread-selection'
@@ -99,6 +100,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
     activeThread,
     persistedActiveBranchByParent,
     isSecretary,
+    isMultiSessionWorker,
     isDefaultSecretarySettling,
     isChatsLoading,
     isThreadsLoading,
@@ -160,7 +162,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
   }, [databaseStatus, db, refetchChats, refetchThreads, retryDatabase])
   const isStagedSecretaryWelcome = isSecretary && !activeThread
   const isWaitingForChat = isChatsLoading && !activeChat
-  const isWaitingForThread = isThreadsLoading && !effectiveThreadId
+  const isWaitingForThread = isThreadsLoading && !effectiveThreadId && !isMultiSessionWorker
 
   const isAuthenticated = Boolean(session.info.webId && session.fetch)
   const rawContentState = projectChatContentState({
@@ -169,14 +171,14 @@ export function ChatContentPane(props: ChatContentPaneProps) {
       || !db
       || isWaitingForChat
       || isWaitingForThread
-      || (!isSecretary && !effectiveThreadId && !threadCreationError),
+      || (!isSecretary && !isMultiSessionWorker && !effectiveThreadId && !threadCreationError),
     isChatLoading: !db || databaseStatus === 'initializing' || isWaitingForChat,
     error: databaseStatus === 'error'
       ? databaseError ?? new Error('Solid database initialization failed.')
       : isStagedSecretaryWelcome ? null : chatError ?? threadError,
     activeChat,
     isSecretary,
-    hasThread: Boolean(effectiveThreadId && (activeThread || sharedRoomThreadId || (!chatError && !threadError))),
+    hasThread: Boolean(isMultiSessionWorker || (effectiveThreadId && (activeThread || sharedRoomThreadId || (!chatError && !threadError)))),
   })
   const isErrorDerivedLoginRequired = rawContentState.kind === 'login-required' && isAuthenticated
   const [loginRequiredGraceExpired, setLoginRequiredGraceExpired] = useState(false)
@@ -305,6 +307,22 @@ export function ChatContentPane(props: ChatContentPaneProps) {
     )
   }
 
+  if (isMultiSessionWorker && activeChat && !effectiveThreadId) {
+    if (compact) {
+      return (
+        <div className="flex min-h-0 flex-1" aria-label="会话列表">
+          <ChatListPane {...props} />
+        </div>
+      )
+    }
+    return (
+      <EmptyState
+        title="选择一个会话"
+        description="从左侧选择一个会话，查看并继续对话。"
+      />
+    )
+  }
+
   if (!effectiveThreadId || !activeChat) {
     return <EmptyState title="正在加载聊天" description="正在同步当前聊天。" />
   }
@@ -335,6 +353,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
         : null}
       onComposerDraftApplied={completeSecretaryDraftHandoff}
       sendDisabled={databaseStatus !== 'ready' || !db}
+      mergeChatThreads={!isMultiSessionWorker}
       welcome={welcome}
     />
   )
@@ -347,6 +366,7 @@ export function ChatContentPane(props: ChatContentPaneProps) {
           threadTitle={activeThread?.title ?? '默认话题'}
           workspaceUri={activeThread?.workspace}
         />
+        <InviteJoinBanner chatId={selectedChatId} />
         {readyWarning ? (
           <div role="alert" className="flex items-center justify-between gap-3 border-b border-warning/20 bg-warning/5 px-4 py-3">
             <div className="min-w-0">

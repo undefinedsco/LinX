@@ -1,5 +1,9 @@
 # feat/contracts-chat-contact 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中 `ToolApprovalBlock` 关于 `low` 风险无 Grant 自动批准、`high` 风险 30s 超时自动拒绝的规则已废弃。现行规则为：无有效 Grant 一律等待用户（绝不因过期自动批准）；有 Grant 时按 `high` 10m / `medium` 2h / `low` 永不窗口处理，高影响（外发/花钱/删除）须单独确认。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave A
 
 ## 1. 目标与范围

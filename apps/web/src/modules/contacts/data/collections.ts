@@ -106,7 +106,7 @@ function asAgentId(id: string): BaseRelativeResourceId {
   return resourceId
 }
 
-function resolveContactIri(db: SolidDatabase, contact: Pick<ContactRow, 'id'>): ResourceIri {
+export function resolveContactIri(db: SolidDatabase, contact: Pick<ContactRow, 'id'>): ResourceIri {
   const id = asBaseRelativeResourceId(contact.id, 'Contact row.id')
   return asResourceIri(db.resolveRowIri(contactResource as any, { id }), 'Contact IRI')
 }
@@ -1019,6 +1019,15 @@ export const contactOps = {
   },
 
   /**
+   * Resolve the authoritative `contactResource` document IRI for linking.
+   */
+  resolveContactIri(contact: Pick<ContactRow, 'id'>): ResourceIri | null {
+    const db = getDb()
+    if (!db || !contact.id) return null
+    return resolveContactIri(db, contact)
+  },
+
+  /**
    * Get contacts filtered by contactType
    */
   getByType(type: string): ContactRow[] {
@@ -1161,15 +1170,17 @@ export const contactOps = {
   /**
    * Create a group with associated chat — CP1 entry point.
    *
-   * Validates minimum participant count (>= 2)
-   * then delegates to createGroup().
+   * Allows a 1-member owner-only group when `ownerRef` is provided (so the owner
+   * can immediately generate invite links/QR codes); otherwise requires >= 2 members.
+   * Delegates to createGroup().
    */
   async createGroupWithChat(
     input: CreateGroupInput,
   ): Promise<ContactInsert & { id: string; chatId: string }> {
     const totalMembers = buildGroupChatParticipants(input.participants, input.ownerRef).length
-    if (totalMembers < 2) {
-      throw new Error('群组至少需要 2 名成员')
+    const minMembers = input.ownerRef ? 1 : 2
+    if (totalMembers < minMembers) {
+      throw new Error(minMembers === 1 ? '群组至少需要 1 名成员' : '群组至少需要 2 名成员')
     }
     return this.createGroup(input)
   },

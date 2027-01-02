@@ -8,7 +8,7 @@ import {
   MicroAppId,
   type MicroAppNavigationIntent,
 } from './modules/layout/micro-app-registry'
-import { rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
+import { normalizeLegacyMicroAppId, rememberLastMicroApp, resolveStartupMicroAppId } from './lib/micro-apps/startup'
 import { SolidLoginOverlay } from './modules/login'
 import { AppUpdateBanner } from './components/AppUpdateBanner'
 import { formatLoginErrorForUser } from './modules/login/error-messages'
@@ -56,6 +56,9 @@ const SetupView = lazy(() =>
 )
 const DeviceApprovePage = lazy(() =>
   import('./modules/device/DeviceApprovePage').then((mod) => ({ default: mod.DeviceApprovePage })),
+)
+const InviteLandingPage = lazy(() =>
+  import('./modules/chat/features/invite/InviteLandingPage').then((mod) => ({ default: mod.InviteLandingPage })),
 )
 
 function RouteFallback() {
@@ -199,6 +202,25 @@ const deviceApproveRoute = createRoute({
   },
 })
 
+// Public group invite landing route (/invite/<token>?issuer=<encodedIssuerOrigin>)
+const inviteLandingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite/$token',
+  validateSearch: (search: Record<string, unknown>): { issuer?: string } => {
+    const raw = typeof search.issuer === 'string' ? search.issuer.trim() : ''
+    return raw ? { issuer: raw } : {}
+  },
+  component: function InviteLandingRouteComponent() {
+    const { token } = useParams({ from: inviteLandingRoute.id })
+    const { issuer } = useSearch({ from: inviteLandingRoute.id })
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <InviteLandingPage token={token} issuer={issuer} />
+      </Suspense>
+    )
+  },
+})
+
 function AuthCallbackRouteComponent() {
   const navigate = useNavigate()
   const { session } = useSession()
@@ -242,6 +264,14 @@ const microAppRoute = createRoute({
   path: '/$microAppId',
   validateSearch: validateFilesRouteSearch,
   beforeLoad: ({ params }) => {
+    const normalized = normalizeLegacyMicroAppId(params.microAppId)
+    if (normalized !== params.microAppId && isValidMicroAppId(normalized)) {
+      throw redirect({
+        to: '/$microAppId',
+        params: { microAppId: normalized },
+        replace: true,
+      })
+    }
     if (!isValidMicroAppId(params.microAppId)) {
       throw redirect({
         to: '/$microAppId',
@@ -309,9 +339,11 @@ const prefixedMicroAppRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/app/$microAppId',
   beforeLoad: ({ params }) => {
+    const normalized = normalizeLegacyMicroAppId(params.microAppId)
     throw redirect({
       to: '/$microAppId',
-      params: { microAppId: isValidMicroAppId(params.microAppId) ? (params.microAppId as MicroAppId) : defaultMicroAppId },
+      params: { microAppId: isValidMicroAppId(normalized) ? (normalized as MicroAppId) : defaultMicroAppId },
+      replace: true,
     })
   },
   component: () => null,
@@ -335,6 +367,7 @@ const routeTree = rootRoute.addChildren([
   ...devOnlyRoutes,
   setupRoute,
   deviceApproveRoute,
+  inviteLandingRoute,
   callbackRoute,
   homeRedirectRoute,
   microAppRoute,

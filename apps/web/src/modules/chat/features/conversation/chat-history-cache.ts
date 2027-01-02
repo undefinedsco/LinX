@@ -1,4 +1,4 @@
-import { extractChatIdFromChatRef } from '@undefineds.co/models'
+import { extractChatIdFromChatRef, extractThreadIdFromThreadRef } from '@undefineds.co/models'
 import type { LoadedConversation } from './ag-ui/agent'
 import type { AgUiHistoryMessage } from './ag-ui/history'
 
@@ -35,12 +35,19 @@ function getStorage(): Storage | null {
   }
 }
 
-function cacheKey(webId: string | null | undefined, chatId: string | null | undefined): string | null {
+function cacheKey(
+  webId: string | null | undefined,
+  chatId: string | null | undefined,
+  threadId?: string | null,
+): string | null {
   const normalizedWebId = webId?.trim()
   const normalizedChatId = chatId?.trim()
   if (!normalizedWebId || !normalizedChatId) return null
   const canonicalChatId = extractChatIdFromChatRef(normalizedChatId) ?? normalizedChatId
-  return `${normalizedWebId}\n${canonicalChatId}`
+  const normalizedThreadId = threadId?.trim()
+  if (!normalizedThreadId) return `${normalizedWebId}\n${canonicalChatId}`
+  const canonicalThreadId = extractThreadIdFromThreadRef(normalizedThreadId) ?? normalizedThreadId
+  return `${normalizedWebId}\n${canonicalChatId}\n${canonicalThreadId}`
 }
 
 function readStore(storage: Storage): ChatHistoryCacheStore {
@@ -101,16 +108,18 @@ export function hasChatHistoryCache(
   webId: string | null | undefined,
   chatId: string | null | undefined,
   now: number = Date.now(),
+  threadId?: string | null,
 ): boolean {
-  return readChatHistoryCache(webId, chatId, now) !== null
+  return readChatHistoryCache(webId, chatId, now, threadId) !== null
 }
 
 export function readChatHistoryCache(
   webId: string | null | undefined,
   chatId: string | null | undefined,
   now: number = Date.now(),
+  threadId?: string | null,
 ): CachedConversationResult | null {
-  const key = cacheKey(webId, chatId)
+  const key = cacheKey(webId, chatId, threadId)
   if (!key) return null
   const storage = getStorage()
   if (!storage) return null
@@ -149,8 +158,9 @@ export function writeChatHistoryCache(
   loaded: LoadedConversation,
   threadUri: string | null,
   now: number = Date.now(),
+  threadId?: string | null,
 ): void {
-  const key = cacheKey(webId, chatId)
+  const key = cacheKey(webId, chatId, threadId)
   if (!key) return
   const storage = getStorage()
   if (!storage) return

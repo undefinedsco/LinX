@@ -12,7 +12,14 @@ import {
   threadCollection,
   type LinxWelcomeResult,
 } from '@/modules/chat/collections'
-import { createMatrixGroupRoom, loadMatrixChatRow, loadMatrixThreadRow } from '@/modules/chat/matrix-service'
+import { createMatrixGroupRoom, loadMatrixChatRow, loadMatrixThreadRow, readMatrixRoomId } from '@/modules/chat/matrix-service'
+import { markInviteJoinBannerPending } from '@/modules/chat/data/matrix-room-invites'
+import {
+  clearPendingSharedRoomJoin,
+  readPendingSharedRoomJoin,
+  rememberSharedRoom,
+  sharedRoomIndexFromChat,
+} from '@/modules/chat/data/shared-room-index'
 import { useChatStore } from '@/modules/chat/store'
 import {
   agentCollection,
@@ -23,6 +30,7 @@ import {
 import { favoriteOps, initializeFavoriteCollections } from '@/modules/favorites/collections'
 import { filesOps, initializeFilesCollections } from '@/modules/files/collections'
 import { inboxOps, initializeInboxCollections } from '@/modules/inbox/collections'
+import { initializeOverviewCollections } from '@/modules/overview'
 import { initializeSymphonyControlCollections, symphonyControlOps } from '@/modules/symphony/collections'
 
 interface PodCollectionsBootstrapProps {
@@ -60,8 +68,77 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
     initializeFavoriteCollections(db)
     initializeFilesCollections(db)
     initializeInboxCollections(db)
+    startCollectionBinding('overview', () => initializeOverviewCollections(db))
     initializeSymphonyControlCollections(db)
 
+    if (!db || isChatRoute) {
+      return
+    }
+
+    let cancelled = false
+    let unsubscribeFavorites: (() => void) | null = null
+    let unsubscribeFiles: (() => void) | null = null
+    let unsubscribeInbox: (() => void) | null = null
+    let unsubscribeSymphony: (() => void) | null = null
+
+    void filesOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeFiles = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe files collections:', error)
+      })
+
+    void favoriteOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeFavorites = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe favorite collection:', error)
+      })
+
+    void inboxOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeInbox = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe inbox collections:', error)
+      })
+
+    void symphonyControlOps.subscribeToPod()
+      .then((nextUnsubscribe) => {
+        if (cancelled) {
+          nextUnsubscribe()
+          return
+        }
+        unsubscribeSymphony = nextUnsubscribe
+      })
+      .catch((error) => {
+        console.warn('[PodCollectionsBootstrap] Failed to subscribe Symphony control collections:', error)
+      })
+
+    return () => {
+      cancelled = true
+      unsubscribeFavorites?.()
+      unsubscribeFiles?.()
+      unsubscribeInbox?.()
+      unsubscribeSymphony?.()
+    }
+  }, [db, isChatRoute])
+
+  useEffect(() => {
     if (!db) {
       lastStartedRef.current = null
       void initializeChatCollections(null).catch((error) => {
@@ -72,69 +149,16 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
 
     let cancelled = false
     let unsubscribe: (() => void) | null = null
-    let unsubscribeFavorites: (() => void) | null = null
-    let unsubscribeFiles: (() => void) | null = null
-    let unsubscribeInbox: (() => void) | null = null
-    let unsubscribeSymphony: (() => void) | null = null
     const started = lastStartedRef.current
     const force = !!started && started !== db
 
     lastStartedRef.current = db
 
-    if (!isChatRoute) {
-      void filesOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeFiles = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe files collections:', error)
-        })
-
-      void favoriteOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeFavorites = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe favorite collection:', error)
-        })
-
-      void inboxOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeInbox = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe inbox collections:', error)
-        })
-
-      void symphonyControlOps.subscribeToPod()
-        .then((nextUnsubscribe) => {
-          if (cancelled) {
-            nextUnsubscribe()
-            return
-          }
-          unsubscribeSymphony = nextUnsubscribe
-        })
-        .catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to subscribe Symphony control collections:', error)
-        })
-    }
-
     const isCurrentBootstrap = () => !cancelled && lastStartedRef.current === db
     const applyWelcomeResult = (result: LinxWelcomeResult | null) => {
       if (!result) return
       selectInitialSecretary(result.chatId, result.threadId)
+      if (!result.created) return
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['chats'] }),
         queryClient.invalidateQueries({ queryKey: ['chats', result.chatId, 'threads'] }),
@@ -150,9 +174,31 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
         chatOps.stageLinxDefaultSecretary(db)
         const stagedThread = chatOps.stageLinxDefaultSecretaryThread(db)
         selectInitialSecretary(LINX_DEFAULT_SECRETARY.chatId, stagedThread?.id)
-        void queryClient.invalidateQueries({ queryKey: ['chats'] }).catch((error) => {
-          console.warn('[PodCollectionsBootstrap] Failed to refresh staged LinX welcome chat:', error)
-        })
+
+        const pendingSharedRoom = readPendingSharedRoomJoin()
+        if (pendingSharedRoom) {
+          try {
+            const existingRows = Array.from(chatCollection.state.values()) as Array<{
+              id: string
+              metadata?: Record<string, unknown> | null
+            }>
+            const existingMatch = existingRows.find((row) => (
+              readMatrixRoomId(row.metadata) === pendingSharedRoom.roomId
+              || sharedRoomIndexFromChat(row)?.roomId === pendingSharedRoom.roomId
+            ))
+            if (existingMatch) {
+              clearPendingSharedRoomJoin()
+              useChatStore.getState().selectChat(existingMatch.id)
+            } else {
+              const saved = await rememberSharedRoom(pendingSharedRoom, existingRows)
+              clearPendingSharedRoomJoin()
+              markInviteJoinBannerPending(saved.id)
+              useChatStore.getState().selectChat(saved.id)
+            }
+          } catch (error) {
+            console.warn('[PodCollectionsBootstrap] Failed to apply pending shared room join:', error)
+          }
+        }
 
         const subscriptionPromise = chatOps.subscribeToPod()
           .then((nextUnsubscribe) => {
@@ -199,12 +245,8 @@ export function PodCollectionsBootstrap({ children }: PodCollectionsBootstrapPro
     return () => {
       cancelled = true
       unsubscribe?.()
-      unsubscribeFavorites?.()
-      unsubscribeFiles?.()
-      unsubscribeInbox?.()
-      unsubscribeSymphony?.()
     }
-  }, [db, isChatRoute])
+  }, [db])
 
   return <>{children}</>
 }

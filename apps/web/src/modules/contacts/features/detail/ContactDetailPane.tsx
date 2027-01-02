@@ -3,6 +3,7 @@ import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { Button } from '@/components/ui/button'
 import { AddFriendForm } from '../add-friend/AddFriendForm'
 import { GrantsView } from '@/modules/inbox'
+import { VoiceprintManagerPanel } from '@/modules/voice'
 import { useContactStore } from '@/modules/contacts/app/store'
 import { ContactDetail } from '../../ui/ContactDetail'
 import { ContactListPane } from '../list/ContactListPane'
@@ -13,6 +14,9 @@ const renderAddFriend = (props: { onAdded: (friend: { contactId: string; chatId:
   <AddFriendForm {...props} />
 )
 const renderGrants = (agentId: string) => <GrantsView agentId={agentId} />
+const renderVoiceprints = (props: { contactUri: string; contactName: string }) => (
+  <VoiceprintManagerPanel title="联系人声纹" contactUri={props.contactUri} contactName={props.contactName} />
+)
 
 export function ContactDetailPane({ compact = false, theme }: MicroAppPaneProps) {
   const controller = useContactDetailController()
@@ -40,7 +44,7 @@ export function ContactDetailPane({ compact = false, theme }: MicroAppPaneProps)
           </Button>
         </div>
         <div className="min-h-0 flex-1">
-          <ContactDetail {...controller} renderGrants={renderGrants} renderAddFriend={renderAddFriend} />
+          <ContactDetail {...controller} renderGrants={renderGrants} renderAddFriend={renderAddFriend} renderVoiceprints={renderVoiceprints} />
           <CreateGroupDialog
             open={controller.creation.open && controller.creation.type === 'group'}
             onOpenChange={(open) => {
@@ -55,7 +59,7 @@ export function ContactDetailPane({ compact = false, theme }: MicroAppPaneProps)
 
   return (
     <>
-      <ContactDetail {...controller} renderGrants={renderGrants} renderAddFriend={renderAddFriend} />
+      <ContactDetail {...controller} renderGrants={renderGrants} renderAddFriend={renderAddFriend} renderVoiceprints={renderVoiceprints} />
       <CreateGroupDialog
         open={controller.creation.open && controller.creation.type === 'group'}
         onOpenChange={(open) => {

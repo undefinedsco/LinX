@@ -419,10 +419,12 @@ describe('LocalChatKitService P0 data and cancellation', () => {
       events.push(event)
     }
 
-    expect(store.saveItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
+    expect(store.addThreadItem).toHaveBeenCalledTimes(1)
+    expect(store.addThreadItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
       status: 'incomplete',
       content: [{ type: 'output_text', text: 'partial answer', annotations: [] }],
     }), expect.anything())
+    expect(store.saveItem).not.toHaveBeenCalled()
     expect(events).not.toContainEqual(expect.objectContaining({
       type: 'thread.item.done',
     }))
@@ -611,10 +613,12 @@ describe('LocalChatKitService P0 data and cancellation', () => {
       // drain
     }
 
-    expect(store.saveItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
+    expect(store.addThreadItem).toHaveBeenCalledTimes(1)
+    expect(store.addThreadItem).toHaveBeenCalledWith('thread-1', expect.objectContaining({
       status: 'incomplete',
       content: [],
       error: undefined,
     }), expect.anything())
+    expect(store.saveItem).not.toHaveBeenCalled()
   })
 })

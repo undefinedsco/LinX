@@ -1,5 +1,7 @@
 import { useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Bot, Loader2, Plus, Search, User, UserPlus, Users } from 'lucide-react'
+import { Bot, Loader2, Plus, User, UserPlus, Users } from 'lucide-react'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
+import { ListPaneShell } from '@/components/layout/ListPaneShell'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -7,7 +9,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { ContactEntry, ContactSection, UnifiedContact } from '../domain/types'
@@ -153,21 +154,23 @@ export function ContactList({
 
   let flatIndex = 0
   return (
-    <div className="relative flex h-full flex-col bg-layout-list-item">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/50" />
-          <Input
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索联系人"
-            className="h-7 rounded-sm border-transparent bg-muted/30 pl-8 text-xs focus-visible:ring-1 focus-visible:ring-offset-0"
-          />
-        </div>
+    <ListPaneShell
+      className="relative"
+      searchValue={search}
+      onSearchChange={onSearchChange}
+      searchPlaceholder="搜索联系人"
+      clearSearchLabel="清除搜索"
+      primaryAction={(
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="添加朋友、创建助手" size="icon" variant="ghost" className="h-7 w-7 rounded-sm">
-              <Plus className="h-4 w-4 text-muted-foreground" />
+            <Button
+              aria-label="添加朋友、创建助手"
+              title="添加朋友、创建助手"
+              size="icon"
+              variant="ghost"
+              className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
+            >
+              <Plus strokeWidth={1.5} className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-36">
@@ -179,7 +182,8 @@ export function ContactList({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+      )}
+    >
       <ScrollArea className="flex-1">
         <div className="pb-10">
           {searching ? null : (
@@ -260,6 +264,6 @@ export function ContactList({
           ))}
         </div>
       )}
-    </div>
+    </ListPaneShell>
   )
 }

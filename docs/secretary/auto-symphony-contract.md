@@ -95,7 +95,10 @@ the user unless another explicit user-approved control path handles them.
 
 Auto-mode approval/input quality inspection belongs to the unified
 approval/grant pipeline. `auto` should report whether Secretary one-time
-decisions, reaction windows, user overrides, waits, and runtime apply results
+decisions, reaction windows (see R6 three-tier windows in
+[`packages/agent-runtime/src/auto-judge.ts`](../../packages/agent-runtime/src/auto-judge.ts)
+and `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`, PR `undefinedsco/xpod#461`),
+user overrides, waits, and runtime apply results
 were correct through shared approval/audit/grant records; it must not create a
 parallel auto-only approval metric or policy model.
 

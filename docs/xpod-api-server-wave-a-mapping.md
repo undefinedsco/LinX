@@ -1,5 +1,9 @@
 # xpod-api-server to LinX Wave A xpod-client-core Mapping Report
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中的 `AutonomyCheck`、`autonomy.level`、`commandWhitelist`、`/.data/inbox/` 及 `30s auto-reject` 均为早期 Wave A 历史设计，已废弃（不再以本地自治档位/命令白名单/超时自动拒作为授权真相）。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 **Generated:** 2026-02-16  
 **Objective:** Understand what's implemented in xpod-api-server and how it maps to LinX's Wave A xpod-client-core feature plan.
 

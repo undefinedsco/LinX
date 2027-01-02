@@ -37,12 +37,14 @@ import { OPEN_PWA_GUIDE_EVENT, OPEN_SERVICE_MANAGEMENT_EVENT } from '@/modules/s
 import { SettingsMenu } from './SettingsMenu'
 import { SignOutDialog } from './SignOutDialog'
 import { CompactTabBar } from './CompactTabBar'
+import { CompactMoreMenuExtrasProvider } from '@/components/layout/compact-more-menu-extras'
 import { CompactMoreMenu } from './CompactMoreMenu'
 import { MobileTaskStatusStrip } from './MobileTaskStatusStrip'
 import { PwaGuideDialog } from './PwaGuideDialog'
 import { railNavButtonClassName } from './rail-style'
 import { useShellStore } from './shell-store'
 import { useChatStore } from '@/modules/chat/store'
+import { useOverviewStore } from '@/modules/overview/app/store'
 
 const ServiceManagementDialog = lazy(() =>
   import('@/modules/settings/features/service/ServiceManagementDialog').then((mod) => ({
@@ -60,30 +62,13 @@ export function getMainPanelDefaultSize(isCompactViewport: boolean): '100%' | '8
 }
 
 /**
- * S0 rail: 聊天 / 联系人 / 文件 / 收藏 above, 收件箱 / 设置 below, icons only.
+ * S0 rail: 聊天 / 收件箱 / 联系人 / 文件 / 收藏 / 我 above, 设置 below, icons only.
  * 我的 AI is out of this round; working methods open in a dialog instead.
  */
-const primaryNavIds: MicroAppId[] = ['chat', 'contacts', 'files', 'favorites']
+const primaryNavIds: MicroAppId[] = ['chat', 'inbox', 'contacts', 'files', 'favorites', 'me']
 
 function PaneFallback() {
   return <div className="h-full w-full animate-pulse bg-muted/10" />
-}
-
-function CompactMobileTaskStrip({
-  onOpenInbox,
-  onOpenTasks,
-}: {
-  onOpenInbox: () => void
-  onOpenTasks: () => void
-}) {
-  const inboxSummary = useInboxSummary()
-  return (
-    <MobileTaskStatusStrip
-      pendingInboxCount={inboxSummary.pending}
-      onOpenInbox={onOpenInbox}
-      onOpenTasks={onOpenTasks}
-    />
-  )
 }
 
 function CompactTabBarWithInbox({
@@ -147,6 +132,8 @@ function MicroAppContentRenderer({
   isWideViewport,
   compactHeadActions,
   compactTopBanner,
+  forceHideHeaderOnCompact = false,
+  isInCompactSecondaryDetail = false,
 }: {
   microAppId: MicroAppId
   theme: ThemeMode
@@ -155,6 +142,8 @@ function MicroAppContentRenderer({
   isWideViewport: boolean
   compactHeadActions?: ReactNode
   compactTopBanner?: ReactNode
+  forceHideHeaderOnCompact?: boolean
+  isInCompactSecondaryDetail?: boolean
 }) {
   const activeMicroApp = microAppRegistry[microAppId]
   const ListPane = activeMicroApp.ListPane
@@ -189,7 +178,11 @@ function MicroAppContentRenderer({
   })
   const hideHeader = Boolean(layoutConfig?.hideHeader)
     || Boolean(activeMicroApp.hideContentHeader)
-    || (isCompactViewport && Boolean(activeMicroApp.hideContentHeaderOnCompact))
+    || (isCompactViewport && (
+      forceHideHeaderOnCompact
+      || Boolean(activeMicroApp.hideContentHeaderOnCompact)
+      || Boolean(layoutConfig?.hideHeaderOnCompact)
+    ))
   const rightSidebarToggle = layoutConfig?.rightSidebarToggle
   // Below 1280 the open right pane floats over the content: Esc or a click
   // outside closes it.
@@ -268,7 +261,7 @@ function MicroAppContentRenderer({
                   </div>
                   <div className="flex h-full shrink-0 items-center gap-1 px-4">
                     {layoutConfig?.topActions}
-                    {isCompactViewport ? compactHeadActions : null}
+                    {isCompactViewport && !isInCompactSecondaryDetail ? compactHeadActions : null}
                     {rightSidebarToggle ? (
                       <Button
                         variant="ghost"
@@ -369,10 +362,12 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
   const isNarrowList = useMediaQuery(narrowListViewportQuery)
   const isWideViewport = useMediaQuery(wideViewportQuery, true)
   const selectedChatId = useChatStore((state) => state.selectedChatId)
+  const overviewCompactLevel = useOverviewStore((state) => state.compactLevel)
   const settingsCompactLevel = useSettingsStore((state) => state.compactLevel)
   const compactDetailActive = useShellStore((state) => state.compactDetailActive)
   const isInCompactSecondaryDetail = isCompactViewport && (
     (microAppId === 'chat' && Boolean(selectedChatId)) ||
+    (microAppId === 'projects' && overviewCompactLevel !== 'projects') ||
     (microAppId === 'settings' && settingsCompactLevel === 'section') ||
     compactDetailActive
   )
@@ -403,6 +398,9 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     if (isCompactViewport && id === 'chat') {
       useChatStore.getState().selectChat(null)
     }
+    if (isCompactViewport && id === 'projects') {
+      useOverviewStore.getState().selectProject(null)
+    }
     if (isCompactViewport) {
       useShellStore.getState().setCompactDetailActive(false)
     }
@@ -412,6 +410,13 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
 
   const openSettings = (section: SettingsSectionId) => {
     selectSettingsSection(section)
+    if (microAppId === 'settings') return
+    onNavigate?.('settings', 'default')
+    navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
+  }
+
+  const openSettingsList = () => {
+    useSettingsStore.getState().showSectionList()
     if (microAppId === 'settings') return
     onNavigate?.('settings', 'default')
     navigate({ to: '/$microAppId', params: { microAppId: 'settings' } })
@@ -456,20 +461,23 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
     action()
   }
 
-  const compactMoreMenu = (
-    <CompactMoreMenu
-      onNavigate={handleNavigate}
-      onOpenDeviceApprove={() => {
-        void navigate({ to: '/device' as never })
-      }}
-      onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
-      onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
-      onOpenSettings={() => openSettings('general')}
-      onSignOut={handleSignOut}
-    />
+  const compactHeadActions = isInCompactSecondaryDetail ? null : (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <CompactMoreMenu
+        onNavigate={handleNavigate}
+        onOpenDeviceApprove={() => {
+          void navigate({ to: '/device' as never })
+        }}
+        onOpenPwaGuide={() => setIsPwaGuideOpen(true)}
+        onOpenAgentMethod={() => openAgentMethod(agentResource.buildId({ id: '__secretary__' }))}
+        onOpenSettings={openSettingsList}
+        onSignOut={handleSignOut}
+      />
+    </div>
   )
 
   return (
+    <CompactMoreMenuExtrasProvider>
     <div
       className={isCompactViewport
         ? 'h-app-viewport w-screen overflow-hidden bg-background pt-[env(safe-area-inset-top)] text-foreground'
@@ -524,6 +532,16 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             {primaryApps.map((app) => {
               const Icon = app.icon
               const isActive = app.id === microAppId
+              if (app.id === 'inbox') {
+                return (
+                  <InboxRailButton
+                    key={app.id}
+                    active={isActive}
+                    onOpen={() => handleNavigate('inbox')}
+                    className={railNavButtonClassName(isActive)}
+                  />
+                )
+              }
               return (
                 <Button
                   key={app.id}
@@ -544,11 +562,6 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
           </nav>
           <Separator className="bg-border/30 w-8 mx-auto" />
           <div className="py-4 flex flex-col items-center gap-3 w-full">
-            <InboxRailButton
-              active={microAppId === 'inbox'}
-              onOpen={() => handleNavigate('inbox')}
-              className={railNavButtonClassName(microAppId === 'inbox')}
-            />
             <SettingsMenu
               className={`relative ${railNavButtonClassName(microAppId === 'settings')}`}
               onOpenSettings={() => openSettings('general')}
@@ -569,12 +582,11 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
             isCompactViewport={isCompactViewport}
             isNarrowList={isNarrowList}
             isWideViewport={isWideViewport}
-            compactHeadActions={isCompactViewport ? compactMoreMenu : undefined}
+            compactHeadActions={isCompactViewport && !isInCompactSecondaryDetail ? compactHeadActions : undefined}
+            isInCompactSecondaryDetail={isInCompactSecondaryDetail}
+            forceHideHeaderOnCompact={microAppId === 'chat' && !selectedChatId}
             compactTopBanner={isCompactViewport && microAppId === 'chat' && !selectedChatId ? (
-              <CompactMobileTaskStrip
-                onOpenInbox={() => handleNavigate('inbox')}
-                onOpenTasks={() => handleNavigate('tasks')}
-              />
+              <MobileTaskStatusStrip onOpenTasks={() => handleNavigate('tasks')} />
             ) : null}
           />
         </div>
@@ -606,5 +618,6 @@ export function PrimaryLayout({ microAppId, onNavigate }: PrimaryLayoutProps) {
       />
       <AgentMethodDialogHost />
     </div>
+    </CompactMoreMenuExtrasProvider>
   )
 }

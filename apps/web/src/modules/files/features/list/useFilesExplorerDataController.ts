@@ -11,6 +11,7 @@ export function useFilesExplorerDataController({
   searchText,
   groups = false,
   treeOnly = false,
+  compact = false,
   sharedWithMe,
 }: {
   entryScope: FilesEntryScope
@@ -18,6 +19,7 @@ export function useFilesExplorerDataController({
   searchText: string
   groups?: boolean
   treeOnly?: boolean
+  compact?: boolean
   sharedWithMe?: Parameters<typeof useFilesExplorerController>[0]['sharedWithMe']
 }) {
   const agentNames = useFilesAgentNames()
@@ -40,6 +42,7 @@ export function useFilesExplorerDataController({
     searchText,
     treeOnly,
     groups,
+    compact,
     sharedWithMe,
     agentNames,
     expandedUris,

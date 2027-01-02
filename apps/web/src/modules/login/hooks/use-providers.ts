@@ -279,7 +279,7 @@ export function useProviders() {
       addCustomProvider({
         id: `custom-${Date.now()}`,
         url: normalized,
-        label: label || new URL(normalized).hostname,
+        label: label || new URL(normalized).host,
       })
     },
     [addCustomProvider],

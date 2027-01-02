@@ -67,12 +67,14 @@ export interface LoginModalProps {
   onSaveLocalTunnelToken: (token: string) => Promise<void> | void
   onTestLocalConnectivity: () => Promise<void> | void
   onSwitchAccount: () => void
+  onForgetRemembered?: () => void
   onContinueStoredAccount: () => void
   onConnect: (providerKey: string) => void
   onCancelConnecting: () => void
   /** 重新打开 the login window (waiting-for-window screen). */
   onReopenAuthWindow?: () => void
   onAddProvider: (url: string, label?: string) => void
+  onRemoveProvider?: (url: string) => void
   onClearError: () => void
   onDismissStorageConflict: () => void
   onOpenCurrentSpacePodSetup: () => void

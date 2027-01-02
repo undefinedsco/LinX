@@ -2,6 +2,7 @@ import {
   FilePlus2,
   FolderPlus,
   FolderUp,
+  LayoutGrid,
   Table2,
   Globe2,
   Plus,
@@ -16,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { LIST_PANE_HEADER_ICON_BUTTON_CLASS } from '@/components/layout/ListPaneSearchHeader'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,6 +36,7 @@ import { useFilesAddMenuController } from './useFilesAddMenuController'
 const actionIcons = {
   document: FilePlus2,
   table: Table2,
+  whiteboard: LayoutGrid,
   folder: FolderPlus,
   'upload-file': Upload,
   'upload-folder': FolderUp,
@@ -81,9 +84,9 @@ export function FilesAddMenu({
             type="button"
             aria-label={addMenu.menu.triggerLabel}
             title={addMenu.menu.triggerLabel}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+            className={LIST_PANE_HEADER_ICON_BUTTON_CLASS}
           >
-            <Plus strokeWidth={1.5} className="h-3.5 w-3.5" />
+            <Plus strokeWidth={1.5} className="h-4 w-4" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
@@ -95,7 +98,7 @@ export function FilesAddMenu({
             const Icon = actionIcons[action.iconKind]
             return (
               <div key={action.id}>
-                {(index === 3 || index === 5) ? <DropdownMenuSeparator /> : null}
+                {(index === 4 || index === 6) ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem
                   disabled={action.disabled || (addMenu.folderUpload.uploadPending && addMenu.isUploadAction(action.id))}
                   onSelect={() => addMenu.runAction(action.id)}

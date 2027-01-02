@@ -61,10 +61,14 @@ runtime event / user command
   -> Pod convergence through shared models
 ```
 
-Shortcuts are allowed only when they preserve this order. A local trusted-command
-fallback may keep work moving when Pod/Secretary is unavailable, but it is not a
-new authority and must not prevent the Pod-backed approval/Secretary path from
-observing an actual approval request when that path is available.
+Shortcuts are allowed only when they preserve this order. A local
+trusted-command fallback may keep work moving only within the accepted
+boundaries (2026-12-27): local `routine` commands with a passing outer OS
+sandbox probe may retain zero-wait passthrough; outside that boundary, local
+fallback `reactionWindowMs: 0` in `auto-mode.ts` is abolished. Fallback is not
+a new authority, must never break the floor of "no Grant -> no auto-approve /
+high-impact always confirm", and must fall back to waiting for the user when AI
+decisioning is unavailable.
 
 ### Review Invariants
 
@@ -101,8 +105,11 @@ Use these invariants when reviewing an auto-mode design or implementation:
   duplicating subject templates in a shell.
 - Automation assists the user; it does not silently redefine authority. AI
   Secretary may judge existing grants, recommend allow/deny/input, and perform
-  an allowed auto action after a visible reaction window. Grant creation remains
-  a user-authored decision.
+  an allowed auto action after the R6 `auto-judge` reaction window (`high`: 10m,
+  `medium`: 2h, `low`: never; send/spend/delete require `AUTO_JUDGE_HIGH_IMPACT_TAG`
+  confirmation — see [`packages/agent-runtime/src/auto-judge.ts`](../packages/agent-runtime/src/auto-judge.ts)
+  and `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`, PR `undefinedsco/xpod#461`).
+  Grant creation remains a user-authored decision.
 
 ## Backend Selection
 
@@ -221,9 +228,14 @@ Approval follows upstream runtime semantics.
   approval resolver. The final decision still comes from existing Pod grants,
   remote approval state, user action, or an in-policy Secretary auto action that
   is written back as an approval decision.
-- Local fallback rules can only run after the Pod-backed grant/Secretary path is
-  unavailable or inconclusive. They must not shadow Secretary visibility for
-  safe read-only requests such as `grep profile/card`.
+- Local fallback rules are strictly constrained by the accepted 2026-12-27
+  rulings: only local `routine` commands whose outer OS sandbox probe passes
+  keep zero-wait passthrough; `auto-mode.ts` local fallback `reactionWindowMs: 0`
+  is abolished, so when AI or the Pod-backed grant/Secretary path is unavailable
+  or inconclusive, execution must fall back to waiting for the user rather than
+  silently approving. Fallback must never breach "no Grant -> no auto-approve /
+  high-impact always confirm" and must not shadow Secretary visibility for safe
+  read-only requests such as `grep profile/card`.
 - AI Secretary must not recommend creating grants on its own; grant creation is
   a user decision.
 - Existing grants are durable user-authored wiki resources in Pod. AI Secretary

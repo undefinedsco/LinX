@@ -50,4 +50,20 @@ describe('chat-history-cache', () => {
     window.localStorage.setItem('linx:chat-history-cache:v1', '{broken')
     expect(readChatHistoryCache(alice, 'c1', 3_000)).toBeNull()
   })
+
+  it('isolates cached history per thread when threadId is provided without breaking chat-wide cache', () => {
+    const alice = 'https://alice.example/profile/card#me'
+    const sessionA = makeLoaded(1)
+    const sessionB = makeLoaded(3)
+    const chatWide = makeLoaded(2)
+
+    writeChatHistoryCache(alice, 'hch_1', chatWide, 'https://pod.example/wide', 1_000)
+    writeChatHistoryCache(alice, 'hch_1', sessionA, 'https://pod.example/hs_1', 1_000, 'hs_1')
+    writeChatHistoryCache(alice, 'hch_1', sessionB, 'https://pod.example/hs_2', 1_000, 'hs_2')
+
+    expect(readChatHistoryCache(alice, 'hch_1', 2_000)?.loaded.messages).toHaveLength(2)
+    expect(readChatHistoryCache(alice, 'hch_1', 2_000, 'hs_1')?.loaded.messages).toHaveLength(1)
+    expect(readChatHistoryCache(alice, 'hch_1', 2_000, 'hs_2')?.loaded.messages).toHaveLength(3)
+    expect(readChatHistoryCache(alice, 'hch_1', 2_000, 'hs_3')).toBeNull()
+  })
 })

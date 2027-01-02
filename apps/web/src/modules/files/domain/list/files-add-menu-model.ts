@@ -3,6 +3,7 @@ import { displayContainerLocation } from '../resource/resource-semantics'
 export type FilesAddActionId =
   | 'create-document'
   | 'create-table'
+  | 'create-whiteboard'
   | 'create-folder'
   | 'upload-files'
   | 'upload-folder'
@@ -11,7 +12,7 @@ export type FilesAddActionId =
 export type FilesAddActionModel = {
   id: FilesAddActionId
   label: string
-  iconKind: 'document' | 'table' | 'folder' | 'upload-file' | 'upload-folder' | 'web'
+  iconKind: 'document' | 'table' | 'whiteboard' | 'folder' | 'upload-file' | 'upload-folder' | 'web'
   disabled: boolean
 }
 
@@ -47,6 +48,7 @@ export function projectFilesAddMenuModel(containerUri: string | null, podRootUri
     actions: [
       { id: 'create-document', label: '新建文档', iconKind: 'document', disabled },
       { id: 'create-table', label: '新建表格', iconKind: 'table', disabled },
+      { id: 'create-whiteboard', label: '新建白板', iconKind: 'whiteboard', disabled },
       { id: 'create-folder', label: '新建文件夹', iconKind: 'folder', disabled },
       { id: 'upload-files', label: '上传文件', iconKind: 'upload-file', disabled },
       { id: 'upload-folder', label: '上传文件夹', iconKind: 'upload-folder', disabled },

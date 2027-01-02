@@ -55,6 +55,15 @@ describe('InboxDetail mobile high-risk Slide-to-Approve', () => {
 
     expect(screen.getByTestId('slide-to-approve')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '批准这一次' })).not.toBeInTheDocument()
+    expect(screen.getByText('此操作无法撤销（对外发送），向右滑动确认')).toBeInTheDocument()
+    expect(screen.getByText('等你批准')).toBeInTheDocument()
+    expect(screen.getByText('影响程度')).toBeInTheDocument()
+    expect(screen.getByText('高 · 对外发送')).toBeInTheDocument()
+    const details = screen.getByText('详细信息').closest('details')
+    expect(details).not.toBeNull()
+    expect(details).not.toHaveAttribute('open')
+    expect(details).toContainElement(screen.getByText('git_push'))
+    expect(details).toContainElement(screen.getByText('high'))
 
     // Keyboard confirmation triggers approval
     fireEvent.keyDown(screen.getByTestId('slide-to-approve'), { key: 'Enter' })

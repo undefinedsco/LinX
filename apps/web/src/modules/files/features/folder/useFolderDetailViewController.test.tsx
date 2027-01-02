@@ -102,7 +102,7 @@ describe('useFolderDetailViewController', () => {
     expect(result.current.contentState).toEqual({
       kind: 'empty',
       emptyState: {
-        message: '当前容器没有可浏览子项。',
+        message: '这里还没有文件，点下方新建或上传',
       },
     })
   })

@@ -183,7 +183,7 @@ describe('CreateGroupDialog', () => {
       { wrapper: createWrapper() },
     )
     expect(screen.getByRole('heading', { name: '创建群组' })).toBeInTheDocument()
-    expect(screen.getByText('选择成员并创建群聊')).toBeInTheDocument()
+    expect(screen.getByText('可不选现有联系人直接建群，创建后生成邀请链接或二维码拉人（无账号也能注册进群）')).toBeInTheDocument()
     expect(screen.queryByText('添加 AI 助手')).not.toBeInTheDocument()
   })
 
@@ -204,17 +204,30 @@ describe('CreateGroupDialog', () => {
     expect(btn).toBeDisabled()
   })
 
-  it('disables create button when only self is in the group', () => {
+  it('enables create button when only self is in the group and submits participants: []', async () => {
+    const onCreated = vi.fn()
     render(
-      <CreateGroupDialog open onOpenChange={() => {}} />,
+      <CreateGroupDialog open onOpenChange={() => {}} onCreated={onCreated} />,
       { wrapper: createWrapper() },
     )
 
     const nameInput = screen.getByPlaceholderText('输入群组名称')
-    fireEvent.change(nameInput, { target: { value: 'My Group' } })
+    fireEvent.change(nameInput, { target: { value: 'Solo Group' } })
 
     const btn = screen.getByRole('button', { name: '创建群组' })
-    expect(btn).toBeDisabled()
+    expect(btn).not.toBeDisabled()
+
+    fireEvent.click(btn)
+
+    await waitFor(() => {
+      expect(mockCreateGroupWithChat).toHaveBeenCalledWith({
+        name: 'Solo Group',
+        participants: [],
+        ownerRef: 'https://me.example/profile/card#me',
+        matrix: { access: mockMatrixAccess },
+      })
+    })
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('g-1', 'ch-1'))
   })
 
   it('enables create button when name + 1 member selected', async () => {
@@ -233,14 +246,14 @@ describe('CreateGroupDialog', () => {
     expect(btn).not.toBeDisabled()
   })
 
-  it('shows owner-inclusive summary and minimum hint', () => {
+  it('shows owner-inclusive summary and invite-link hint', () => {
     render(
       <CreateGroupDialog open onOpenChange={() => {}} />,
       { wrapper: createWrapper() },
     )
 
     expect(screen.getByText(/共 1 人，包含你/)).toBeInTheDocument()
-    expect(screen.getByText(/至少选择 1 人/)).toBeInTheDocument()
+    expect(screen.getByText(/创建后可生成邀请链接或二维码拉人进群/)).toBeInTheDocument()
   })
 
   it('calls onOpenChange(false) on cancel', () => {

@@ -14,7 +14,9 @@ import {
 import {
   getPendingLoginAttempt,
   getPendingLoginTransaction,
+  notifySolidSessionExpired,
 } from '@/modules/login/login-utils'
+import { isSolidAuthorizationExpired } from '@/lib/user-facing-errors'
 import type { LoginRoute } from '@/modules/login/login-transaction'
 import { createUserFacingLoginError } from '@/modules/login/error-messages'
 import {
@@ -94,12 +96,14 @@ export function SolidDatabaseProvider({ children }: { children: ReactNode }) {
 
     session.events.on(EVENTS.LOGIN, bumpSessionVersion)
     session.events.on(EVENTS.SESSION_RESTORED, bumpSessionVersion)
+    session.events.on(EVENTS.SESSION_EXPIRED, bumpSessionVersion)
     session.events.on(EVENTS.LOGOUT, bumpSessionVersion)
     session.events.on(EVENTS.ERROR, bumpSessionVersion)
 
     return () => {
       session.events.off(EVENTS.LOGIN, bumpSessionVersion)
       session.events.off(EVENTS.SESSION_RESTORED, bumpSessionVersion)
+      session.events.off(EVENTS.SESSION_EXPIRED, bumpSessionVersion)
       session.events.off(EVENTS.LOGOUT, bumpSessionVersion)
       session.events.off(EVENTS.ERROR, bumpSessionVersion)
     }
@@ -302,6 +306,14 @@ export function SolidDatabaseProvider({ children }: { children: ReactNode }) {
 
         dbInstanceRef.current = null
         initializedSessionKeyRef.current = null
+        if (isSolidAuthorizationExpired(error)) {
+          notifySolidSessionExpired({
+            reason: 'database-auth-expired',
+            webId: webId ?? null,
+            issuerUrl: storedAccount?.issuerUrl ?? null,
+            storageProviderUrl: storedAccount?.storageProviderUrl ?? null,
+          })
+        }
         publishValue({
           db: null,
           status: 'error',

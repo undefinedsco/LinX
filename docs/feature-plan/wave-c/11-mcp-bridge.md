@@ -1,5 +1,9 @@
 # feat/mcp-bridge 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中的 `inboxTable`、`autonomy.level`、`commandWhitelist`、内存 `ApprovalRule[]`、`approve_pattern` 及未落地的 `automationRuleTable` 均已废弃。现行方案统一使用 Pod 上的 `approvalResource` / `grantResource`（用户主动授权、含 `description` / `policy` 与高影响确认标记）/ `auditResource` 与 R6 `auto-judge` 流程。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave C
 
 ## 1. 目标与范围

@@ -31,7 +31,10 @@ describe('SecretaryWelcome', () => {
     expect(welcome.className).not.toMatch(/shadow-|backdrop-blur/)
 
     const composerForm = screen.getByRole('textbox', { name: '给 LinX 助手发消息' }).closest('form')
-    expect(composerForm?.className).not.toMatch(/border-t/)
+    expect(composerForm).toHaveClass('border-t', 'bg-muted/30', 'md:bg-background')
+
+    const avatar = welcome.querySelector('span[aria-hidden="true"]')
+    expect(avatar).toHaveClass('hidden', 'sm:inline-flex')
   })
 
   it('delegates starter, draft, and submit interactions through props', () => {

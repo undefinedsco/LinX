@@ -157,10 +157,47 @@ const FAVORITE_TARGET_TYPE_BY_SOURCE: Record<SourceModule, string> = {
   thread: SCHEMA.CreativeWork,
 }
 
+function favoriteRefsMatch(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false
+  if (left === right) return true
+  if (left.includes('#') && right.includes('#')) return false
+  const fragment = (value: string) => (value.includes('#') ? value.slice(value.lastIndexOf('#') + 1) : value)
+  return fragment(left) === fragment(right)
+}
+
+function readSnapshotThreadId(snapshotMeta: unknown): string | null {
+  if (!snapshotMeta) return null
+  let record: unknown = snapshotMeta
+  if (typeof record === 'string') {
+    try {
+      record = JSON.parse(record)
+    } catch {
+      return null
+    }
+  }
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null
+  const raw = (record as Record<string, unknown>).threadId
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+}
+
+function matchesFavoriteTarget(row: FavoriteRow, sourceModule: SourceModule, sourceId: string): boolean {
+  if (row.sourceModule !== sourceModule) return false
+  if (row.sourceId === sourceId) return true
+  if (sourceModule === 'thread') {
+    const normalizedSourceId = sourceId.trim()
+    if (favoriteRefsMatch(row.sourceId, normalizedSourceId)) return true
+    const metaThreadId = readSnapshotThreadId(row.snapshotMeta)
+    if (metaThreadId && (metaThreadId === normalizedSourceId || favoriteRefsMatch(metaThreadId, normalizedSourceId))) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Called by other modules when an entity's starred status changes.
  * starred=true  → upsert into favoriteCollection
- * starred=false → delete from favoriteCollection by sourceModule+sourceId
+ * starred=false → delete all matching rows from favoriteCollection
  */
 async function onStarredChange(
   sourceModule: SourceModule,
@@ -173,9 +210,9 @@ async function onStarredChange(
     const author = metadata?.snapshotAuthor ?? metadata?.authorName
     const title = metadata?.title ?? snippetTitle(content)
     const snapshotMeta = serializeSnapshotMeta(metadata)
-    // Check if already exists (by sourceModule + sourceId)
+    // Check if already exists (by sourceModule + sourceId / thread ref)
     const existing = Array.from(favoriteCollection.state.values()).map(normalizeFavoriteRow).find(
-      (f: FavoriteRow) => f.sourceModule === sourceModule && f.sourceId === sourceId,
+      (f: FavoriteRow) => matchesFavoriteTarget(f, sourceModule, sourceId),
     )
 
     if (existing) {
@@ -209,15 +246,24 @@ async function onStarredChange(
       const tx = favoriteCollection.insert(data as FavoriteRow)
       await tx.isPersisted.promise
     }
-
+    void queryClient.invalidateQueries({ queryKey: ['favorites'] })
   } else {
-    // Find and delete by sourceModule + sourceId
-    const target = Array.from(favoriteCollection.state.values()).map(normalizeFavoriteRow).find(
-      (f: FavoriteRow) => f.sourceModule === sourceModule && f.sourceId === sourceId,
-    )
-    if (target) {
+    // Ensure collection is hydrated before deleting when user unstars from another module
+    // without having opened the Favorites view in this session yet.
+    const fetchCollection = (favoriteCollection as { fetch?: () => Promise<unknown> }).fetch
+    if (favoriteCollection.state.size === 0 && getDb() && typeof fetchCollection === 'function') {
+      await fetchCollection()
+    }
+    // Delete all matching rows (including duplicates, URI/fragment variants, and snapshotMeta.threadId matches).
+    const targets = Array.from(favoriteCollection.state.values())
+      .map(normalizeFavoriteRow)
+      .filter((f: FavoriteRow) => matchesFavoriteTarget(f, sourceModule, sourceId))
+    for (const target of targets) {
       const tx = favoriteCollection.delete(target.id)
       await tx.isPersisted.promise
+    }
+    if (targets.length > 0) {
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] })
     }
   }
 }

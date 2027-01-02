@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { WelcomeIntroStatic, type InlineWelcome } from './welcome/WelcomeConversation'
 import { useOptionalConversationIdentity } from './ConversationContext'
 import { ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react'
@@ -9,6 +9,7 @@ import { TailDecisions } from './cards/TailDecisions'
 import { Composer } from './ui/Composer'
 import { AssistantMessage, SystemMessage, UserMessage } from './ui/Messages'
 import { useAskLinxIntoComposer } from './useAskLinxIntoComposer'
+import { CONVERSATION_STREAM_CLASS } from './ui/wechat-styles'
 
 /** Scrolls to a message the person jumped to from search, then lets go of the anchor. */
 function useMessageAnchor() {
@@ -30,6 +31,10 @@ export function ConversationThread({
   chatId,
   threadId,
   sendDisabled,
+  disabledReason = '空间连接恢复后可继续发送',
+  placeholder,
+  composerTopSlot,
+  onInterceptSend,
   isLoadingHistory = false,
   pendingComposerDraft,
   onComposerDraftApplied,
@@ -38,6 +43,10 @@ export function ConversationThread({
   chatId: string
   threadId: string
   sendDisabled: boolean
+  disabledReason?: string
+  placeholder?: string
+  composerTopSlot?: ReactNode
+  onInterceptSend?: (text: string) => void
   isLoadingHistory?: boolean
   pendingComposerDraft: PendingComposerDraft | null
   onComposerDraftApplied: (draft: PendingComposerDraft) => void
@@ -95,7 +104,7 @@ export function ConversationThread({
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col bg-background" data-testid="conversation-surface">
       <ThreadPrimitive.Viewport ref={viewportRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-5">
+        <div className={CONVERSATION_STREAM_CLASS}>
           {loadingEmptyHistory ? (
             showHistorySpinner ? (
               <div role="status" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
@@ -120,7 +129,8 @@ export function ConversationThread({
           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />新消息
         </ThreadPrimitive.ScrollToBottom>
       </div>
-      <Composer disabled={sendDisabled} disabledReason="空间连接恢复后可继续发送" citation={citation} />
+      {composerTopSlot}
+      <Composer disabled={sendDisabled} disabledReason={disabledReason} placeholder={placeholder} citation={citation} onInterceptSend={onInterceptSend} />
     </ThreadPrimitive.Root>
   )
 }

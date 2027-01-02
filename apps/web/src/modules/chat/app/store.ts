@@ -88,12 +88,14 @@ interface ChatStore {
   showRightSidebar: boolean
   /** Bumped to ask the header to open 执行条件 (e.g. from the right sidebar). */
   executionConditionsRequest: number
+  /** Bumped to open 聊天信息 straight into the group invite link dialog. */
+  inviteLinksRequest: number
   /** Bumped by ⌘K (or anyone) to open the search panel in the list column. */
   searchRequest: number
 
   // Actions
   setSearch: (val: string) => void
-  selectChat: (id: string | null) => void
+  selectChat: (id: string | null, options?: { resetThread?: boolean }) => void
   selectThread: (id: string | null) => void
   rememberChatThread: (chatId: string, threadId: string) => void
   setMessageAnchor: (id: string | null) => void
@@ -105,6 +107,8 @@ interface ChatStore {
   toggleRightSidebar: () => void
   setRightSidebarOpen: (open: boolean) => void
   requestExecutionConditions: () => void
+  requestInviteLinks: () => void
+  consumeInviteLinksRequest: () => void
   requestSearch: () => void
 
   // List view navigation
@@ -135,11 +139,12 @@ export const useChatStore = create<ChatStore>((set) => ({
   // desktop "open" must not cover the chat on entry.
   showRightSidebar: readStoredChatInfoOpen() && !isCompactViewport(),
   executionConditionsRequest: 0,
+  inviteLinksRequest: 0,
   searchRequest: 0,
 
   setSearch: (search) => set({ search }),
-  selectChat: (id) => set((state) => {
-    const selectedThreadId = id ? state.lastThreadByChat[id] ?? null : null
+  selectChat: (id, options) => set((state) => {
+    const selectedThreadId = id && !options?.resetThread ? state.lastThreadByChat[id] ?? null : null
     writeStoredChatSelection({ selectedChatId: id, selectedThreadId, lastThreadByChat: state.lastThreadByChat })
     return {
       selectedChatId: id,
@@ -181,6 +186,11 @@ export const useChatStore = create<ChatStore>((set) => ({
     return { showRightSidebar: open }
   }),
   requestExecutionConditions: () => set((state) => ({ executionConditionsRequest: state.executionConditionsRequest + 1 })),
+  requestInviteLinks: () => set((state) => {
+    writeStoredChatInfoOpen(true)
+    return { showRightSidebar: true, inviteLinksRequest: state.inviteLinksRequest + 1 }
+  }),
+  consumeInviteLinksRequest: () => set({ inviteLinksRequest: 0 }),
   requestSearch: () => set((state) => ({ searchRequest: state.searchRequest + 1 })),
 
   // 进入某个 Chat，切换到 Topic 列表视图

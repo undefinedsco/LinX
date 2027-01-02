@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   consumePendingPostLoginPath,
   normalizeSafeRelativePath,
   setPendingPostLoginPath,
 } from '@/modules/login/login-utils'
-import { detectMobilePlatform, shouldBypassServiceWorkerUrl } from './pwa-runtime'
+import { detectMobilePlatform, registerLinxServiceWorker, shouldBypassServiceWorkerUrl } from './pwa-runtime'
 
 describe('PWA runtime & OIDC safety helpers', () => {
   it('detects HarmonyOS NEXT, iOS, Android, and desktop user agents', () => {
@@ -37,5 +37,27 @@ describe('PWA runtime & OIDC safety helpers', () => {
     setPendingPostLoginPath('/device?code=AB12-CD34')
     expect(consumePendingPostLoginPath()).toBe('/device?code=AB12-CD34')
     expect(consumePendingPostLoginPath()).toBeNull()
+  })
+
+  it('registers the Service Worker with updateViaCache: none so nginx/browser cache never pins stale sw.js', () => {
+    const register = vi.fn().mockResolvedValue({})
+    const originalDescriptor = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { register },
+    })
+    try {
+      registerLinxServiceWorker()
+      expect(register).toHaveBeenCalledWith(
+        expect.stringMatching(/sw\.js$/),
+        expect.objectContaining({ updateViaCache: 'none' }),
+      )
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(navigator, 'serviceWorker', originalDescriptor)
+      } else {
+        delete (navigator as { serviceWorker?: unknown }).serviceWorker
+      }
+    }
   })
 })

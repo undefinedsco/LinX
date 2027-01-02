@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, FolderTree } from 'lucide-react'
+import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,12 +11,17 @@ import {
 import { cn } from '@/lib/utils'
 import type { MicroAppPaneProps } from '@/modules/layout/micro-app-registry'
 import { useShellStore } from '@/modules/layout/shell-store'
+import { extractProjectFolderName, isProjectsFolderWorkspaceUri } from '@/modules/overview/domain/overview-model'
+import { resolveCurrentPodBaseUrl } from '@/lib/data/current-pod-base'
+import { useSolidDatabase } from '@/providers/solid-database-provider'
 import { isGrantsViewUri } from '../domain/list/explorer-virtual-entries'
+import { parseTreeNodeId } from '../domain/resource/tree-model'
 import { FilesListPane } from '../features/list/FilesListPane'
 import { useFilesStore } from './store'
 import { structuredSubjectRouteFromBrowser, structuredSubjectRouteFromSearchObject } from './route-state'
 import { useFilesRouteBridge } from './FilesRouteContext'
 import { FilesPrivateCloudBenchmark } from './FilesPrivateCloudBenchmark'
+import { navigateFilesBack, useFilesHistorySync } from './useFilesHistorySync'
 
 const FileDetailPane = lazy(() =>
   import('../features/detail/FileDetailPane').then((mod) => ({ default: mod.FileDetailPane })),
@@ -52,7 +57,7 @@ function compactFilesHeaderLabel(
   entryScope: string,
 ): string {
   if (selectedFileId) {
-    if (isGrantsViewUri(selectedFileId)) return '授权与共享'
+    if (isGrantsViewUri(selectedFileId)) return '授权'
     return readableUriSegment(selectedFileId) ?? '文件详情'
   }
   if (entryScope === 'chat-files') return '聊天文件'
@@ -61,8 +66,36 @@ function compactFilesHeaderLabel(
   return readableUriSegment(selectedTreeNodeId) ?? '文件'
 }
 
-function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
-  const { compact = false, compactNavigation, theme } = props
+function resolveOpenProjectFolderLink(
+  selectedFileId: string | null,
+  selectedTreeNodeId: string | null,
+  podBaseUrl: string | null,
+): { uri: string; name: string } | null {
+  const parsedNode = parseTreeNodeId(selectedTreeNodeId)
+  const candidate = selectedFileId
+    ?? (parsedNode?.kind === 'container' || parsedNode?.kind === 'workspace' ? parsedNode.uri ?? null : null)
+  if (!candidate || !candidate.endsWith('/')) return null
+  if (!isProjectsFolderWorkspaceUri(candidate, podBaseUrl)) return null
+  const name = extractProjectFolderName(candidate)
+  if (!name) return null
+  try {
+    const parsed = new URL(candidate)
+    const match = parsed.pathname.match(/^(.*\/projects\/[^/]+)/iu)
+    if (match?.[1]) {
+      return { uri: `${parsed.origin}${match[1]}/`, name }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export interface FilesWorkspacePaneProps extends MicroAppPaneProps {
+  onOpenProjectOverview?: (workspaceUri: string) => void
+}
+
+function FilesWorkspacePaneContent(props: FilesWorkspacePaneProps) {
+  const { compact = false, compactNavigation, theme, onOpenProjectOverview } = props
   const entryScope = useFilesStore((state) => state.entryScope)
   const selectedFileId = useFilesStore((state) => state.selectedFileId)
   const selectFile = useFilesStore((state) => state.selectFile)
@@ -70,6 +103,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   const returnToStructuredSubject = useFilesStore((state) => state.returnToStructuredSubject)
   const filesRouteBridge = useFilesRouteBridge()
   const compactDetailActive = Boolean(selectedFileId)
+  useFilesHistorySync({ compact })
   useEffect(() => {
     useShellStore.getState().setCompactDetailActive(compact && compactDetailActive)
     return () => {
@@ -78,7 +112,10 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   }, [compact, compactDetailActive])
   const [compactTreeOpen, setCompactTreeOpen] = useState(false)
   const treeNodeAtOpenRef = useRef<string | null>(null)
+  const { db } = useSolidDatabase()
+  const podBaseUrl = db ? resolveCurrentPodBaseUrl(db) : null
   const selectedTreeNodeId = useFilesStore((state) => state.selectedTreeNodeId)
+  const projectFolderLink = resolveOpenProjectFolderLink(selectedFileId, selectedTreeNodeId, podBaseUrl)
 
   const openCompactTree = () => {
     treeNodeAtOpenRef.current = selectedTreeNodeId
@@ -126,6 +163,23 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
           <span className="font-medium text-foreground">聊天文件</span>
         </div>
       ) : null}
+      {projectFolderLink && onOpenProjectOverview ? (
+        <div
+          data-testid="files-project-overview-banner"
+          className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/40 bg-muted/20 px-3 text-xs"
+        >
+          <span className="min-w-0 truncate text-muted-foreground">
+            项目文件夹：{projectFolderLink.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenProjectOverview(projectFolderLink.uri)}
+            className="inline-flex shrink-0 items-center rounded px-2 py-1 font-medium text-primary hover:bg-primary/10 [@media(pointer:coarse)]:min-h-10"
+          >
+            查看此项目的进度与跟进 →
+          </button>
+        </div>
+      ) : null}
       <Suspense fallback={<PaneFallback />}>
         {isGrantsViewUri(selectedFileId) ? <FilesGrantsView /> : <FileDetailPane compact={compact} />}
       </Suspense>
@@ -142,41 +196,25 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/30 bg-background px-2 md:hidden">
-        {compactDetailActive ? (
+      {compactDetailActive ? (
+        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/30 bg-background px-2 md:hidden">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 gap-1 rounded-md px-2 text-xs"
-            onClick={() => selectFile(null)}
+            className="h-8 gap-1 rounded-md px-2 text-xs max-md:min-h-11 max-md:min-w-11"
+            onClick={() => navigateFilesBack({ compact, selectFile })}
             aria-label="返回文件列表"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             <span>列表</span>
           </Button>
-        ) : null}
-        {!compactDetailActive ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={openCompactTree}
-            aria-label="浏览文件夹"
-            title="浏览文件夹"
-          >
-            <FolderTree className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        ) : null}
-        <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
-          {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
-        </span>
-        {compactDetailActive ? (
+          <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-foreground">
+            {compactFilesHeaderLabel(selectedFileId, selectedTreeNodeId, entryScope)}
+          </span>
           <div data-compact-file-actions="true" className="flex shrink-0 items-center gap-0.5" />
-        ) : null}
-        {!compactDetailActive ? compactNavigation : null}
-      </div>
+        </div>
+      ) : null}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1">
       <section
         className={cn(
@@ -185,7 +223,13 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
         )}
         aria-label="文件列表"
       >
-        <FilesListPane theme={theme} compact={compact} />
+        <FilesListPane
+          theme={theme}
+          compact={compact}
+          compactNavigation={compactNavigation}
+          onOpenCompactTree={openCompactTree}
+          podRootUri={podBaseUrl}
+        />
       </section>
       {compactDetailActive ? renderDetailSurface('max-md:flex') : null}
       </div>
@@ -208,7 +252,7 @@ function FilesWorkspacePaneContent(props: MicroAppPaneProps) {
   )
 }
 
-export function FilesWorkspacePane(props: MicroAppPaneProps) {
+export function FilesWorkspacePane(props: FilesWorkspacePaneProps) {
   return (
     <>
       <FilesWorkspacePaneContent {...props} />

@@ -130,6 +130,29 @@ describe('folder child open decisions', () => {
       uri: vocab.uri,
     })
   })
+
+  it('opens folders and files on single click when singleTapOpen is enabled (compact/touch)', () => {
+    const folder = entry({
+      uri: 'https://pod.example/public/docs/',
+      name: 'docs',
+      kind: 'container',
+      semanticKind: 'container',
+      mimeType: 'inode/container',
+    })
+    const file = entry({ uri: 'https://pod.example/public/README.md', mimeType: 'text/markdown' })
+
+    expect(resolveFolderChildOpenDecision(folder, 'click', { singleTapOpen: true })).toEqual({
+      type: 'browse-container',
+      treeNodeId: 'container:https://pod.example/public/docs/',
+    })
+    expect(resolveFolderChildOpenDecision(file, 'click', { singleTapOpen: true })).toEqual({
+      type: 'open-card',
+      uri: file.uri,
+    })
+    expect(resolveFolderChildOpenDecision(file, 'click', { singleTapOpen: false })).toEqual({
+      type: 'noop',
+    })
+  })
 })
 
 describe('folder child rename destinations', () => {

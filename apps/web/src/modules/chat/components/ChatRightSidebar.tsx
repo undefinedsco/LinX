@@ -39,6 +39,9 @@ import { InfoGroup, InfoRow, InfoSwitchRow } from '../ui/ChatInfoParts'
 import { IdentityAvatar } from '../ui/IdentityAvatar'
 import { MemberPickerDialog, type MemberCandidate } from '../ui/MemberPickerDialog'
 import { ScheduleInfoGroup } from '../ui/ScheduleInfoGroup'
+import { readMatrixRoomId } from '../data/matrix-service'
+import { sharedRoomIndexFromChat } from '../data/shared-room-index'
+import { GroupInviteLinkSection } from '../features/invite/GroupInviteLinkSection'
 
 function methodSummary(instructions: unknown): string {
   const text = typeof instructions === 'string' ? instructions.trim() : ''
@@ -56,6 +59,8 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
   const selectedThreadId = useChatStore((state) => state.selectedThreadId)
   const selectChat = useChatStore((state) => state.selectChat)
   const requestExecutionConditions = useChatStore((state) => state.requestExecutionConditions)
+  const inviteLinksRequest = useChatStore((state) => state.inviteLinksRequest)
+  const consumeInviteLinksRequest = useChatStore((state) => state.consumeInviteLinksRequest)
 
   const { chat, identity, agent, agentId, lookup, isSecretary } = useChatIdentity(selectedChatId)
   const mutations = useChatMutations()
@@ -83,7 +88,6 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
   const canBindRuntime = isRuntimeSessionMode() && Boolean(selectedThreadId) && !threadRuntime.isLoading && !threadRuntime.runtimeSession
   const codingSession = runtime.runtimeSession && isCodingTool(runtime.runtimeSession.tool) ? runtime.runtimeSession : null
 
-  const hasWorkspace = (threads as Array<{ id?: string | null; workspace?: string | null }>).some((thread) => thread.id === selectedThreadId && Boolean(thread.workspace))
   const openDialog = useWorkbenchDialogs((state) => state.open)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -140,6 +144,9 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
     return { id: participant, name, kind: contact?.isAssistant ? ('assistant' as const) : ('person' as const), avatarUrl: contact?.avatarUrl }
   })
   const selfName = (session.info as { name?: string }).name
+  const sharedRoomRef = sharedRoomIndexFromChat(chat)
+  const matrixRoomId = sharedRoomRef ? null : readMatrixRoomId(chat.metadata)
+  const canManageInviteLinks = isGroup && Boolean(matrixRoomId)
 
   return (
     <div className="flex h-full flex-col bg-layout-content">
@@ -169,13 +176,22 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                     type="button"
                     aria-label="邀请"
                     onClick={() => { setInvitees([]); setInviteOpen(true) }}
-                    className="flex min-w-0 flex-col items-center gap-1 text-[11px] text-primary"
+                    className="flex min-w-0 flex-col items-center gap-1 text-[11px] text-primary max-md:min-h-11"
                   >
                     <span className="flex h-10 w-10 items-center justify-center rounded-md border border-dashed border-primary/60 text-lg">+</span>
                     邀请
                   </button>
                 </div>
               </InfoGroup>
+              {canManageInviteLinks && matrixRoomId ? (
+                <GroupInviteLinkSection
+                  roomId={matrixRoomId}
+                  roomName={identity.name}
+                  storageBinding={podBaseUrl}
+                  openRequest={inviteLinksRequest}
+                  onOpenRequestConsumed={consumeInviteLinksRequest}
+                />
+              ) : null}
               <InfoGroup>
                 <InfoRow label="群名称" value={identity.name} onClick={() => { setNameDraft(identity.name); setRenameOpen(true) }} />
                 <InfoRow label="群里的文件" value={String(assetCount)} onClick={() => setHistoryOpen(true)} />
@@ -198,7 +214,7 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
                 <InfoGroup>
                   <InfoRow label="做事的方法" value={methodSummary(agent?.instructions)} onClick={() => openAgentMethod(agentId)} />
                   <InfoRow
-                    label="执行条件"
+                    label="模型与偏好"
                     value={formatModelLabel(agent?.model as string | undefined) ?? '默认模型'}
                     onClick={requestExecutionConditions}
                     last
@@ -214,7 +230,6 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
           )}
 
           <InfoGroup title="这段聊天">
-            {hasWorkspace ? <InfoRow label="项目记忆" onClick={() => openDialog('project-context')} /> : null}
             <InfoRow label="附件" onClick={() => openDialog('attachments')} />
             <InfoRow label="产物" onClick={() => openDialog('artifacts')} />
             <InfoRow label="素材" onClick={() => openDialog('assets')} />
@@ -224,7 +239,7 @@ export const ChatRightSidebar: FC<ChatRightSidebarProps> = () => {
 
           <InfoGroup>
             {!isSecretary ? (
-              <InfoSwitchRow label="标星" checked={Boolean(chat.starred)} onCheckedChange={(checked) => { void updateFlags({ starred: checked }) }} />
+              <InfoSwitchRow label="收藏" checked={Boolean(chat.starred)} onCheckedChange={(checked) => { void updateFlags({ starred: checked }) }} />
             ) : null}
             <InfoSwitchRow label="免打扰" checked={Boolean(chat.muted)} onCheckedChange={(checked) => { void updateFlags({ muted: checked }) }} last />
           </InfoGroup>

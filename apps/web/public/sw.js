@@ -8,14 +8,13 @@
  * - Handle W3C Web Push notifications and deep-link clicks back into LinX.
  */
 
-const CACHE_NAME = 'linx-shell-v2'
+const CACHE_NAME = 'linx-shell-v6'
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/apple-touch-icon.png',
   '/icon-192.png',
   '/icon-512.png',
   '/linx-logo.png',
-  '/linx-logo.svg',
 ]
 
 function shouldBypassRequest(request) {
@@ -54,7 +53,6 @@ function isStaticAssetPath(pathname) {
     || pathname === '/icon-192.png'
     || pathname === '/icon-512.png'
     || pathname === '/linx-logo.png'
-    || pathname === '/linx-logo.svg'
   )
 }
 

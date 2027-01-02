@@ -155,6 +155,15 @@ vi.mock('@/modules/my-ai', () => ({
   useOpenAgentMethod: () => mockOpenAgentMethod,
 }))
 
+const mockVoiceprintProps = vi.hoisted(() => [] as Array<{ contactUri?: string | null; contactName?: string }>)
+
+vi.mock('@/modules/voice', () => ({
+  VoiceprintManagerPanel: (props: { contactUri?: string | null; contactName?: string }) => {
+    mockVoiceprintProps.push(props)
+    return <div data-testid="voiceprint-panel" data-contact-uri={props.contactUri ?? ''} />
+  },
+}))
+
 vi.mock('@/modules/inbox', () => ({
   GrantsView: ({ agentId }: { agentId?: string }) => <div data-testid="grants-view">{agentId}</div>,
 }))
@@ -186,6 +195,7 @@ vi.mock('../data/collections', () => ({
     addFriend: (...args: unknown[]) => mockAddFriend(...args),
     getAuthFetch: () => vi.fn(),
     getSpaceRootUrl: () => 'https://me.example/',
+    resolveContactIri: (contact: { id: string }) => `https://me.example/.data/contacts/${contact.id}`,
     getCommonGroups: (...args: unknown[]) => mockCommonGroups(...args),
     updateAgentModel: vi.fn(),
     createAgent: (...args: unknown[]) => mockCreateAgent(...args),
@@ -362,6 +372,9 @@ describe('ContactDetailPane', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('书店合伙人')
     expect(screen.getAllByText('zhouhe@undefineds.co').length).toBeGreaterThan(0)
     expect(screen.queryByText(/profile\/card/)).not.toBeInTheDocument()
+    const voiceprintPanel = screen.getByTestId('voiceprint-panel')
+    expect(voiceprintPanel.getAttribute('data-contact-uri')).toMatch(/^https:\/\/me\.example\/\.data\/contacts\//)
+    expect(voiceprintPanel.getAttribute('data-contact-uri')).not.toContain('profile/card')
     for (const label of ['发消息', '语音通话', '视频通话']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
     }

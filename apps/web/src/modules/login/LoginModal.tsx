@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Loader2, X, AlertCircle, ChevronRight, HardDrive, ArrowLeft, Link2, ShieldAlert } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Loader2, X, AlertCircle, HardDrive, ArrowLeft, Link2, ShieldAlert } from 'lucide-react'
+import {
+  PodSignIn,
+  type AppIdentity,
+  type PodProviderOption,
+  type PodSignInNotice,
+  type StorageLocation,
+} from '@undefineds.co/shared-ui'
 import { isCapacitorNative } from '@/lib/pwa/capacitor-bridge'
 import { detectMobilePlatform } from '@/lib/pwa/pwa-runtime'
 import { isLocalAccessHostname } from '@/lib/local-access-url'
 import { cn } from '@/lib/utils'
 import type { LoginModalProps, LoginProviderOption } from './types'
 import linxLogoUrl from '@/assets/linx-logo.png'
-import {
-  getProviderDisplayLabel,
-} from './presentation'
+import { getProviderDisplayLabel } from './presentation'
 import { resolveLoginProviderSource } from './provider-model'
 import {
   CLOUD_REGION_OPTIONS,
@@ -16,11 +21,26 @@ import {
   resolveCloudRegionFromUrl,
   resolveInitialCloudRegion,
   setRememberedCloudRegion,
-  type CloudRegionId,
 } from './constants'
 import { LoginCardShell } from './LoginCardShell'
 import { formatLoginErrorForUser } from './error-messages'
 import { LocalReachabilitySummary } from './LocalReachabilitySummary'
+
+const LOCAL_PROVIDER_KEY = 'xpod-space://local'
+const STANDALONE_PROVIDER_KEY = 'xpod-space://standalone'
+
+const LINX_APP_IDENTITY: AppIdentity = {
+  name: 'LinX',
+  icon: (
+    <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-muted p-0.5">
+      <img
+        src={linxLogoUrl}
+        alt="LinX"
+        className="h-full w-full scale-[1.24] object-cover"
+      />
+    </span>
+  ),
+}
 
 export function LoginModal(props: LoginModalProps) {
   const { state, storageConflict, view } = props
@@ -28,7 +48,7 @@ export function LoginModal(props: LoginModalProps) {
   if (state === 'authenticated' && !storageConflict) return null
 
   return (
-    <LoginCardShell cardSize="auto" cardClassName="min-h-0 sm:min-h-[400px] max-h-[calc(100vh-32px)] has-[[data-login-view=other]]:min-h-0">
+    <LoginCardShell cardSize="auto">
       {storageConflict ? (
         <StorageConflictView
           storedAccount={props.storedAccount}
@@ -59,20 +79,21 @@ export function LoginModal(props: LoginModalProps) {
       ) : props.storedAccount ? (
         <AccountView
           storedAccount={props.storedAccount}
+          busy={props.localLoginStatus.active}
           onContinueStoredAccount={props.onContinueStoredAccount}
           onSwitchAccount={props.onSwitchAccount}
+          onForgetRemembered={props.onForgetRemembered}
           error={props.error}
-          onClearError={props.onClearError}
         />
       ) : (
         <ProviderSelectionView
           providers={props.providers}
           error={props.error}
           localLoginStatus={props.localLoginStatus}
-          preferredSpace={props.preferredSpace}
           onSelectSpace={props.onSelectSpace}
           onConnect={props.onConnect}
           onAddProvider={props.onAddProvider}
+          onRemoveProvider={props.onRemoveProvider}
           onClearError={props.onClearError}
         />
       )}
@@ -96,25 +117,25 @@ function StorageConflictView({
   const isCreatePodSetup = storageConflict.setupKind === 'create-pod'
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="px-5 pt-8 pb-4 flex flex-col items-center justify-center gap-3 shrink-0">
+    <div className="flex h-full flex-1 flex-col">
+      <div className="flex shrink-0 flex-col items-center justify-center gap-3 px-6 pb-4 pt-8 text-center min-[400px]:px-8">
         <AccountAvatar
           name={accountName}
           avatarUrl={storedAccount?.avatarUrl}
           size="lg"
           spaceMarker={resolveStoredAccountSpaceMarker(storedAccount)}
         />
-        <p className="text-base font-semibold text-foreground">
+        <p className="text-[17px] font-semibold text-foreground">
           {isCreatePodSetup ? `${accountName} 在这里还没有空间` : '这个账号的数据在另一个空间'}
         </p>
-        <p className="max-w-[19rem] text-center text-sm leading-6 text-muted-foreground">
+        <p className="max-w-[19rem] text-sm leading-6 text-muted-foreground">
           {isCreatePodSetup
             ? '创建后，LinX 会把你的聊天、文件和卡片保存在这里。'
             : '要去那里，还是在这里新建一个？'}
         </p>
       </div>
 
-      <div className="mx-4">
+      <div className="mx-6 min-[400px]:mx-8">
         <Details>
           <div className="space-y-3 rounded-lg border border-border/60 bg-muted/25 p-4">
             <StorageDetail label="当前空间应写入" value={storageConflict.expectedStorageUrl} />
@@ -123,28 +144,28 @@ function StorageConflictView({
         </Details>
       </div>
 
-      <div className="mt-auto px-4 pb-4 pt-5 space-y-2">
+      <div className="mt-auto space-y-2 px-6 pb-7 pt-5 min-[400px]:px-8 min-[400px]:pb-8">
         {canCreateHere ? (
           <button
             type="button"
+            data-pod-sign-in-primary="true"
             onClick={onOpenCurrentSpacePodSetup}
-            className="w-full h-9 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
+            className="h-9 [@media(pointer:coarse)]:h-11 w-full cursor-pointer rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             在这里创建
           </button>
         ) : null}
         <button
           type="button"
+          data-pod-sign-in-primary={canCreateHere ? undefined : 'true'}
           onClick={onDismiss}
           className={canCreateHere
-            ? 'w-full h-9 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer'
-            : 'w-full h-9 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer'}
+            ? 'h-9 [@media(pointer:coarse)]:h-11 w-full cursor-pointer rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground'
+            : 'h-9 [@media(pointer:coarse)]:h-11 w-full cursor-pointer rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90'}
         >
           换个空间
         </button>
       </div>
-
-      <Footer />
     </div>
   )
 }
@@ -152,103 +173,99 @@ function StorageConflictView({
 // ── RestoringView ─────────────────────────────────────────────────────
 
 function RestoringView({ storedAccount }: Pick<LoginModalProps, 'storedAccount'>) {
+  const identity = storedAccount
+    ? {
+        displayName: storedAccount.displayName,
+        avatarUrl: resolveAccountAvatarUrl(storedAccount.avatarUrl),
+        storage: resolvePodStorageLocation(storedAccount),
+      }
+    : undefined
+
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-6 gap-4">
-      {storedAccount ? (
-        <>
-          <AccountAvatar
-            name={storedAccount.displayName}
-            avatarUrl={storedAccount.avatarUrl}
-            size="lg"
-            spaceMarker={resolveStoredAccountSpaceMarker(storedAccount)}
-          />
-          <p className="text-sm font-medium text-foreground">{storedAccount.displayName}</p>
-          <p className="-mt-2 text-xs text-muted-foreground">{getRememberedAccountBindingLabel(storedAccount)}</p>
-        </>
-      ) : null}
-      <Loader2 className="w-6 h-6 text-muted-foreground animate-spin" />
-      <p className="text-xs text-muted-foreground">正在回到上次的位置…</p>
-    </div>
+    <PodSignIn
+      app={LINX_APP_IDENTITY}
+      state={{ kind: 'restoring', identity }}
+      copy={{ restoring: '正在回到上次的位置…' }}
+      onPrimary={() => undefined}
+    />
   )
 }
 
-// ── AccountView（微信式：头像 + 姓名 + 进入） ─────────────────────────
+// ── AccountView (remembered / expired via shared-ui PodSignIn) ───────
 
 function AccountView({
   storedAccount,
+  busy,
   onContinueStoredAccount,
   onSwitchAccount,
+  onForgetRemembered,
   error,
-  onClearError,
 }: {
   storedAccount: NonNullable<LoginModalProps['storedAccount']>
+  busy: boolean
   onContinueStoredAccount: () => void
   onSwitchAccount: () => void
+  onForgetRemembered?: () => void
   error: string | null
-  onClearError: () => void
 }) {
   const formattedError = error
     ? formatLoginErrorForUser(error, '操作失败，请返回上一步后重试。')
     : null
   const isSessionExpired = formattedError === '登录状态已失效。请重新登录。'
+  const storage = resolvePodStorageLocation(storedAccount)
+
+  const notice: PodSignInNotice | undefined = !isSessionExpired && formattedError
+    ? { tone: 'warning', text: formattedError }
+    : undefined
+
+  const brand = (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex h-6 items-center gap-2 text-[13px] text-muted-foreground">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted p-0.5">
+          <img src={linxLogoUrl} alt="LinX" className="h-full w-full scale-[1.24] object-cover" />
+        </span>
+        <span className="truncate">LinX</span>
+      </div>
+      {isSessionExpired ? (
+        <span className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] font-medium text-primary">
+          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+          登录已过期
+        </span>
+      ) : (
+        <span className="text-xs text-muted-foreground">{storage.label}</span>
+      )}
+    </div>
+  )
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="flex-1 px-5 py-8 flex flex-col items-center justify-center gap-4">
-        {isSessionExpired ? (
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[11px] font-medium text-primary">
-            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-            登录已过期
-          </div>
-        ) : null}
-        <AccountAvatar
-          name={storedAccount.displayName}
-          avatarUrl={storedAccount.avatarUrl}
-          size="lg"
-          spaceMarker={resolveStoredAccountSpaceMarker(storedAccount)}
-        />
-        <div className="space-y-1 text-center">
-          <p className="text-base font-semibold text-foreground">{storedAccount.displayName}</p>
-          <p className="text-xs text-muted-foreground">{getRememberedAccountBindingLabel(storedAccount)}</p>
-        </div>
-        {isSessionExpired ? (
-          <p className="max-w-[18rem] text-center text-xs leading-5 text-muted-foreground">
-            没发出的草稿还在这台电脑，重新登录后继续。
-          </p>
-        ) : null}
-      </div>
-
-      {!isSessionExpired ? <ErrorBanner error={error} onClearError={onClearError} /> : null}
-
-      <div className="px-5 pb-5 pt-2 space-y-2 shrink-0">
-        <button
-          onClick={onContinueStoredAccount}
-          className="w-full h-9 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
-        >
-          {isSessionExpired ? '重新登录' : '进入'}
-        </button>
-        <button
-          onClick={onSwitchAccount}
-          className="w-full h-9 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
-        >
-          换个账号
-        </button>
-      </div>
-
-      <Footer />
-    </div>
+    <PodSignIn
+      app={LINX_APP_IDENTITY}
+      brand={brand}
+      state={{
+        kind: isSessionExpired ? 'expired' : 'remembered',
+        identity: {
+          displayName: storedAccount.displayName,
+          avatarUrl: resolveAccountAvatarUrl(storedAccount.avatarUrl),
+          storage,
+        },
+        busy,
+      }}
+      notice={notice}
+      copy={{
+        enterApp: '进入',
+        reauthenticate: '重新登录',
+        useAnother: '换个账号',
+        forgetAccount: '忘记',
+        expiredLine: '没发出的草稿还在这台设备上，重新登录后继续。',
+      }}
+      onPrimary={onContinueStoredAccount}
+      onUseAnother={onSwitchAccount}
+      onForgetRemembered={onForgetRemembered}
+    />
   )
 }
 
-// ── ProviderSelectionView（S6：先选数据放哪） ───────────────────────────
-
-interface SpaceChoice {
-  id: 'cloud' | 'local' | 'standalone'
-  title: string
-  description: string
-  provider: LoginProviderOption | undefined
-  unavailableHint: string
-}
+// ── ProviderSelectionView (choose-service via v13 PodSignIn dropdown) ─
 
 function ProviderSelectionView({
   providers,
@@ -257,387 +274,243 @@ function ProviderSelectionView({
   onSelectSpace,
   onConnect,
   onAddProvider,
+  onRemoveProvider,
   onClearError,
 }: {
   providers: LoginProviderOption[]
   error: string | null
   localLoginStatus: LoginModalProps['localLoginStatus']
-  preferredSpace: 'cloud' | 'local'
   onSelectSpace: (space: 'cloud' | 'local') => void
   onConnect: (providerKey: string) => void
   onAddProvider: (url: string, label?: string) => void
+  onRemoveProvider?: (url: string) => void
   onClearError: () => void
 }) {
-  const [view, setView] = useState<'main' | 'other'>('main')
+  const isRemoteOnlyClient = isCapacitorNative() || detectMobilePlatform() !== 'desktop'
+  const appIsHttps = typeof window !== 'undefined' ? window.location.protocol === 'https:' : true
+
   const cloudProvider = providers.find((provider) => resolveLoginProviderSource(provider) === 'cloud')
   const localProvider = providers.find((provider) => resolveLoginProviderSource(provider) === 'local')
   const standaloneProvider = providers.find((provider) => resolveLoginProviderSource(provider) === 'standalone')
+  const customProviders = providers.filter((provider) => resolveLoginProviderSource(provider) === 'custom')
 
   const defaultCloudRegion = resolveCloudRegionFromUrl(cloudProvider?.url)
   const supportsCloudRegionSwitch = Boolean(cloudProvider && defaultCloudRegion !== null)
-  const [selectedCloudRegion, setSelectedCloudRegion] = useState<CloudRegionId>(
-    () => resolveInitialCloudRegion(cloudProvider?.url),
-  )
-  const activeCloudRegion = getCloudRegionOption(selectedCloudRegion)
 
-  const handleSelectCloudRegion = (region: CloudRegionId) => {
-    setSelectedCloudRegion(region)
-    setRememberedCloudRegion(region)
-  }
+  const [addedProviders, setAddedProviders] = useState<PodProviderOption[]>([])
+  const [removedUrls, setRemovedUrls] = useState<string[]>([])
 
-  if (view === 'other') {
-    return (
-      <OtherSpaceView
-        providers={providers}
-        onConnect={onConnect}
-        onAddProvider={onAddProvider}
-        onBack={() => setView('main')}
-      />
-    )
-  }
+  const { dropdownProviders, connectHandlers } = useMemo(() => {
+    const list: PodProviderOption[] = []
+    const handlers = new Map<string, () => void>()
+    const seen = new Set<string>()
 
-  const isRemoteOnlyClient = isCapacitorNative() || detectMobilePlatform() !== 'desktop'
-
-  const allChoices: SpaceChoice[] = [
-    {
-      id: 'cloud',
-      title: '云端空间',
-      description: supportsCloudRegionSwitch
-        ? `用 undefineds 账号登录（${activeCloudRegion.hostLabel}），数据保存在云端，换设备也能用`
-        : '用 undefineds 账号登录，数据保存在云端，换设备也能用',
-      provider: cloudProvider,
-      unavailableHint: '暂时连不上云端',
-    },
-    {
-      id: 'local',
-      title: '本机空间',
-      description: '用云端账号登录，数据保存在这台电脑',
-      provider: localProvider,
-      unavailableHint: '没找到这台电脑上的 LinX 服务',
-    },
-    {
-      id: 'standalone',
-      title: '独立空间',
-      description: '账号和数据都只在这台电脑，不需要网络账号',
-      provider: standaloneProvider,
-      unavailableHint: '没找到这台电脑上的 LinX 服务',
-    },
-  ]
-
-  // Mobile clients (Android / iOS / HarmonyOS / mobile browsers) follow Xpod's
-  // unified PodSignIn flow: compact site picker (中国站 / 国际站) + single
-  // primary CTA ("使用 Xpod 登录") + secondary custom Solid space trigger.
-  if (isRemoteOnlyClient && cloudProvider) {
-    const connectSelectedCloud = () => {
-      if (supportsCloudRegionSwitch) {
-        setRememberedCloudRegion(selectedCloudRegion)
-        onSelectSpace('cloud')
-        const normalizedDefaultUrl = cloudProvider.url.replace(/\/+$/, '').toLowerCase()
-        if (activeCloudRegion.issuerUrl === normalizedDefaultUrl) {
-          onConnect(cloudProvider.id)
-        } else {
-          onConnect(activeCloudRegion.issuerUrl)
-        }
-        return
-      }
-      onSelectSpace('cloud')
-      onConnect(cloudProvider.id)
+    const pushOption = (option: PodProviderOption, handler: () => void) => {
+      if (seen.has(option.url)) return
+      seen.add(option.url)
+      list.push(option)
+      handlers.set(option.url, handler)
     }
 
-    return (
-      <div className="flex-1 flex flex-col h-full px-6 py-6" data-pod-sign-in-state="choose-service">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted p-0.5">
-            <img src={linxLogoUrl} alt="LinX" className="h-full w-full scale-[1.24] object-cover" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-semibold text-foreground">登录 LinX</h2>
-            <p className="text-xs leading-5 text-muted-foreground">
-              连接你的个人空间，聊天与文件跨设备同步。
-            </p>
-          </div>
-        </div>
+    if (cloudProvider) {
+      if (supportsCloudRegionSwitch) {
+        const normalizedDefaultUrl = cloudProvider.url.replace(/\/+$/, '').toLowerCase()
+        for (const region of CLOUD_REGION_OPTIONS) {
+          pushOption(
+            {
+              url: region.issuerUrl,
+              label: `${region.label}（${region.hostLabel}）`,
+              builtin: true,
+            },
+            () => {
+              setRememberedCloudRegion(region.id)
+              onSelectSpace('cloud')
+              onConnect(region.issuerUrl === normalizedDefaultUrl ? cloudProvider.id : region.issuerUrl)
+            },
+          )
+        }
+      } else {
+        pushOption(
+          {
+            url: cloudProvider.url,
+            label: '云端空间',
+            builtin: true,
+          },
+          () => {
+            onSelectSpace('cloud')
+            onConnect(cloudProvider.id)
+          },
+        )
+      }
+    }
 
-        <div className="mt-6 flex-1 space-y-3">
-          {supportsCloudRegionSwitch ? (
-            <div
-              role="radiogroup"
-              aria-label="云端空间区域"
-              className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2.5 text-xs"
-            >
-              <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">服务站点</span>
-              <div className="inline-flex shrink-0 rounded-md bg-muted/70 p-0.5">
-                {CLOUD_REGION_OPTIONS.map((option) => {
-                  const active = option.id === selectedCloudRegion
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      disabled={localLoginStatus.active}
-                      onClick={() => handleSelectCloudRegion(option.id)}
-                      className={cn(
-                        'whitespace-nowrap rounded px-3 py-1 text-xs font-medium outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed',
-                        active
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {option.shortLabel}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          ) : null}
+    if (!isRemoteOnlyClient && localProvider) {
+      pushOption(
+        {
+          url: LOCAL_PROVIDER_KEY,
+          label: '本机空间（数据保存在这台电脑）',
+          builtin: true,
+        },
+        () => {
+          onSelectSpace('local')
+          onConnect(localProvider.id)
+        },
+      )
+    }
 
-          <button
-            type="button"
-            disabled={localLoginStatus.active}
-            onClick={connectSelectedCloud}
-            data-pod-sign-in-primary="true"
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-          >
-            {localLoginStatus.active ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-            使用 Xpod 登录
-          </button>
+    if (!isRemoteOnlyClient && standaloneProvider) {
+      pushOption(
+        {
+          url: STANDALONE_PROVIDER_KEY,
+          label: '独立空间（仅本机账号与数据）',
+          builtin: true,
+        },
+        () => {
+          onConnect(standaloneProvider.id)
+        },
+      )
+    }
 
-          <button
-            type="button"
-            disabled={localLoginStatus.active}
-            onClick={() => setView('other')}
-            className="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-          >
-            使用其他 Solid 空间
-          </button>
-        </div>
+    for (const custom of customProviders) {
+      const normalizedUrl = custom.url.replace(/\/+$/, '')
+      if (removedUrls.includes(normalizedUrl)) continue
+      pushOption(
+        {
+          url: normalizedUrl,
+          label: getProviderDisplayLabel(custom),
+          builtin: false,
+        },
+        () => {
+          onConnect(custom.id)
+        },
+      )
+    }
 
-        {error ? (
-          <div className="mt-3">
-            <ErrorBanner error={error} onClearError={onClearError} />
-          </div>
-        ) : null}
-      </div>
-    )
+    for (const added of addedProviders) {
+      if (removedUrls.includes(added.url)) continue
+      pushOption(added, () => {
+        onConnect(added.url)
+      })
+    }
+
+    return { dropdownProviders: list, connectHandlers: handlers }
+  }, [
+    addedProviders,
+    cloudProvider,
+    customProviders,
+    isRemoteOnlyClient,
+    localProvider,
+    onConnect,
+    onSelectSpace,
+    removedUrls,
+    standaloneProvider,
+    supportsCloudRegionSwitch,
+  ])
+
+  const defaultSelectedUrl = useMemo(() => {
+    if (cloudProvider && supportsCloudRegionSwitch) {
+      const initialRegion = resolveInitialCloudRegion(cloudProvider.url)
+      return getCloudRegionOption(initialRegion).issuerUrl
+    }
+    return cloudProvider?.url ?? dropdownProviders[0]?.url ?? ''
+  }, [cloudProvider, dropdownProviders, supportsCloudRegionSwitch])
+
+  const [selectedUrl, setSelectedUrl] = useState<string>(defaultSelectedUrl)
+
+  const activeSelectedUrl = connectHandlers.has(selectedUrl)
+    ? selectedUrl
+    : defaultSelectedUrl
+
+  const formattedError = error
+    ? formatLoginErrorForUser(error, '操作失败，请返回上一步后重试。')
+    : null
+
+  const notice: PodSignInNotice | undefined = localLoginStatus.active
+    ? { tone: 'neutral', text: '正在启动本机空间…' }
+    : formattedError
+      ? { tone: 'warning', text: formattedError }
+      : undefined
+
+  const handleSelectProvider = (url: string) => {
+    setSelectedUrl(url)
+    const region = resolveCloudRegionFromUrl(url)
+    if (region) {
+      setRememberedCloudRegion(region)
+    }
+    if (error) {
+      onClearError()
+    }
   }
 
-  const choices = isRemoteOnlyClient
-    ? allChoices.filter((choice) => choice.id === 'cloud')
-    : allChoices
+  const handleAddProvider = (url: string) => {
+    const normalized = url.replace(/\/+$/, '')
+    let parsed: URL
+    try {
+      parsed = new URL(normalized)
+    } catch {
+      return { ok: false as const, error: '地址格式不对，请检查后再试' }
+    }
+    if (
+      !parsed.hostname
+      || ((parsed.hostname === 'http' || parsed.hostname === 'https') && !parsed.port && parsed.pathname === '/')
+    ) {
+      return { ok: false as const, error: '地址格式不对，请检查后再试' }
+    }
+    const hostLabel = parsed.host
+    onAddProvider(normalized)
+    setRemovedUrls((current) => current.filter((item) => item !== normalized))
+    setAddedProviders((current) => (
+      current.some((item) => item.url === normalized)
+        ? current
+        : [...current, { url: normalized, label: hostLabel, builtin: false }]
+    ))
+    setSelectedUrl(normalized)
+    return { ok: true as const }
+  }
 
-  const choose = (choice: SpaceChoice) => {
-    if (!choice.provider) return
-    if (choice.id === 'cloud' && supportsCloudRegionSwitch) {
-      setRememberedCloudRegion(selectedCloudRegion)
-      onSelectSpace('cloud')
-      const normalizedDefaultUrl = choice.provider.url.replace(/\/+$/, '').toLowerCase()
-      if (activeCloudRegion.issuerUrl === normalizedDefaultUrl) {
-        onConnect(choice.provider.id)
-      } else {
-        onConnect(activeCloudRegion.issuerUrl)
-      }
+  const handleRemoveProvider = (url: string) => {
+    const normalized = url.replace(/\/+$/, '')
+    setAddedProviders((current) => current.filter((item) => item.url !== normalized))
+    setRemovedUrls((current) => (current.includes(normalized) ? current : [...current, normalized]))
+    onRemoveProvider?.(normalized)
+    if (selectedUrl === normalized) {
+      setSelectedUrl(defaultSelectedUrl)
+    }
+  }
+
+  const handlePrimary = () => {
+    const handler = connectHandlers.get(activeSelectedUrl)
+    if (handler) {
+      handler()
       return
     }
-    if (choice.id !== 'standalone') onSelectSpace(choice.id)
-    onConnect(choice.provider.id)
-  }
-
-  return (
-    <div className="flex-1 flex flex-col h-full px-6 py-6">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <div className="h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted p-0.5">
-          <img src={linxLogoUrl} alt="LinX" className="h-full w-full scale-[1.24] object-cover" />
-        </div>
-        <div className="space-y-1.5">
-          <h2 className="text-lg font-semibold text-foreground">登录 LinX</h2>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {isRemoteOnlyClient
-              ? '选择你要连接的远程空间，数据与电脑端实时同步。'
-              : '先选你的数据放在哪里。以后可以在 设置 › 空间与服务 里查看。'}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-5 flex-1 space-y-2 overflow-y-auto">
-        {choices.map((choice) => (
-          <div key={choice.id} className="space-y-1.5">
-            <button
-              type="button"
-              disabled={!choice.provider || localLoginStatus.active}
-              onClick={() => choose(choice)}
-              className="flex w-full items-center gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-3 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-foreground">{choice.title}</span>
-                <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                  {choice.provider ? choice.description : choice.unavailableHint}
-                </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            </button>
-            {choice.id === 'cloud' && supportsCloudRegionSwitch ? (
-              <div
-                role="radiogroup"
-                aria-label="云端空间区域"
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-muted/10 px-3 py-1.5 text-xs"
-              >
-                <span className="shrink-0 whitespace-nowrap text-muted-foreground">区域</span>
-                <div className="inline-flex shrink-0 rounded-md bg-muted/60 p-0.5">
-                  {CLOUD_REGION_OPTIONS.map((option) => {
-                    const active = option.id === selectedCloudRegion
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        disabled={localLoginStatus.active}
-                        onClick={() => handleSelectCloudRegion(option.id)}
-                        className={cn(
-                          'whitespace-nowrap rounded px-2.5 py-0.5 text-[11px] font-medium outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-0 disabled:cursor-not-allowed',
-                          active
-                            ? 'bg-background text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {option.shortLabel}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ))}
-      </div>
-
-      {localLoginStatus.active ? (
-        <div className="mt-3 flex items-center justify-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-          <p className="text-xs text-muted-foreground">正在启动本机空间…</p>
-        </div>
-      ) : null}
-
-      <ErrorBanner error={error} onClearError={onClearError} />
-
-      <div className="mt-3 shrink-0 space-y-1 text-center">
-        <button
-          type="button"
-          onClick={() => setView('other')}
-          className="h-8 w-full rounded-md text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground cursor-pointer"
-        >
-          使用其他空间…
-        </button>
-        <p className="text-[11px] text-muted-foreground/80">登录不会自动创建空间；需要创建时会先问你。</p>
-      </div>
-    </div>
-  )
-}
-
-/** 其他 Solid 空间：粘贴空间地址继续；以前添加过的也在这里。 */
-function OtherSpaceView({
-  providers,
-  onConnect,
-  onAddProvider,
-  onBack,
-}: {
-  providers: LoginProviderOption[]
-  onConnect: (providerKey: string) => void
-  onAddProvider: (url: string, label?: string) => void
-  onBack: () => void
-}) {
-  const [customUrl, setCustomUrl] = useState('')
-  const [customUrlError, setCustomUrlError] = useState<string | null>(null)
-  const configuredProviders = providers.filter((provider) => resolveLoginProviderSource(provider) === 'custom')
-
-  const handleAdd = () => {
-    if (!customUrl.trim()) return
-    try {
-      const normalized = /^https?:\/\//iu.test(customUrl.trim()) ? customUrl.trim() : `https://${customUrl.trim()}`
-      const parsed = new URL(normalized)
-      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
-        throw new Error('Unsupported provider URL')
-      }
-      onAddProvider(normalized)
-      onConnect(normalized)
-      setCustomUrl('')
-      setCustomUrlError(null)
-    } catch {
-      setCustomUrlError('连不上这个地址。确认它在运行，再试一次。')
+    if (activeSelectedUrl) {
+      onConnect(activeSelectedUrl)
     }
   }
 
   return (
-    <div data-login-view="other" className="flex-1 flex flex-col px-5 py-5">
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="-ml-2 inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
-          aria-label="返回"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          返回
-        </button>
-      </div>
-      <h2 className="mt-3 text-base font-semibold text-foreground">使用其他空间</h2>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">已有 Solid 空间的话，粘贴它的地址。</p>
-      {configuredProviders.length > 0 ? (
-      <div className="mt-4 space-y-2 overflow-y-auto">
-        {configuredProviders.map((provider) => (
-          <button
-            key={provider.id}
-            type="button"
-            onClick={() => onConnect(provider.id)}
-            className="w-full rounded-lg border border-border/60 bg-muted/20 px-3 py-3 text-left outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-medium text-foreground">{getProviderDisplayLabel(provider)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">已添加</p>
-              </div>
-              <ChevronRight className="h-4 w-4 text-muted-foreground/60" aria-hidden="true" />
-            </div>
-          </button>
-        ))}
-      </div>
-      ) : null}
-      <div className="mt-4 space-y-2">
-        <input
-          autoFocus
-          type="url"
-          aria-label="空间地址"
-          aria-invalid={customUrlError ? true : undefined}
-          aria-describedby={customUrlError ? 'custom-provider-url-error' : undefined}
-          placeholder="https://pod.example.com"
-          value={customUrl}
-          onChange={(event) => {
-            setCustomUrl(event.target.value)
-            setCustomUrlError(null)
-          }}
-          onKeyDown={(event) => event.key === 'Enter' && handleAdd()}
-          className="w-full h-9 px-3 text-sm border border-border/60 rounded-lg bg-background outline-none focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
-        />
-        {customUrlError ? (
-          <p id="custom-provider-url-error" role="alert" className="flex items-center gap-1.5 text-left text-xs text-destructive">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {customUrlError}
-          </p>
-        ) : null}
-        <button
-          type="button"
-          onClick={handleAdd}
-          disabled={!customUrl.trim()}
-          className="h-9 w-full rounded-md bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-        >
-          继续
-        </button>
-      </div>
-    </div>
+    <PodSignIn
+      app={LINX_APP_IDENTITY}
+      state={{ kind: 'choose-service', busy: localLoginStatus.active }}
+      notice={notice}
+      providers={dropdownProviders}
+      selectedProviderUrl={activeSelectedUrl}
+      appIsHttps={appIsHttps}
+      copy={{
+        signInTitle: '登录 {service}',
+        podProviderLabel: '选择空间服务',
+        podProviderAddPlaceholder: '输入其他 Pod 空间地址…',
+        podProviderAdd: '添加',
+        customSubmit: '继续',
+      }}
+      onPrimary={handlePrimary}
+      onSelectProvider={handleSelectProvider}
+      onAddProvider={handleAddProvider}
+      onRemoveProvider={handleRemoveProvider}
+    />
   )
 }
-
 
 // ── ConnectingView ────────────────────────────────────────────────────
 
@@ -666,35 +539,36 @@ function ConnectingView({
   }
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="flex-1 flex flex-col items-center justify-center px-6 py-8 text-center">
-        <Loader2 className="w-8 h-8 text-primary animate-spin mb-4" />
-        <p className="text-sm text-foreground font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground mt-1">{detail}</p>
+    <div className="flex h-full flex-1 flex-col">
+      <div className="flex flex-1 flex-col items-center justify-center px-6 py-8 text-center min-[400px]:px-8">
+        <Loader2 className="mb-4 h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+        <p className="text-[17px] font-semibold text-foreground">{title}</p>
+        <p className="mt-1.5 text-sm text-muted-foreground">{detail}</p>
         {connectingProvider ? (
-          <div className="mt-4 w-full max-w-[18rem] rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
+          <div className="mt-5 w-full max-w-[18rem] rounded-lg border border-border/60 bg-muted/30 px-3.5 py-2.5">
             <p className="truncate text-xs font-medium text-foreground">
               {formatProviderLabelForUser(connectingProvider.storageProviderLabel)}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
               {formatProviderHost(connectingProvider.storageProviderUrl)}
             </p>
           </div>
         ) : null}
       </div>
-      <div className="px-5 pb-5 shrink-0 flex gap-2">
+      <div className="flex shrink-0 gap-2 px-6 pb-7 min-[400px]:px-8 min-[400px]:pb-8">
         <button
           type="button"
           onClick={onCancel}
-          className="flex-1 h-9 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+          className="h-9 [@media(pointer:coarse)]:h-11 flex-1 cursor-pointer rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
         >
           取消
         </button>
         {authWindowStatus.open && onReopen ? (
           <button
             type="button"
+            data-pod-sign-in-primary="true"
             onClick={onReopen}
-            className="flex-1 h-9 rounded-md border border-border/60 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+            className="h-9 [@media(pointer:coarse)]:h-11 flex-1 cursor-pointer rounded-lg border border-border/60 text-sm font-medium text-foreground transition-colors hover:bg-muted/40"
           >
             重新打开
           </button>
@@ -735,7 +609,7 @@ function LocalOnboardingView({
   const isLocalNetworkBlocked = Boolean(
     isReady
     && connectivity
-    && (connectivity.status === 'failed' || connectivity.status === 'mismatch')
+    && (connectivity.status === 'failed' || connectivity.status === 'mismatch'),
   )
   const isPendingStart = onboardingState === 'space_required' || onboardingState === 'idle'
   const isRepair = onboardingState === 'repair_required'
@@ -776,39 +650,40 @@ function LocalOnboardingView({
   ])
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="px-5 pt-5 pb-3 shrink-0 flex items-center gap-2">
+    <div className="flex h-full flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-6 pb-3 pt-6 min-[400px]:px-8">
         <button
+          type="button"
           onClick={onBack}
-          className="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+          className="-ml-2 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
           aria-label="返回空间选择"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回
         </button>
-        <h2 className="text-lg font-semibold text-foreground">{productLabel}</h2>
+        <h2 className="text-[17px] font-semibold text-foreground">{productLabel}</h2>
       </div>
 
       <ErrorBanner error={error} onClearError={onClearError} />
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-2 min-[400px]:px-8">
         <div className="flex min-h-full flex-col justify-center gap-4">
-          {(isPendingStart || isStarting) && (
+          {(isPendingStart || isStarting) ? (
             <div className="flex flex-col items-center gap-3 text-center">
-              <Loader2 className="w-6 h-6 text-primary animate-spin" />
+              <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
               <p className="text-sm font-medium text-foreground">正在准备{productLabel}</p>
               <p className="max-w-[18rem] text-xs leading-5 text-muted-foreground">{progressDetail}</p>
               {isStarting ? <PreparationProgress progress={snapshot?.progress} /> : null}
             </div>
-          )}
+          ) : null}
 
-          {isReady && (
+          {isReady ? (
             <div className="flex flex-col gap-3">
-              <p className="text-sm font-medium text-foreground text-center">
+              <p className="text-center text-sm font-medium text-foreground">
                 {isLocalNetworkBlocked ? '本机空间入口异常' : `${productLabel} 已准备好`}
               </p>
               {isLocalNetworkBlocked ? (
-                <p className="text-xs text-muted-foreground leading-relaxed text-center">
+                <p className="text-center text-xs leading-relaxed text-muted-foreground">
                   {formatLocalStatusMessageForUser(
                     connectivity?.message,
                     '本机入口不可达。请确认本机空间已启动后重试。',
@@ -822,15 +697,17 @@ function LocalOnboardingView({
                 <LocalReachabilitySummary connectivity={connectivity} assumeLocalReachable />
               ) : null}
               <button
+                type="button"
+                data-pod-sign-in-primary="true"
                 onClick={onContinue}
-                className="w-full h-9 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
+                className="h-9 [@media(pointer:coarse)]:h-11 w-full cursor-pointer rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 {isLocalNetworkBlocked ? '重新检测' : '继续登录'}
               </button>
             </div>
-          )}
+          ) : null}
 
-          {(isRepair || isError) && (
+          {(isRepair || isError) ? (
             <LocalUnavailableRecovery
               canOpenSettings={Boolean(snapshot?.canOpenSettings)}
               canRetry={Boolean(snapshot?.canRetry)}
@@ -841,13 +718,11 @@ function LocalOnboardingView({
               }}
               onSwitchAccount={onSwitchAccount}
             />
-          )}
+          ) : null}
         </div>
       </div>
 
-      <div className="px-5 pb-5 shrink-0" />
-
-      <Footer />
+      <div className="shrink-0 px-6 pb-7 min-[400px]:px-8 min-[400px]:pb-8" />
     </div>
   )
 }
@@ -889,7 +764,7 @@ function LocalUnavailableRecovery({
 }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      <AlertCircle className="w-6 h-6 text-destructive" />
+      <AlertCircle className="h-6 w-6 text-destructive" aria-hidden="true" />
       <div className="space-y-2">
         <p className="text-sm font-medium text-foreground">本机空间没有启动</p>
         <p className="max-w-[18rem] text-xs leading-5 text-muted-foreground">
@@ -899,9 +774,10 @@ function LocalUnavailableRecovery({
       <div className="w-full space-y-2">
         <button
           type="button"
+          data-pod-sign-in-primary="true"
           onClick={onRetry}
           disabled={!canRetry}
-          className="w-full h-9 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          className="h-9 [@media(pointer:coarse)]:h-11 w-full cursor-pointer rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           重新检查
         </button>
@@ -911,14 +787,14 @@ function LocalUnavailableRecovery({
               type="button"
               onClick={onOpenSettings}
               disabled={!canOpenSettings}
-              className="h-8 rounded-md px-3 text-xs text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              className="h-8 cursor-pointer rounded-md px-3 text-xs text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               打开本机服务设置
             </button>
             <button
               type="button"
               onClick={onSwitchAccount}
-              className="h-8 rounded-md px-3 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
+              className="h-8 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground"
             >
               换个空间
             </button>
@@ -941,7 +817,7 @@ function Details({ children }: { children: ReactNode }) {
   )
 }
 
-// ── Shared Components ─────────────────────────────────────────────────
+// ── Shared helpers & secondary avatar ─────────────────────────────────
 
 function AccountAvatar({
   name,
@@ -960,7 +836,7 @@ function AccountAvatar({
   const radius = 'rounded-xl'
   const effectiveAvatarUrl = resolveAccountAvatarUrl(avatarUrl)
   const isProductLogo = isLinxLogoUrl(effectiveAvatarUrl)
-  const productLogoInnerScale = size === 'lg' ? 'scale-[1.24]' : 'scale-[1.24]'
+  const productLogoInnerScale = 'scale-[1.24]'
   const marker = spaceMarker ? <SpaceMarker kind={spaceMarker} size={size} /> : null
 
   if (effectiveAvatarUrl) {
@@ -976,10 +852,7 @@ function AccountAvatar({
         <img
           src={effectiveAvatarUrl}
           alt=""
-          className={cn(
-            'h-full w-full',
-            isProductLogo ? `object-cover ${productLogoInnerScale}` : 'object-cover',
-          )}
+          className={cn('h-full w-full object-cover', isProductLogo && productLogoInnerScale)}
         />
         {marker}
       </div>
@@ -1001,7 +874,7 @@ function AccountAvatar({
   }
 
   return (
-    <div className={cn(dim, radius, 'relative bg-primary/10 flex items-center justify-center shadow-sm')}>
+    <div className={cn(dim, radius, 'relative flex items-center justify-center bg-primary/10 shadow-sm')}>
       <span className={cn(textSize, 'font-semibold text-primary')}>
         {name.charAt(0).toUpperCase()}
       </span>
@@ -1032,11 +905,6 @@ function SpaceMarker({ kind, size }: { kind: SpaceMarkerKind; size: 'md' | 'lg' 
   )
 }
 
-/**
- * First-time setup progress. The desktop reports a phase and, while it
- * installs components, sometimes a percentage in its text; with no number the
- * bar is indeterminate.
- */
 function PreparationProgress({ progress }: { progress: NonNullable<LoginModalProps['localOnboarding']>['progress'] }) {
   if (!progress) return null
   const downloading = progress.phase === 'install-bun' || progress.phase === 'install-npm'
@@ -1097,46 +965,44 @@ function ErrorBanner({ error, onClearError }: { error: string | null; onClearErr
   const message = formatLoginErrorForUser(error, '操作失败，请返回上一步后重试。')
 
   return (
-    <div className="mx-4 mb-3 px-3 py-2 bg-destructive/10 rounded-lg flex items-start gap-2 shrink-0">
-      <AlertCircle className="w-3.5 h-3.5 text-destructive mt-0.5 shrink-0" />
-      <p className="text-xs text-destructive flex-1 leading-relaxed">{message}</p>
+    <div className="mx-6 mb-3 flex shrink-0 items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 min-[400px]:mx-8">
+      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
+      <p className="flex-1 text-xs leading-relaxed text-destructive">{message}</p>
       <button
+        type="button"
         onClick={onClearError}
-        className="text-destructive/60 hover:text-destructive shrink-0 cursor-pointer"
+        className="shrink-0 cursor-pointer text-destructive/60 hover:text-destructive"
         aria-label="关闭错误提示"
       >
-        <X className="w-3.5 h-3.5" />
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </div>
   )
 }
 
-function Footer() {
-  return null
+function resolvePodStorageLocation(
+  account: NonNullable<LoginModalProps['storedAccount']>,
+): StorageLocation {
+  const marker = resolveStoredAccountSpaceMarker(account)
+  const label = getRememberedAccountBindingLabel(account)
+  return {
+    kind: marker === 'local' || marker === 'standalone' ? 'edge' : 'cloud',
+    label,
+  }
 }
 
 function resolveStoredAccountSpaceMarker(account: LoginModalProps['storedAccount']): SpaceMarkerKind | null {
-  if (!account) {
-    return null
-  }
+  if (!account) return null
 
-  if (
-    account.storageProviderLabel === 'Standalone'
-    || account.issuerLabel === 'Standalone'
-  ) {
+  if (account.storageProviderLabel === 'Standalone' || account.issuerLabel === 'Standalone') {
     return 'standalone'
   }
-
-  if (
-    account.storageProviderLabel === 'Local'
-  ) {
+  if (account.storageProviderLabel === 'Local') {
     return 'local'
   }
-
   if (account.issuerLabel === 'Local') {
     return 'standalone'
   }
-
   if (
     isStandaloneAccountUrl(account.storageProviderUrl)
     || isStandaloneAccountUrl(account.issuerUrl)
@@ -1144,7 +1010,6 @@ function resolveStoredAccountSpaceMarker(account: LoginModalProps['storedAccount
   ) {
     return 'standalone'
   }
-
   return isManagedLocalAccountUrl(account.storageProviderUrl)
     || isManagedLocalAccountUrl(account.issuerUrl)
     || isManagedLocalAccountUrl(account.webId)
@@ -1172,7 +1037,6 @@ function resolveRememberedIssuerLabel(account: NonNullable<LoginModalProps['stor
   if (account.issuerLabel?.toLowerCase().includes('undefineds') || account.issuerUrl?.includes('id.undefineds.co')) {
     return 'undefineds'
   }
-
   return localizeAccountLabel(account.issuerLabel) || '账号'
 }
 
@@ -1187,23 +1051,16 @@ function localizeAccountLabel(label?: string): string | undefined {
 }
 
 function isStandaloneAccountUrl(url?: string): boolean {
-  if (!url) {
-    return false
-  }
-
+  if (!url) return false
   try {
-    const hostname = new URL(url).hostname
-    return isLocalAccessHostname(hostname)
+    return isLocalAccessHostname(new URL(url).hostname)
   } catch {
     return false
   }
 }
 
 function isManagedLocalAccountUrl(url?: string): boolean {
-  if (!url) {
-    return false
-  }
-
+  if (!url) return false
   try {
     const hostname = new URL(url).hostname
     return hostname.endsWith('.undefineds.co') && hostname.startsWith('node-')
@@ -1213,22 +1070,13 @@ function isManagedLocalAccountUrl(url?: string): boolean {
 }
 
 function resolveAccountAvatarUrl(avatarUrl?: string): string | undefined {
-  if (!avatarUrl) {
-    return linxLogoUrl
-  }
-
-  if (isLinxLogoUrl(avatarUrl)) {
-    return linxLogoUrl
-  }
-
+  if (!avatarUrl) return linxLogoUrl
+  if (isLinxLogoUrl(avatarUrl)) return linxLogoUrl
   return avatarUrl
 }
 
 function isLinxLogoUrl(url?: string): boolean {
-  if (!url) {
-    return false
-  }
-
+  if (!url) return false
   return (
     url.includes('linx-logo')
     || url.includes('/src/assets/')
@@ -1250,7 +1098,7 @@ function StorageDetail({ label, value }: { label: string; value: string }) {
       <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">
         {label}
       </p>
-      <div className="rounded-lg border border-border/50 bg-background/70 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground break-all">
+      <div className="break-all rounded-lg border border-border/50 bg-background/70 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
         {value}
       </div>
     </div>

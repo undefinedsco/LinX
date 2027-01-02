@@ -92,11 +92,11 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
 
     await loginToSeededXpod(page, runtime)
 
-    // 1. Mobile 3-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 收件箱
+    // 1. Mobile 4-tab bottom bar on Chat List (Level 1): 对话 / 文件 / 收件箱 / 我
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible({ timeout: 20_000 })
     const tabLabels = await nav.getByRole('button').allTextContents()
-    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱'])
+    expect(tabLabels.map((s) => s.trim())).toEqual(['对话', '文件', '收件箱', '我'])
     await expectNoHorizontalOverflow(page)
 
     // 2. WeChat 2-level Chat: lands on Chat List -> tap LinX 助手 -> enters full-screen Conversation (bottom 3-tab bar hidden)
@@ -110,14 +110,15 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(page.getByRole('button', { name: '返回聊天列表' })).toBeVisible({ timeout: 15_000 })
     await expect(nav).toHaveCount(0)
     await expect(page.getByRole('button', { name: '切换对话' })).toHaveCount(0)
-    // Verify current model pill is visible in Composer and opens the model switcher dialog
-    const modelButton = page.getByRole('button', { name: /切换模型，当前/ })
+    // Verify current model switcher is reachable inside the mobile WeChat `+` drawer
+    await page.getByTestId('conversation-surface').getByRole('button', { name: '更多功能', exact: true }).click()
+    const modelButton = page.getByTestId('composer-plus-panel').getByRole('button', { name: /切换模型，当前/ })
     await expect(modelButton).toBeVisible({ timeout: 15_000 })
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '03-mobile-chat-conversation.png')
 
     await modelButton.click()
-    await expect(page.getByRole('dialog', { name: '执行条件' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('dialog', { name: '模型与偏好' })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByLabel('在哪里运行')).toHaveCount(0)
     await page.waitForTimeout(250)
     await maybeShot(page, '03b-mobile-model-switcher.png')
@@ -139,7 +140,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     // 3. Open ⋯ utility menu -> PWA guide dialog
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await expect(page.getByRole('menuitem', { name: '设备扫码接入' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: '助手做事的方法' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: '助手习惯与指令' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '添加到主屏幕与通知' })).toBeVisible()
     await page.waitForTimeout(250)
     await maybeShot(page, '04-mobile-more-menu.png')
@@ -197,7 +198,7 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
       }
     })
 
-    await nav.getByRole('button', { name: /收件箱/ }).click()
+    await page.getByRole('button', { name: /收件箱/ }).click()
     await expect(page.getByRole('group', { name: '收件箱视图' })).toBeVisible({ timeout: 20_000 })
     const approvalCard = page.getByRole('listbox', { name: '收件箱' }).getByRole('option').first()
     await expect(approvalCard).toBeVisible({ timeout: 20_000 })
@@ -273,11 +274,16 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expect(nav).toHaveCount(0)
     await maybeShot(page, '09-mobile-chat-with-citation.png')
 
-    // 6. Verify secondary mobile surfaces via ⋯ menu: Settings (single header + runtime), Model Services (list <-> detail)
+    // 6. Verify secondary mobile surfaces via ⋯ menu (after backing out of detail views where global nav/⋯ is hidden):
+    //    Settings (list -> general -> runtime), Model Services (list <-> detail)
+    await page.getByRole('button', { name: '返回聊天列表' }).click()
+    await expect(nav).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '设置' }).click()
     await expect(page).toHaveURL(/\/settings/, { timeout: 15_000 })
     await expect(page.getByTestId('micro-app-content-head')).toHaveCount(0)
+    await expect(nav).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: /通用/ }).click()
     await expect(nav).toHaveCount(0)
     await expect(page.getByText('主屏幕与锁屏通知')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText('Enter（Shift + Enter 换行）')).toHaveCount(0)
@@ -294,6 +300,8 @@ test.describe('Mobile PWA & 390x844 end-to-end verification', () => {
     await expectNoHorizontalOverflow(page)
     await maybeShot(page, '11-mobile-settings-runtime.png')
 
+    await page.getByRole('button', { name: '设置' }).first().click()
+    await expect(nav).toBeVisible({ timeout: 10_000 })
     await page.getByRole('button', { name: '更多功能与设备' }).click()
     await page.getByRole('menuitem', { name: '模型连接' }).click()
     await expect(page).toHaveURL(/\/model-services/, { timeout: 15_000 })

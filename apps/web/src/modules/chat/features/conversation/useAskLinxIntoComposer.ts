@@ -5,7 +5,7 @@
  * shows as a chip that opens the card.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAui, useAuiState } from '@assistant-ui/react'
+import { useAui, useAuiEvent } from '@assistant-ui/react'
 import { ASK_LINX_MAX_AGE_MS, useAskLinx, type PendingAskLinx } from '@/lib/ask-linx'
 import { useCardDialog } from '@/lib/card-dialog'
 import { LINX_DEFAULT_SECRETARY } from '../../collections'
@@ -57,26 +57,12 @@ export function useAskLinxIntoComposer(chatId: string): ComposerCitation | null 
   }, [aui, isLinx, pending, settle])
 
   // The chip belongs to the message being written: sending it (or switching chats) ends it.
-  // Only a new message from the person counts; history loading in must not clear it.
-  const lastUserMessageId = useAuiState((state) => {
-    const messages = state.thread.messages
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'user') return messages[index].id
-    }
-    return null
+  // Listen for actual composer sends rather than thread message updates so async history
+  // hydration (initial load or background Pod refresh) never clears an unsent citation.
+  useAuiEvent({ scope: '*', event: 'composer.send' }, (payload) => {
+    if (payload.messageId) return
+    setSource(null)
   })
-  const userMessageAtSource = useRef<string | null | undefined>(undefined)
-  useEffect(() => {
-    if (!source) {
-      userMessageAtSource.current = undefined
-      return
-    }
-    if (userMessageAtSource.current === undefined) {
-      userMessageAtSource.current = lastUserMessageId
-      return
-    }
-    if (lastUserMessageId !== userMessageAtSource.current) setSource(null)
-  }, [lastUserMessageId, source])
   const chatIdAtMount = useRef(chatId)
   useEffect(() => {
     if (chatIdAtMount.current === chatId) return

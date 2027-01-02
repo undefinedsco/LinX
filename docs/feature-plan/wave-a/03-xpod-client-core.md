@@ -1,5 +1,9 @@
 # feat/xpod-client-core 执行文档
 
+> [!WARNING] 已过时（历史设计）
+> 本文档中旧三档 `AutonomyCheck`、`matchesWhitelist` 及审批 30s 超时自动拒绝方案已废弃。现行审批与放权采用 `approvalResource` / `grantResource`（`/settings/autonomy/grants/`）/ `auditResource` 与 R6 `auto-judge` 机制，不再维护客户端自治档位或命令白名单。
+> 现行规范与实现请以 [`docs/superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md`](../../superpowers/specs/2026-10-11-linx-r6-interaction-implementation.md)、[`packages/agent-runtime/src/auto-judge.ts`](../../../packages/agent-runtime/src/auto-judge.ts) 及跨仓权威收口文档 `undefinedsco/xpod` `docs/autonomy-approval-and-decision-model.md`（PR `undefinedsco/xpod#461`）为准。
+
 > 波次：Wave A
 
 ## 1. 目标与范围
