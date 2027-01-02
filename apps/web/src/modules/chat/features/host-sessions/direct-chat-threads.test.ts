@@ -21,7 +21,7 @@ vi.mock('@/modules/favorites/collections', () => ({
   useFavoriteList: () => ({ data: mockFavoriteRows.current }),
 }))
 
-const mockHostCatalog = vi.fn(() => ({
+const mockHostCatalog = vi.fn((_options?: unknown) => ({
   entries: [] as any[],
   isLoading: false,
   isError: false,
@@ -38,7 +38,7 @@ vi.mock('./host-harness-catalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./host-harness-catalog')>()
   return {
     ...actual,
-    useHostSessionsCatalog: () => mockHostCatalog(),
+    useHostSessionsCatalog: (options?: unknown) => mockHostCatalog(options),
   }
 })
 
@@ -268,6 +268,9 @@ describe('direct-chat-threads', () => {
         })
       }
       if (url.includes('/api/host-sessions')) {
+        const parsed = new URL(url)
+        expect(parsed.searchParams.get('harness')).toBe('codex')
+        expect(parsed.searchParams.get('limit')).toBe('200')
         return new Response(JSON.stringify({
           podUrl: POD_URL,
           storage: 'catalog',
@@ -376,5 +379,88 @@ describe('direct-chat-threads', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(result.current.threads.map((row) => row.id)).toEqual(['codex:dev-1:zero-only'])
     expect(result.current.isLoading).toBe(false)
+  })
+
+  it('prefers per-harness catalog entries for catalogOnly chats even when global catalog is truncated', async () => {
+    const globalRefetch = vi.fn()
+    const harnessRefetch = vi.fn()
+    mockHostCatalog.mockImplementation((options?: unknown) => {
+      const opts = options as { harness?: string | null; enabled?: boolean } | undefined
+      if (opts?.harness === 'antigravity' && opts.enabled) {
+        return {
+          entries: [
+            {
+              sessionKey: 'ag:dev-1:s1',
+              harnessId: 'antigravity',
+              harnessName: 'Antigravity',
+              nativeSessionId: 's1',
+              title: 'Session 1',
+              deviceId: 'dev-1',
+              status: 'active',
+              resumable: true,
+              updatedAt: '2026-12-30T06:00:00.000Z',
+              deviceOnline: true,
+            },
+            {
+              sessionKey: 'ag:dev-1:s2',
+              harnessId: 'antigravity',
+              harnessName: 'Antigravity',
+              nativeSessionId: 's2',
+              title: 'Session 2 beyond global slice',
+              deviceId: 'dev-1',
+              status: 'completed',
+              resumable: true,
+              updatedAt: '2026-12-29T06:00:00.000Z',
+              deviceOnline: true,
+            },
+          ],
+          isLoading: false,
+          isError: false,
+          isFetching: false,
+          hasResolved: true,
+          refetch: harnessRefetch,
+        }
+      }
+      return {
+        entries: [
+          {
+            sessionKey: 'ag:dev-1:s1',
+            harnessId: 'antigravity',
+            harnessName: 'Antigravity',
+            nativeSessionId: 's1',
+            title: 'Session 1',
+            deviceId: 'dev-1',
+            status: 'active',
+            resumable: true,
+            updatedAt: '2026-12-30T06:00:00.000Z',
+            deviceOnline: true,
+          },
+        ],
+        isLoading: false,
+        isError: false,
+        isFetching: false,
+        hasResolved: true,
+        refetch: globalRefetch,
+      }
+    })
+
+    const { result } = renderHook(() => useHostSessionThreads({
+      chatId: 'host-harness:antigravity',
+      activeChat: {
+        '@id': '',
+        metadata: { source: 'host-harness', harnessId: 'antigravity', catalogOnly: true },
+      },
+      fallbackThreads: [],
+      enabled: true,
+    }))
+
+    expect(mockHostCatalog).toHaveBeenCalledWith({ harness: 'antigravity', enabled: true })
+    expect(result.current.threads.map((row) => row.id)).toEqual(['ag:dev-1:s1', 'ag:dev-1:s2'])
+
+    await act(async () => {
+      await result.current.refetch()
+    })
+    expect(harnessRefetch).toHaveBeenCalledTimes(1)
+    expect(globalRefetch).toHaveBeenCalledTimes(1)
   })
 })

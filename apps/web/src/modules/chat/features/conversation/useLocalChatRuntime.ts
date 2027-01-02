@@ -31,6 +31,7 @@ import {
   buildHostHarnessCatalogChats,
   findHostHarnessCatalogThread,
   isCatalogOnlyHostHarnessChat,
+  readChatHarnessId,
   useHostSessionsCatalog,
 } from '../host-sessions/host-harness-catalog'
 import {
@@ -124,6 +125,11 @@ export function useLocalChatRuntime({
     ) as { id: string; title?: string | null; metadata?: Record<string, unknown> | null } | undefined
   }, [hostCatalog.entries, podChats, selectedChatId])
   const isCatalogOnly = isCatalogOnlyHostHarnessChat(selectedChatRow)
+  const activeCatalogHarnessId = isCatalogOnly ? readChatHarnessId(selectedChatRow) : null
+  const activeHarnessCatalog = useHostSessionsCatalog({
+    harness: activeCatalogHarnessId,
+    enabled: Boolean(activeCatalogHarnessId),
+  })
   const isSharedRoom = Boolean(selectedChatRow && isSharedRoomChatRow(selectedChatRow))
   const isOwnerMatrixGroup = Boolean(selectedChatRow && !isSharedRoom && readMatrixRoomId(selectedChatRow.metadata))
   const threadsQuery = useThreadList(selectedChatId, {
@@ -136,15 +142,23 @@ export function useLocalChatRuntime({
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (podThread) return podThread
     if (!isCatalogOnly) return undefined
-    const catalogThread = findHostHarnessCatalogThread(
-      hostCatalog.entries,
-      selectedChatId,
-      selectedThreadId,
-      selectedChatRow,
+    const catalogThread = (
+      findHostHarnessCatalogThread(
+        activeHarnessCatalog.entries,
+        selectedChatId,
+        selectedThreadId,
+        selectedChatRow,
+      )
+      ?? findHostHarnessCatalogThread(
+        hostCatalog.entries,
+        selectedChatId,
+        selectedThreadId,
+        selectedChatRow,
+      )
     ) as { id?: string; metadata?: Record<string, unknown> | string | null } | undefined
     if (catalogThread) return catalogThread
     return promotedSession ? promotedHostSessionToThreadRow(promotedSession) as { id?: string; metadata?: Record<string, unknown> | string | null } : undefined
-  }, [draftSession, hostCatalog.entries, isCatalogOnly, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
+  }, [activeHarnessCatalog.entries, draftSession, hostCatalog.entries, isCatalogOnly, promotedSession, selectedChatId, selectedChatRow, selectedThreadId, threadsQuery.data])
   const isHostHarness = Boolean(!isSharedRoom && (draftSession || isHostHarnessThread(selectedThreadRow, selectedChatRow)))
   const hostSessionCapabilities = useMemo(
     () => getHostHarnessControlCapabilities(selectedThreadRow, selectedChatRow),
