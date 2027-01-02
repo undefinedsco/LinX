@@ -49,6 +49,7 @@ import { createAssistantTextDeltaEvent, createWaitingToolbarEvent } from './thre
 import { pairingMarker, pendingRelayCommands, relayNotice } from './relay-commands'
 import { guardToolText, normalizeToolCallArguments, ToolTextError } from './tool-call-protocol'
 import { isPodFileTool } from './pod-file-tool-meta'
+import { answerOnServer, ServerAssistantUnavailable } from './server-assistant'
 import type { RemoteSuperAgentChatConfig } from '@/modules/tasks/xpod-tasks-client'
 import { normalizeMessageCitation, withCitedSource } from '../../domain/message-citation'
 import {
@@ -1713,6 +1714,7 @@ export class LocalChatKitService {
 
     let fullText = ''
     let annotations: ChatKitAnnotation[] = []
+    let answeredByServer = false
 
     try {
       const [userText, agentConfig, candidateRuntimeThread] = await Promise.all([
@@ -1769,6 +1771,52 @@ export class LocalChatKitService {
         imageGenerationRequested,
         workspaceUri,
       })
+
+      if (hostedChatKitTarget && this.store.resolveThreadUri && !responseOptions.selectResponseBranch
+        && isDefaultSecretaryChatId(readChatIdFromThread(thread))) {
+        try {
+          // xpod reads the message from the Pod, so it has to be there first.
+          await this.flushThreadPersistence(thread.id)
+          if (!this.persistErrorsByThread.get(thread.id)?.has(userMessage.id)) {
+            for await (const event of answerOnServer({
+              origin: hostedChatKitTarget.origin,
+              podUrl: hostedChatKitTarget.podUrl,
+              authFetch: this.authFetch,
+              threadUri: await this.store.resolveThreadUri(thread.id),
+              messageUri: this.resolveItemUri(userMessage.id),
+              model: platformModel ?? undefined,
+              reasoningEffort: resolveWireReasoningEffort(inferenceOptions?.reasoning_effort ?? agentConfig?.reasoningEffort, platformModel),
+              signal: context.signal as AbortSignal | undefined,
+            })) {
+              const item = (event as any).item
+              if (event.type === 'thread.item.added' && item?.type === 'assistant_message') {
+                // The answer is the one xpod writes, under its id.
+                answeredByServer = true
+                assistantItem.id = item.id
+              } else if (event.type === 'thread.item.added' && item?.type === 'client_tool_call') {
+                yield { type: 'progress_update', ...describeRuntimeToolProgress(String(item.name)) } as ThreadStreamEvent
+              } else if (event.type === 'thread.item.updated') {
+                const delta = (event as any).update?.delta
+                if (typeof delta !== 'string') continue
+                fullText += delta
+                yield createAssistantTextDeltaEvent(assistantItem.id, delta)
+              } else if (event.type === 'thread.item.done' && item?.type === 'assistant_message') {
+                fullText = (item.content ?? []).map((part: any) => part?.text ?? '').join('') || fullText
+              } else if (event.type === 'error') {
+                throw new Error((event as any).error?.message || '云端对话返回错误')
+              }
+            }
+            if (!fullText.trim()) throw new Error('LinX runtime returned an empty response')
+            assistantItem.content = [{ type: 'output_text', text: fullText, annotations }]
+            assistantItem.status = 'completed'
+            yield { type: 'thread.item.done', item: assistantItem }
+            return
+          }
+        } catch (error) {
+          if (answeredByServer || !(error instanceof ServerAssistantUnavailable)) throw error
+          console.warn('[LocalChatKitService] The assistant answers in this page', { status: error.status })
+        }
+      }
 
       if (runtimeThread) {
         const chatId = readChatIdFromThread(thread) ?? 'default'
@@ -2290,7 +2338,7 @@ export class LocalChatKitService {
             message: userFacingMessage,
             retryable: retryableGenerationFailure,
           }
-      const assistantPersist = persistAssistant(assistantItem)
+      const assistantPersist = answeredByServer ? Promise.resolve() : persistAssistant(assistantItem)
       // ChatKit owns the UI transition for a cancelled request. Sending a
       // terminal item event after its fetch was aborted makes the embedded
       // renderer process the same cancellation twice and can trigger a React
